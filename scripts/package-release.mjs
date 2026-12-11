@@ -89,7 +89,7 @@ if not exist node_modules (
 )
 echo Starting Verselio Flat-File CMS on http://localhost:3000 ...
 start "" "http://localhost:3000"
-npx tsx server.ts
+npx --yes tsx server.ts
 pause
 `;
   const ps1 = `$ErrorActionPreference = "Stop"
@@ -101,7 +101,7 @@ if (-not (Test-Path "node_modules")) {
 }
 Write-Host "Starting Verselio Flat-File CMS on http://localhost:3000 ..."
 Start-Process "http://localhost:3000"
-npx tsx server.ts
+npx --yes tsx server.ts
 `;
   fs.writeFileSync(path.join(stagingDir, 'start-verselio.bat'), bat.replace(/\n/g, '\r\n'), 'utf8');
   fs.writeFileSync(path.join(stagingDir, 'start-verselio.ps1'), ps1, 'utf8');
@@ -116,7 +116,7 @@ if [ ! -d node_modules ]; then
 fi
 echo "Starting Verselio Flat-File CMS on http://localhost:3000 ..."
 (sleep 2 && open "http://localhost:3000") &
-exec npx tsx server.ts
+exec npx --yes tsx server.ts
 `;
   const macFile = path.join(stagingDir, 'Start-Verselio.command');
   fs.writeFileSync(macFile, macCmd, 'utf8');
@@ -134,7 +134,7 @@ echo "Starting Verselio Flat-File CMS on http://localhost:3000 ..."
 if command -v xdg-open >/dev/null 2>&1; then
   (sleep 2 && xdg-open "http://localhost:3000" >/dev/null 2>&1 || true) &
 fi
-exec npx tsx server.ts
+exec npx --yes tsx server.ts
 `;
   const shFile = path.join(stagingDir, 'start-verselio.sh');
   fs.writeFileSync(shFile, linuxSh, 'utf8');
