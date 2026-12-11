@@ -14,9 +14,11 @@ import {
   EyeOff,
   Lock,
   AlertTriangle,
+  Activity,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { PaymentSecretsCard } from './PaymentSecretsCard';
+import { SystemAuditLogView } from './SystemAuditLogView';
 import type {
   CmsStateBundle,
   PermissionKey,
@@ -43,7 +45,7 @@ const PERMISSION_LABELS: Record<PermissionKey, string> = {
 };
 
 export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onStateChange }) => {
-  const [tab, setTab] = useState<'security' | 'users' | 'plugins' | 'site' | 'cms'>('security');
+  const [tab, setTab] = useState<'security' | 'users' | 'plugins' | 'site' | 'cms' | 'audit'>('security');
   const [secDraft, setSecDraft] = useState(state.securitySettings);
   const [siteDraft, setSiteDraft] = useState(state.siteSettings);
   const [cmsDraft, setCmsDraft] = useState(state.cmsSettings);
@@ -191,6 +193,7 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
           { id: 'plugins', label: `Plugins (${state.plugins.filter((p) => p.enabled).length}/${state.plugins.length})`, icon: Puzzle },
           { id: 'site', label: 'Website Settings', icon: Globe },
           { id: 'cms', label: 'CMS Global Settings', icon: Sliders },
+          { id: 'audit', label: 'Audit Log & Responses', icon: Activity },
         ].map((t) => (
           <button
             key={t.id}
@@ -861,6 +864,9 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
           </button>
         </div>
       )}
+
+      {/* SYSTEM AUDIT LOG & SERVER RESPONSES */}
+      {tab === 'audit' && <SystemAuditLogView compact />}
     </div>
   );
 };

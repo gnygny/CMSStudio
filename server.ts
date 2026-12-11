@@ -21,6 +21,7 @@ import {
   parseWordPressWxrXml,
 } from './server/exporter';
 import { FlatFileCmsStore } from './server/storage';
+import { SystemAuditLog } from './server/audit';
 import type {
   AnimationProject,
   AuthorItem,
@@ -56,6 +57,15 @@ const PORT = Number(process.env.PORT) || 3000;
 const store = new FlatFileCmsStore();
 const bruteForce = new BruteForceGuard();
 const sessions = new Map<string, ActiveSession>();
+const auditLog = new SystemAuditLog(120);
+const serverStartedAt = Date.now();
+auditLog.recordEvent({
+  category: 'system',
+  severity: 'info',
+  actor: 'server',
+  action: 'vault.initialized',
+  detail: `Verselio Post-Quantum Vault ready (${store.getKeyFingerprint().slice(0, 14)}…).`,
+});
 
 function generateWarmDemoWavBuffer(): Buffer {
   // Generates a tiny valid 2.4-second 16-bit PCM WAV chord so Plyr audio works offline with zero external URLs
@@ -156,7 +166,53 @@ async function startServer() {
     if (req.path.startsWith('/api/') && !req.path.startsWith('/api/media/')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
+    if (req.path.startsWith('/api/')) {
+      const started = process.hrtime.bigint();
+      res.on('finish', () => {
+        const durationMs = Number(process.hrtime.bigint() - started) / 1_000_000;
+        const contentType = String(res.getHeader('content-type') || 'unknown');
+        const contentLength = Number(res.getHeader('content-length') || 0);
+        auditLog.recordResponse({
+          method: req.method,
+          path: req.originalUrl || req.path,
+          status: res.statusCode,
+          contentType,
+          durationMs,
+          sizeBytes: Number.isFinite(contentLength) ? contentLength : 0,
+        });
+      });
+    }
     next();
+  });
+
+  // Lightweight public JSON health check for connection diagnostics
+  app.get('/api/system/health', (_req, res) => {
+    const state = store.getState();
+    res.json({
+      ok: true,
+      service: 'verselio-vault',
+      timestamp: new Date().toISOString(),
+      uptimeSec: Math.floor((Date.now() - serverStartedAt) / 1000),
+      pqAlgorithm: state.securitySettings.pqAlgorithm,
+    });
+  });
+
+  // System Audit Log & Recent Server Responses
+  app.get('/api/system/audit', requireAuth(), (_req, res) => {
+    res.json({
+      ...auditLog.getSnapshot(),
+      serverTime: new Date().toISOString(),
+      uptimeSec: Math.floor((Date.now() - serverStartedAt) / 1000),
+    });
+  });
+
+  app.post('/api/system/audit/clear', requireAuth('manage_settings'), (_req, res) => {
+    auditLog.clear();
+    res.json({
+      ...auditLog.getSnapshot(),
+      serverTime: new Date().toISOString(),
+      uptimeSec: Math.floor((Date.now() - serverStartedAt) / 1000),
+    });
   });
 
   // Public media routes for uploaded assets and built-in Plyr audio sample
@@ -303,6 +359,15 @@ async function startServer() {
         state.securitySettings.maxLoginAttempts,
         state.securitySettings.lockoutDurationMinutes
       );
+      auditLog.recordEvent({
+        category: 'auth',
+        severity: fail.locked ? 'error' : 'warn',
+        actor: cleanUser,
+        action: fail.locked ? 'auth.lockout' : 'auth.login_failed',
+        detail: fail.locked
+          ? `Brute-force lockout triggered for ${state.securitySettings.lockoutDurationMinutes}m.`
+          : `Invalid passphrase attempt (${fail.remainingAttempts} remaining).`,
+      });
       res.status(fail.locked ? 429 : 401).json({
         error: fail.locked
           ? `Maximum attempts reached. Vault locked for ${state.securitySettings.lockoutDurationMinutes} minutes.`
@@ -331,6 +396,14 @@ async function startServer() {
       createdAt: Date.now(),
       lastActivityAt: Date.now(),
       locked: false,
+    });
+
+    auditLog.recordEvent({
+      category: 'auth',
+      severity: 'info',
+      actor: user.username,
+      action: 'auth.login_success',
+      detail: `Zero-cookie in-memory session started for ${user.displayName} (${group.name}).`,
     });
 
     res.json({ token, user, group });
@@ -1140,12 +1213,26 @@ async function startServer() {
   }, express.static(store.dirs.publicBuild));
 
   // Ensure unmatched /api/* routes and API errors always return JSON (never HTML)
-  app.use('/api', (_req, res) => {
+  app.use('/api', (req, res) => {
+    auditLog.recordEvent({
+      category: 'system',
+      severity: 'warn',
+      actor: 'api',
+      action: 'api.not_found',
+      detail: `Unmatched API route: ${req.method} ${req.originalUrl}`,
+    });
     res.status(404).json({ error: 'API endpoint not found' });
   });
 
-  app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  app.use('/api', (err: Error, req: Request, res: Response, _next: NextFunction) => {
     console.error('Verselio API error:', err);
+    auditLog.recordEvent({
+      category: 'system',
+      severity: 'error',
+      actor: 'api',
+      action: 'api.internal_error',
+      detail: `${req.method} ${req.originalUrl}: ${err?.message || 'Internal server error'}`,
+    });
     res.status(500).json({ error: err?.message || 'Internal server error' });
   });
 

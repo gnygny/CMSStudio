@@ -522,6 +522,66 @@ test('API client preserves same-origin proxy credentials and retries transient n
   assert.ok(clientSrc.includes("cache: 'no-store'"), 'API client must disable stale HTTP caching on JSON API requests');
 });
 
+test('SystemAuditLog tracks recent server responses, redacts query strings, flags non-JSON responses, and enforces ring-buffer cap', async () => {
+  const { SystemAuditLog, classifyHttpStatus, sanitizeAuditPath } = await import('./audit');
+
+  assert.equal(classifyHttpStatus(200), 'ok');
+  assert.equal(classifyHttpStatus(302), 'redirect');
+  assert.equal(classifyHttpStatus(401), 'client-error');
+  assert.equal(classifyHttpStatus(503), 'server-error');
+  assert.equal(sanitizeAuditPath('/api/auth/status?token=secret123'), '/api/auth/status');
+
+  const log = new SystemAuditLog(12);
+  log.recordResponse({
+    method: 'GET',
+    path: '/api/auth/status?foo=bar',
+    status: 200,
+    contentType: 'application/json; charset=utf-8',
+    durationMs: 3.4,
+    sizeBytes: 230,
+  });
+  log.recordResponse({
+    method: 'POST',
+    path: '/api/auth/login',
+    status: 502,
+    contentType: 'text/html; charset=utf-8',
+    durationMs: 14.2,
+    sizeBytes: 512,
+  });
+  log.recordEvent({
+    category: 'auth',
+    severity: 'warn',
+    actor: 'admin',
+    action: 'auth.login_failed',
+    detail: 'Invalid passphrase attempt.',
+  });
+
+  const snap = log.getSnapshot();
+  assert.equal(snap.summary.totalResponses, 2);
+  assert.equal(snap.summary.okCount, 1);
+  assert.equal(snap.summary.errorCount, 1);
+  assert.equal(snap.summary.nonJsonCount, 1);
+  assert.equal(snap.responses[1].path, '/api/auth/status');
+  assert.equal(snap.events.length, 1);
+
+  // Verify cap enforcement
+  for (let i = 0; i < 20; i++) {
+    log.recordResponse({
+      method: 'GET',
+      path: `/api/test/${i}`,
+      status: 200,
+      contentType: 'application/json',
+      durationMs: 1,
+    });
+  }
+  assert.equal(log.getSnapshot().responses.length, 12);
+
+  log.clear();
+  assert.equal(log.getSnapshot().responses.length, 0);
+  assert.equal(log.getSnapshot().events[0].action, 'audit.cleared');
+});
+
+
 
 
 

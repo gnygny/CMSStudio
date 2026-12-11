@@ -21,6 +21,7 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
+  Activity,
 } from 'lucide-react';
 import { api, type AuthStatusResponse } from './api/client';
 import type { CmsStateBundle, UserAccount, UserGroup } from './types/cms';
@@ -37,6 +38,7 @@ import { ThemeDesignerView } from './components/ThemeDesignerView';
 import { AnimatorView } from './components/AnimatorView';
 import { ToolsAndExportView } from './components/ToolsAndExportView';
 import { SystemAdminView } from './components/SystemAdminView';
+import { ConnectionDiagnosticsPanel, SystemAuditLogView } from './components/SystemAuditLogView';
 import { LivePreviewModal } from './components/LivePreviewModal';
 import { OfflineIndicator, PWAInstallButton } from './components/CrossPlatformInstall';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -52,7 +54,8 @@ type SectionId =
   | 'themes'
   | 'animator'
   | 'tools'
-  | 'system';
+  | 'system'
+  | 'audit';
 
 const NAV_GROUPS: Array<{
   heading: string;
@@ -85,6 +88,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'tools', label: 'Export ZIP & Backups', icon: Package },
       { id: 'system', label: 'Security, Users & Plugins', icon: ShieldCheck },
+      { id: 'audit', label: 'System Audit Log', icon: Activity },
     ],
   },
 ];
@@ -101,6 +105,7 @@ const SECTION_LABELS: Record<SectionId, string> = {
   animator: 'Interactive Animator',
   tools: 'Export ZIP, RSS & Backups',
   system: 'Security, Users, Plugins & Settings',
+  audit: 'System Audit Log & Server Responses',
 };
 
 export default function App() {
@@ -260,8 +265,8 @@ export default function App() {
 
   if (authLoadError && !authStatus) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
-        <div className="max-w-sm w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center space-y-4">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6">
+        <div className="max-w-lg w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center space-y-4">
           <p className="text-sm font-medium text-slate-900 dark:text-white">
             Could not reach Verselio Vault
           </p>
@@ -273,6 +278,7 @@ export default function App() {
           >
             Retry Connection
           </button>
+          <ConnectionDiagnosticsPanel onRetry={() => void loadAuthStatus()} />
         </div>
       </div>
     );
@@ -549,6 +555,7 @@ export default function App() {
           {section === 'system' && (
             <SystemAdminView state={cmsState} onStateChange={setCmsState} />
           )}
+          {section === 'audit' && <SystemAuditLogView />}
         </main>
       </div>
 

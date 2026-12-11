@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Lock, KeyRound, Eye, EyeOff, AlertTriangle } from 'lucide-react';
+import { ShieldCheck, Lock, KeyRound, Eye, EyeOff, AlertTriangle, Activity } from 'lucide-react';
 import type { AuthStatusResponse } from '../api/client';
 import { PWAInstallButton } from './CrossPlatformInstall';
+import { ConnectionDiagnosticsPanel } from './SystemAuditLogView';
 
 interface AuthGateProps {
   mode: 'setup' | 'login' | 'locked';
@@ -39,6 +40,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const minLen = status?.minPasswordLength ?? 10;
   const strength = measureStrength(password, minLen);
@@ -255,9 +257,20 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </span>
             </div>
           </div>
-          <div className="pt-2">
+          <div className="pt-2 flex items-center justify-between gap-2 flex-wrap">
             <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={() => setShowDiagnostics((v) => !v)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>{showDiagnostics ? 'Hide Server Responses' : 'Recent Server Responses'}</span>
+            </button>
           </div>
+          {showDiagnostics && (
+            <ConnectionDiagnosticsPanel onRetry={() => setShowDiagnostics(true)} />
+          )}
         </div>
       </div>
     </div>

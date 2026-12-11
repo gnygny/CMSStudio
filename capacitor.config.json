@@ -1,0 +1,13 @@
+{
+  "appId": "studio.verselio.cms",
+  "appName": "Verselio",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

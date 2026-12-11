@@ -27,6 +27,91 @@ export interface PaymentSecretsStatus {
   updatedAt?: string;
 }
 
+export interface ClientResponseTrace {
+  id: string;
+  timestamp: string;
+  method: string;
+  url: string;
+  attempt: number;
+  status: number;
+  ok: boolean;
+  contentType: string;
+  redirected: boolean;
+  finalUrl: string;
+  durationMs: number;
+  jsonValid: boolean;
+  bodyPreview: string;
+  error?: string;
+}
+
+export interface ServerAuditResponseRecord {
+  id: string;
+  timestamp: string;
+  method: string;
+  path: string;
+  status: number;
+  contentType: string;
+  durationMs: number;
+  sizeBytes: number;
+  outcome: 'ok' | 'redirect' | 'client-error' | 'server-error';
+  isJson: boolean;
+  note?: string;
+}
+
+export interface ServerAuditEventRecord {
+  id: string;
+  timestamp: string;
+  category: 'auth' | 'security' | 'vault' | 'content' | 'export' | 'system';
+  severity: 'info' | 'warn' | 'error';
+  actor: string;
+  action: string;
+  detail: string;
+}
+
+export interface SystemAuditSnapshot {
+  summary: {
+    totalResponses: number;
+    okCount: number;
+    errorCount: number;
+    nonJsonCount: number;
+    avgDurationMs: number;
+    eventCount: number;
+    startedAt: string;
+  };
+  responses: ServerAuditResponseRecord[];
+  events: ServerAuditEventRecord[];
+  serverTime: string;
+  uptimeSec: number;
+}
+
+export interface HealthPingResponse {
+  ok: boolean;
+  service: string;
+  timestamp: string;
+  uptimeSec: number;
+  pqAlgorithm: string;
+}
+
+const SENSITIVE_PREVIEW_PATHS = [
+  '/api/auth/login',
+  '/api/auth/setup',
+  '/api/auth/unlock',
+  '/api/auth/change-password',
+  '/api/settings/payment-secrets',
+];
+
+function isSensitiveEndpoint(url: string): boolean {
+  return SENSITIVE_PREVIEW_PATHS.some((p) => url.startsWith(p));
+}
+
+function buildSafeBodyPreview(url: string, rawText: string, jsonValid: boolean): string {
+  if (!rawText) return '(empty response body)';
+  if (jsonValid && isSensitiveEndpoint(url)) {
+    return 'JSON payload (sensitive fields redacted)';
+  }
+  return rawText.replace(/\s+/g, ' ').trim().slice(0, 280);
+}
+
 export class ApiError extends Error {
   status: number;
   locked?: boolean;
@@ -43,6 +128,9 @@ export class ApiError extends Error {
 export class VerselioClient {
   private token: string | null = null;
   private onLockCallback: (() => void) | null = null;
+  private traces: ClientResponseTrace[] = [];
+  private traceListeners = new Set<() => void>();
+  private traceSeq = 0;
 
   public setToken(token: string | null): void {
     this.token = token;
@@ -56,16 +144,56 @@ export class VerselioClient {
     this.onLockCallback = cb;
   }
 
+  public getClientTraces(): ClientResponseTrace[] {
+    return [...this.traces];
+  }
+
+  public clearClientTraces(): void {
+    this.traces = [];
+    this.notifyTraceListeners();
+  }
+
+  public subscribeTraces(listener: () => void): () => void {
+    this.traceListeners.add(listener);
+    return () => {
+      this.traceListeners.delete(listener);
+    };
+  }
+
+  private notifyTraceListeners(): void {
+    this.traceListeners.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore subscriber errors
+      }
+    });
+  }
+
+  private recordTrace(trace: Omit<ClientResponseTrace, 'id' | 'timestamp'>): void {
+    this.traces.unshift({
+      ...trace,
+      id: `cli-${Date.now()}-${++this.traceSeq}`,
+      timestamp: new Date().toISOString(),
+    });
+    if (this.traces.length > 60) {
+      this.traces.length = 60;
+    }
+    this.notifyTraceListeners();
+  }
+
   private async fetchWithRetry(
     url: string,
     init: RequestInit,
     expectJson = true
-  ): Promise<Response> {
+  ): Promise<{ res: Response; attempt: number; durationMs: number }> {
     const maxAttempts = 3;
+    const method = (init.method || 'GET').toUpperCase();
     let lastErr: unknown = null;
-    let lastResponse: Response | null = null;
+    let lastResult: { res: Response; attempt: number; durationMs: number } | null = null;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
       try {
         // Use same-origin credentials so reverse proxies / Cloud Run gateways preserve
         // platform authentication while Verselio itself sets zero application cookies.
@@ -74,18 +202,61 @@ export class VerselioClient {
           credentials: 'same-origin',
           cache: 'no-store',
         });
+        const durationMs = Math.round(
+          ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - started) * 10
+        ) / 10;
 
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         const isTransientGateway = res.status === 502 || res.status === 503 || res.status === 504;
         const isUnexpectedHtml = expectJson && res.ok && contentType.includes('text/html');
 
         if ((isTransientGateway || isUnexpectedHtml) && attempt < maxAttempts - 1) {
-          lastResponse = res;
+          let snippet = '';
+          try {
+            snippet = (await res.clone().text()).replace(/\s+/g, ' ').trim().slice(0, 220);
+          } catch {
+            snippet = '';
+          }
+          this.recordTrace({
+            method,
+            url,
+            attempt: attempt + 1,
+            status: res.status,
+            ok: res.ok,
+            contentType: contentType || 'unknown',
+            redirected: res.redirected,
+            finalUrl: res.url || url,
+            durationMs,
+            jsonValid: false,
+            bodyPreview: snippet || '(non-JSON gateway response)',
+            error: isUnexpectedHtml
+              ? 'Proxy returned HTML instead of JSON — retrying'
+              : `Gateway HTTP ${res.status} — retrying`,
+          });
+          lastResult = { res, attempt: attempt + 1, durationMs };
           await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
           continue;
         }
-        return res;
+        return { res, attempt: attempt + 1, durationMs };
       } catch (err) {
+        const durationMs = Math.round(
+          ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - started) * 10
+        ) / 10;
+        const errMsg = err instanceof Error ? err.message : 'Network error';
+        this.recordTrace({
+          method,
+          url,
+          attempt: attempt + 1,
+          status: 0,
+          ok: false,
+          contentType: 'network-error',
+          redirected: false,
+          finalUrl: url,
+          durationMs,
+          jsonValid: false,
+          bodyPreview: '(request failed before receiving HTTP response)',
+          error: errMsg,
+        });
         lastErr = err;
         if (attempt < maxAttempts - 1) {
           await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
@@ -93,7 +264,7 @@ export class VerselioClient {
       }
     }
 
-    if (lastResponse) return lastResponse;
+    if (lastResult) return lastResult;
 
     const msg =
       lastErr instanceof Error && lastErr.message
@@ -103,6 +274,7 @@ export class VerselioClient {
   }
 
   private async request<T>(url: string, options: RequestInit = {}): Promise<T> {
+    const method = (options.method || 'GET').toUpperCase();
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
@@ -112,7 +284,8 @@ export class VerselioClient {
       headers['Authorization'] = `Bearer ${this.token}`;
     }
 
-    const res = await this.fetchWithRetry(url, { ...options, headers }, true);
+    const { res, attempt, durationMs } = await this.fetchWithRetry(url, { ...options, headers }, true);
+    const contentType = (res.headers.get('content-type') || 'unknown').split(';')[0].trim().toLowerCase();
     const rawText = await res.text();
     let parsed: Record<string, unknown> | null = null;
     if (rawText) {
@@ -122,6 +295,30 @@ export class VerselioClient {
         parsed = null;
       }
     }
+
+    const jsonValid = parsed !== null;
+    const errorDetail = !res.ok
+      ? typeof parsed?.error === 'string'
+        ? parsed.error
+        : `HTTP ${res.status}`
+      : !jsonValid
+        ? 'Unexpected non-JSON response'
+        : undefined;
+
+    this.recordTrace({
+      method,
+      url,
+      attempt,
+      status: res.status,
+      ok: res.ok,
+      contentType,
+      redirected: res.redirected,
+      finalUrl: res.url || url,
+      durationMs,
+      jsonValid,
+      bodyPreview: buildSafeBodyPreview(url, rawText, jsonValid),
+      error: errorDetail,
+    });
 
     if (res.status === 423) {
       this.onLockCallback?.();
@@ -144,6 +341,18 @@ export class VerselioClient {
       throw new ApiError('Server returned an unexpected non-JSON response. Please retry.', res.status);
     }
     return parsed as T;
+  }
+
+  public pingHealth(): Promise<HealthPingResponse> {
+    return this.request<HealthPingResponse>('/api/system/health');
+  }
+
+  public fetchSystemAudit(): Promise<SystemAuditSnapshot> {
+    return this.request<SystemAuditSnapshot>('/api/system/audit');
+  }
+
+  public clearSystemAudit(): Promise<SystemAuditSnapshot> {
+    return this.request<SystemAuditSnapshot>('/api/system/audit/clear', { method: 'POST' });
   }
 
   public getAuthStatus(): Promise<AuthStatusResponse> {
@@ -346,7 +555,7 @@ export class VerselioClient {
   public async downloadProtectedFile(url: string, fallbackFilename: string): Promise<void> {
     const headers: Record<string, string> = {};
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-    const res = await this.fetchWithRetry(url, { headers }, false);
+    const { res } = await this.fetchWithRetry(url, { headers }, false);
     if (!res.ok) throw new ApiError('Download failed', res.status);
     const blob = await res.blob();
     const disp = res.headers.get('Content-Disposition') || '';
