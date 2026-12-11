@@ -187,5 +187,8 @@ const sha256 = crypto.createHash('sha256').update(fs.readFileSync(artifactPath))
 const checksumLine = `${sha256}  ${path.basename(artifactPath)}\n`;
 fs.writeFileSync(path.join(releaseDir, `${path.basename(artifactPath)}.sha256`), checksumLine, 'utf8');
 
+// Remove uncompressed staging directory so CI artifact uploads only include the compressed archive + checksum
+fs.rmSync(stagingDir, { recursive: true, force: true });
+
 console.log(`Packaged ${path.basename(artifactPath)} (${(fs.statSync(artifactPath).size / 1024).toFixed(1)} KB)`);
 console.log(`SHA-256: ${sha256}`);
