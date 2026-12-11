@@ -75,8 +75,11 @@ test('scrypt password hashing, password strength, and brute-force lockout guard 
 });
 
 test('safeResolve blocks path traversal attempts', () => {
-  const base = '/tmp/verselio-base';
-  assert.equal(safeResolve(base, 'content', '2026-12', 'post.vsl.pq'), '/tmp/verselio-base/content/2026-12/post.vsl.pq');
+  const base = path.resolve(os.tmpdir(), 'verselio-base');
+  assert.equal(
+    safeResolve(base, 'content', '2026-12', 'post.vsl.pq'),
+    path.join(base, 'content', '2026-12', 'post.vsl.pq')
+  );
   assert.throws(() => safeResolve(base, '..', 'etc', 'passwd'));
 });
 
@@ -580,6 +583,23 @@ test('SystemAuditLog tracks recent server responses, redacts query strings, flag
   assert.equal(log.getSnapshot().responses.length, 0);
   assert.equal(log.getSnapshot().events[0].action, 'audit.cleared');
 });
+
+test('GitHub Actions cross-platform workflow avoids startup_failure expression traps', () => {
+  const wfPath = path.resolve(process.cwd(), '.github', 'workflows', 'verselio-cross-platform.yml');
+  const wf = fs.readFileSync(wfPath, 'utf8');
+  assert.ok(!wf.includes('\t'), 'Workflow YAML must not contain tab characters');
+  assert.ok(
+    !/^\s*if:\s*.*secrets\./m.test(wf),
+    'Workflow must never reference secrets.* directly inside if: expressions (causes GitHub Actions startup_failure)'
+  );
+  assert.ok(
+    !wf.includes("cache: 'npm'"),
+    'Workflow must not require package-lock.json cache when npm lockfile is absent'
+  );
+  assert.ok(wf.includes('ubuntu-latest') && wf.includes('macos-latest') && wf.includes('windows-latest'));
+  assert.ok(wf.includes('assembleDebug'));
+});
+
 
 
 
