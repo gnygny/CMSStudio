@@ -1,0 +1,1257 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+import {
+  BruteForceGuard,
+  hashPassword,
+  validatePasswordStrength,
+  verifyPassword,
+} from './server/crypto';
+import {
+  buildStaticSiteZip,
+  exportAsPlainText,
+  exportAsSingleHtml,
+  generateEpubBuffer,
+  generateRssXml,
+  generateSitemapXml,
+  generateWebServerConfigs,
+  parseWordPressWxrXml,
+} from './server/exporter';
+import { FlatFileCmsStore } from './server/storage';
+import type {
+  AnimationProject,
+  AuthorItem,
+  Blueprint,
+  CategoryItem,
+  GalleryCollection,
+  MediaItem,
+  MenuCollection,
+  PageEntry,
+  PermissionKey,
+  PluginItem,
+  PostEntry,
+  StoreCoupon,
+  StoreProduct,
+  TagItem,
+  ThemeConfig,
+  UserAccount,
+  UserGroup,
+} from './src/types/cms';
+import { slugify } from './src/utils/blueprints';
+
+interface ActiveSession {
+  token: string;
+  userId: string;
+  username: string;
+  groupId: string;
+  createdAt: number;
+  lastActivityAt: number;
+  locked: boolean;
+}
+
+const PORT = Number(process.env.PORT) || 3000;
+const store = new FlatFileCmsStore();
+const bruteForce = new BruteForceGuard();
+const sessions = new Map<string, ActiveSession>();
+
+function generateWarmDemoWavBuffer(): Buffer {
+  // Generates a tiny valid 2.4-second 16-bit PCM WAV chord so Plyr audio works offline with zero external URLs
+  const sampleRate = 16000;
+  const durationSec = 2.4;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(1, 22); // mono
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(dataSize, 40);
+
+  const freqs = [261.63, 329.63, 392.0, 523.25];
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const env = Math.min(1, t * 5) * Math.exp(-t * 1.15);
+    let sample = 0;
+    for (const f of freqs) {
+      sample += Math.sin(2 * Math.PI * f * t) / freqs.length;
+    }
+    buf.writeInt16LE(Math.round(sample * env * 14000), 44 + i * 2);
+  }
+  return buf;
+}
+
+const DEMO_AUDIO_WAV = generateWarmDemoWavBuffer();
+
+function getClientKey(req: Request, username = 'admin'): string {
+  const ip = req.ip || req.socket.remoteAddress || 'local';
+  return `${ip}:${username.toLowerCase()}`;
+}
+
+function getBearerToken(req: Request): string | null {
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return null;
+}
+
+function requireAuth(permission?: PermissionKey) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const session = sessions.get(token);
+    if (!session) {
+      res.status(401).json({ error: 'Session expired or invalid' });
+      return;
+    }
+    const state = store.getState();
+    const lockMs = Math.max(1, state.securitySettings.inactivityLockMinutes) * 60 * 1000;
+    if (Date.now() - session.lastActivityAt > lockMs) {
+      session.locked = true;
+    }
+    if (session.locked) {
+      res.status(423).json({ error: 'Vault session locked due to inactivity', locked: true });
+      return;
+    }
+
+    if (permission) {
+      const group = state.groups.find((g) => g.id === session.groupId);
+      if (!group || !group.permissions[permission]) {
+        res.status(403).json({ error: `Permission denied: ${permission}` });
+        return;
+      }
+    }
+
+    session.lastActivityAt = Date.now();
+    (req as Request & { session?: ActiveSession }).session = session;
+    next();
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '12mb' }));
+
+  // Zero-cookie & GDPR/CCPA/PECR hardening headers
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'interest-cohort=()');
+    if (req.path.startsWith('/api/') && !req.path.startsWith('/api/media/')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+    next();
+  });
+
+  // Public media routes for uploaded assets and built-in Plyr audio sample
+  app.get('/api/media/demo-audio', (_req, res) => {
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(DEMO_AUDIO_WAV);
+  });
+
+  app.get('/api/media/file/:filename', (req, res) => {
+    try {
+      const filePath = store.resolveMediaFile(req.params.filename);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+      res.sendFile(filePath);
+    } catch {
+      res.status(400).json({ error: 'Invalid file path' });
+    }
+  });
+
+  // Auth status (safe public info: whether first-run admin vault claim is required)
+  app.get('/api/auth/status', (_req, res) => {
+    const envPassConfigured = Boolean(process.env.VERSELIO_ADMIN_PASSWORD?.trim());
+    const authRec = store.getAuthRecord();
+    const state = store.getState();
+    res.json({
+      requiresSetup: !envPassConfigured && !authRec.claimed,
+      envPasswordActive: envPassConfigured,
+      pqAlgorithm: state.securitySettings.pqAlgorithm,
+      keyFingerprint: state.securitySettings.keyFingerprint,
+      minPasswordLength: state.securitySettings.minPasswordLength,
+      requireComplexity: state.securitySettings.requireUpperLowerNumberSymbol,
+      maxLoginAttempts: state.securitySettings.maxLoginAttempts,
+      inactivityLockMinutes: state.securitySettings.inactivityLockMinutes,
+    });
+  });
+
+  // First-run atomic admin claim route (locks itself permanently once claimed or if env password is set)
+  app.post('/api/auth/setup', (req, res) => {
+    if (process.env.VERSELIO_ADMIN_PASSWORD?.trim()) {
+      res.status(409).json({ error: 'Admin password is managed by server environment configuration.' });
+      return;
+    }
+    const existing = store.getAuthRecord();
+    if (existing.claimed) {
+      res.status(409).json({ error: 'Admin vault has already been claimed.' });
+      return;
+    }
+
+    const { username = 'admin', password = '' } = req.body ?? {};
+    const state = store.getState();
+    const strength = validatePasswordStrength(
+      String(password),
+      state.securitySettings.minPasswordLength,
+      state.securitySettings.requireUpperLowerNumberSymbol
+    );
+    if (!strength.valid) {
+      res.status(400).json({ error: strength.errors.join('. ') });
+      return;
+    }
+
+    const cleanUser = String(username).trim().slice(0, 48) || 'admin';
+    const hash = hashPassword(String(password));
+    store.saveAuthRecord({
+      claimed: true,
+      adminUsername: cleanUser,
+      passwordHash: hash,
+      claimedAt: new Date().toISOString(),
+    });
+
+    // Update primary admin username if changed
+    store.updateState((s) => {
+      if (s.users[0]) {
+        s.users[0].username = cleanUser;
+        s.users[0].lastLoginAt = new Date().toISOString();
+      }
+    });
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const session: ActiveSession = {
+      token,
+      userId: 'usr-admin',
+      username: cleanUser,
+      groupId: 'grp-admin',
+      createdAt: Date.now(),
+      lastActivityAt: Date.now(),
+      locked: false,
+    };
+    sessions.set(token, session);
+
+    res.json({
+      token,
+      user: store.getState().users[0],
+      group: store.getState().groups[0],
+    });
+  });
+
+  function verifyActiveAdminPassword(candidate: string): { initialized: boolean; valid: boolean } {
+    const envPass = process.env.VERSELIO_ADMIN_PASSWORD?.trim();
+    const authRec = store.getAuthRecord();
+
+    if (authRec.overriddenByAdmin && authRec.passwordHash) {
+      return { initialized: true, valid: verifyPassword(candidate, authRec.passwordHash) };
+    }
+    if (envPass) {
+      const a = Buffer.from(candidate, 'utf8');
+      const b = Buffer.from(envPass, 'utf8');
+      return { initialized: true, valid: a.length === b.length && crypto.timingSafeEqual(a, b) };
+    }
+    if (authRec.claimed && authRec.passwordHash) {
+      return { initialized: true, valid: verifyPassword(candidate, authRec.passwordHash) };
+    }
+    return { initialized: false, valid: false };
+  }
+
+  // Login with brute-force protection
+  app.post('/api/auth/login', (req, res) => {
+    const { username = 'admin', password = '' } = req.body ?? {};
+    const cleanUser = String(username).trim() || 'admin';
+    const bfKey = getClientKey(req, cleanUser);
+    const state = store.getState();
+
+    const check = bruteForce.check(bfKey);
+    if (!check.allowed) {
+      res.status(429).json({
+        error: `Too many failed attempts. Vault locked for ${check.retryAfterSec}s.`,
+        retryAfterSec: check.retryAfterSec,
+      });
+      return;
+    }
+
+    const verification = verifyActiveAdminPassword(String(password));
+    if (!verification.initialized) {
+      res.status(409).json({ error: 'Vault not yet initialized. Complete first-run setup.' });
+      return;
+    }
+    const valid = verification.valid;
+
+    if (!valid) {
+      const fail = bruteForce.recordFailure(
+        bfKey,
+        state.securitySettings.maxLoginAttempts,
+        state.securitySettings.lockoutDurationMinutes
+      );
+      res.status(fail.locked ? 429 : 401).json({
+        error: fail.locked
+          ? `Maximum attempts reached. Vault locked for ${state.securitySettings.lockoutDurationMinutes} minutes.`
+          : `Invalid passphrase. ${fail.remainingAttempts} attempt(s) remaining before lockout.`,
+        remainingAttempts: fail.remainingAttempts,
+        retryAfterSec: fail.retryAfterSec,
+      });
+      return;
+    }
+
+    bruteForce.recordSuccess(bfKey);
+    const user = state.users.find((u) => u.username === cleanUser) || state.users[0];
+    const group = state.groups.find((g) => g.id === user.groupId) || state.groups[0];
+
+    store.updateState((s) => {
+      const found = s.users.find((u) => u.id === user.id);
+      if (found) found.lastLoginAt = new Date().toISOString();
+    });
+
+    const token = crypto.randomBytes(32).toString('hex');
+    sessions.set(token, {
+      token,
+      userId: user.id,
+      username: user.username,
+      groupId: group.id,
+      createdAt: Date.now(),
+      lastActivityAt: Date.now(),
+      locked: false,
+    });
+
+    res.json({ token, user, group });
+  });
+
+  // Lock & Unlock active session (Inactivity Locker)
+  app.post('/api/auth/lock', (req, res) => {
+    const token = getBearerToken(req);
+    if (token && sessions.has(token)) {
+      sessions.get(token)!.locked = true;
+    }
+    res.json({ locked: true });
+  });
+
+  app.post('/api/auth/unlock', (req, res) => {
+    const token = getBearerToken(req);
+    const session = token ? sessions.get(token) : null;
+    if (!session) {
+      res.status(401).json({ error: 'Session expired' });
+      return;
+    }
+    const { password = '' } = req.body ?? {};
+    const bfKey = getClientKey(req, session.username);
+    const state = store.getState();
+
+    const check = bruteForce.check(bfKey);
+    if (!check.allowed) {
+      res.status(429).json({
+        error: `Locker cooldown active. Retry in ${check.retryAfterSec}s.`,
+        retryAfterSec: check.retryAfterSec,
+      });
+      return;
+    }
+
+    const { valid } = verifyActiveAdminPassword(String(password));
+
+    if (!valid) {
+      const fail = bruteForce.recordFailure(
+        bfKey,
+        state.securitySettings.maxLoginAttempts,
+        state.securitySettings.lockoutDurationMinutes
+      );
+      res.status(fail.locked ? 429 : 401).json({
+        error: fail.locked
+          ? `Locked out for ${state.securitySettings.lockoutDurationMinutes} minutes.`
+          : `Incorrect passphrase. ${fail.remainingAttempts} attempt(s) left.`,
+      });
+      return;
+    }
+
+    bruteForce.recordSuccess(bfKey);
+    session.locked = false;
+    session.lastActivityAt = Date.now();
+    res.json({ unlocked: true });
+  });
+
+  // Change master administrator password (verifies current passphrase, enforces policy, rotates token)
+  app.post('/api/auth/change-password', requireAuth('manage_settings'), (req, res) => {
+    const currentToken = getBearerToken(req)!;
+    const session = (req as Request & { session?: ActiveSession }).session!;
+    const { currentPassword = '', newPassword = '' } = req.body ?? {};
+    const state = store.getState();
+    const bfKey = getClientKey(req, session.username);
+
+    const check = bruteForce.check(bfKey);
+    if (!check.allowed) {
+      res.status(429).json({
+        error: `Too many failed attempts. Try again in ${check.retryAfterSec}s.`,
+        retryAfterSec: check.retryAfterSec,
+      });
+      return;
+    }
+
+    const currentStr = String(currentPassword);
+    const nextStr = String(newPassword);
+    if (!currentStr || !nextStr) {
+      res.status(400).json({ error: 'Current passphrase and new passphrase are required.' });
+      return;
+    }
+
+    const { valid } = verifyActiveAdminPassword(currentStr);
+    if (!valid) {
+      const fail = bruteForce.recordFailure(
+        bfKey,
+        state.securitySettings.maxLoginAttempts,
+        state.securitySettings.lockoutDurationMinutes
+      );
+      res.status(fail.locked ? 429 : 401).json({
+        error: fail.locked
+          ? `Maximum attempts reached. Vault locked for ${state.securitySettings.lockoutDurationMinutes} minutes.`
+          : `Current passphrase is incorrect. ${fail.remainingAttempts} attempt(s) remaining.`,
+      });
+      return;
+    }
+
+    if (nextStr === currentStr) {
+      res.status(400).json({ error: 'New passphrase must be different from your current passphrase.' });
+      return;
+    }
+
+    const strength = validatePasswordStrength(
+      nextStr,
+      state.securitySettings.minPasswordLength,
+      state.securitySettings.requireUpperLowerNumberSymbol
+    );
+    if (!strength.valid) {
+      res.status(400).json({ error: strength.errors.join('. ') });
+      return;
+    }
+
+    bruteForce.recordSuccess(bfKey);
+    const now = new Date().toISOString();
+    const prevAuth = store.getAuthRecord();
+    store.saveAuthRecord({
+      claimed: true,
+      adminUsername: prevAuth.adminUsername || session.username || 'admin',
+      passwordHash: hashPassword(nextStr),
+      claimedAt: prevAuth.claimedAt || now,
+      passwordUpdatedAt: now,
+      overriddenByAdmin: true,
+    });
+
+    // Invalidate all existing sessions and issue a fresh token for the caller
+    sessions.clear();
+    const freshToken = crypto.randomBytes(32).toString('hex');
+    sessions.set(freshToken, {
+      ...session,
+      token: freshToken,
+      lastActivityAt: Date.now(),
+      locked: false,
+    });
+
+    res.json({
+      ok: true,
+      token: freshToken,
+      updatedAt: now,
+      rotatedFrom: currentToken.slice(0, 4),
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = getBearerToken(req);
+    if (token) sessions.delete(token);
+    res.json({ ok: true });
+  });
+
+  // Payment gateway secrets (PQ-encrypted server-side vault; GET returns masked status only)
+  app.get('/api/settings/payment-secrets', requireAuth('manage_settings'), (_req, res) => {
+    res.json(store.getPaymentSecretsStatus());
+  });
+
+  app.put('/api/settings/payment-secrets', requireAuth('manage_settings'), (req, res) => {
+    const { stripeSecretKey, paypalClientSecret, clearStripe, clearPaypal } = req.body ?? {};
+    const existing = store.getPaymentSecrets();
+    const next = { ...existing };
+
+    if (clearStripe) {
+      delete next.stripeSecretKey;
+    } else if (typeof stripeSecretKey === 'string' && stripeSecretKey.trim().length > 0) {
+      const cleanStripe = stripeSecretKey.trim();
+      if (/\s/.test(cleanStripe) || cleanStripe.length < 10 || cleanStripe.length > 256) {
+        res.status(400).json({ error: 'Stripe secret key must be 10–256 characters with no spaces.' });
+        return;
+      }
+      if (cleanStripe.startsWith('pk_')) {
+        res.status(400).json({ error: 'Enter a Stripe secret key (sk_test_ or sk_live_), not a publishable key (pk_).' });
+        return;
+      }
+      next.stripeSecretKey = cleanStripe;
+    }
+
+    if (clearPaypal) {
+      delete next.paypalClientSecret;
+    } else if (typeof paypalClientSecret === 'string' && paypalClientSecret.trim().length > 0) {
+      const cleanPaypal = paypalClientSecret.trim();
+      if (/\s/.test(cleanPaypal) || cleanPaypal.length < 10 || cleanPaypal.length > 256) {
+        res.status(400).json({ error: 'PayPal client secret must be 10–256 characters with no spaces.' });
+        return;
+      }
+      next.paypalClientSecret = cleanPaypal;
+    }
+
+    next.updatedAt = new Date().toISOString();
+    store.savePaymentSecrets(next);
+    res.json(store.getPaymentSecretsStatus());
+  });
+
+  // Full CMS state bootstrap (authenticated)
+  app.get('/api/cms/state', requireAuth(), (_req, res) => {
+    res.json(store.getState());
+  });
+
+  // POSTS CRUD + Revisions + Alias tracking
+  app.post('/api/posts', requireAuth('manage_posts'), (req, res) => {
+    const input = req.body as Partial<PostEntry>;
+    const now = new Date().toISOString();
+    const title = (input.title || '').trim();
+    if (!title) {
+      res.status(400).json({ error: 'Post title is required' });
+      return;
+    }
+    const slug = slugify(input.slug || title);
+    const id = input.id || `post-${Date.now()}`;
+    const post: PostEntry = {
+      id,
+      type: 'post',
+      title,
+      slug,
+      monthFolder: input.monthFolder || now.slice(0, 7),
+      status: input.status || 'draft',
+      scheduledAt: input.scheduledAt,
+      excerpt: input.excerpt || '',
+      editorMode: input.editorMode || 'blocks',
+      contentMarkdown: input.contentMarkdown || '',
+      contentHtml: input.contentHtml || '',
+      blocks: input.blocks || [],
+      heroImage: input.heroImage || '',
+      categoryIds: input.categoryIds || [],
+      tags: input.tags || [],
+      authorId: input.authorId || store.getState().authors[0]?.id || 'auth-claire',
+      blueprintId: input.blueprintId || 'bp-editorial',
+      customFields: input.customFields || {},
+      customFile: input.customFile,
+      featured: Boolean(input.featured),
+      order: typeof input.order === 'number' ? input.order : 0,
+      paywall: input.paywall || { enabled: false, price: 9, currency: 'USD', previewExcerpt: '', paypalReceiver: '' },
+      seo: input.seo || { metaTitle: title, metaDescription: '', canonicalUrl: '', noIndex: false, ogImage: '', focusKeyword: '' },
+      workflow: input.workflow || { preCommitRewriteRule: 'none', revalidateOnPublish: true, notifyWebhookUrl: '' },
+      revisions: [
+        {
+          id: `rev-${Date.now()}`,
+          revNumber: 1,
+          createdAt: now,
+          authorId: input.authorId || 'auth-claire',
+          note: 'Initial save',
+          title,
+          slug,
+          status: input.status || 'draft',
+          editorMode: input.editorMode || 'blocks',
+          contentMarkdown: input.contentMarkdown || '',
+          contentHtml: input.contentHtml || '',
+          blocks: input.blocks || [],
+        },
+      ],
+      revisionCounter: 1,
+      createdAt: now,
+      updatedAt: now,
+      views: 0,
+    };
+
+    const nextState = store.updateState((s) => {
+      s.posts.unshift(post);
+      s.posts.forEach((p, idx) => {
+        p.order = idx;
+      });
+    }, true);
+    res.json({ post, state: nextState });
+  });
+
+  app.put('/api/posts/reorder', requireAuth('manage_posts'), (req, res) => {
+    const { orderList } = req.body as { orderList: Array<{ id: string; order: number }> };
+    if (!Array.isArray(orderList)) {
+      res.status(400).json({ error: 'orderList array is required' });
+      return;
+    }
+    const orderMap = new Map(orderList.map((item, idx) => [item.id, typeof item.order === 'number' ? item.order : idx]));
+    const nextState = store.updateState((s) => {
+      s.posts.forEach((post, fallbackIdx) => {
+        const nextOrder = orderMap.get(post.id);
+        post.order = nextOrder !== undefined ? nextOrder : fallbackIdx + orderList.length;
+      });
+      s.posts.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      s.posts.forEach((post, idx) => {
+        post.order = idx;
+      });
+    });
+    res.json({ state: nextState });
+  });
+
+  app.put('/api/posts/:id', requireAuth('manage_posts'), (req, res) => {
+    const id = req.params.id;
+    const patch = req.body as Partial<PostEntry> & { revisionNote?: string };
+    const now = new Date().toISOString();
+
+    let updatedPost: PostEntry | null = null;
+    const nextState = store.updateState((s) => {
+      const idx = s.posts.findIndex((p) => p.id === id);
+      if (idx === -1) return;
+      const prev = s.posts[idx];
+      const nextSlug = slugify(patch.slug || patch.title || prev.slug);
+
+      // Record URL alias automatically if slug changed
+      if (nextSlug !== prev.slug) {
+        const fromPath = `/posts/${prev.slug}`;
+        const toPath = `/posts/${nextSlug}`;
+        if (!s.aliases.some((a) => a.fromPath === fromPath)) {
+          s.aliases.unshift({
+            id: `alias-${Date.now()}`,
+            fromPath,
+            toPath,
+            entryId: prev.id,
+            entryType: 'post',
+            createdAt: now,
+          });
+        }
+      }
+
+      const nextRevNum = (prev.revisionCounter || prev.revisions.length) + 1;
+      const newRevision = {
+        id: `rev-${Date.now()}`,
+        revNumber: nextRevNum,
+        createdAt: now,
+        authorId: patch.authorId || prev.authorId,
+        note: patch.revisionNote || `Revision #${nextRevNum}`,
+        title: patch.title ?? prev.title,
+        slug: nextSlug,
+        status: patch.status ?? prev.status,
+        editorMode: patch.editorMode ?? prev.editorMode,
+        contentMarkdown: patch.contentMarkdown ?? prev.contentMarkdown,
+        contentHtml: patch.contentHtml ?? prev.contentHtml,
+        blocks: patch.blocks ?? prev.blocks,
+      };
+
+      const { revisionNote: _ignore, ...cleanPatch } = patch;
+      updatedPost = {
+        ...prev,
+        ...cleanPatch,
+        slug: nextSlug,
+        revisions: [newRevision, ...(patch.revisions ?? prev.revisions)],
+        revisionCounter: nextRevNum,
+        updatedAt: now,
+      };
+      s.posts[idx] = updatedPost;
+    }, true);
+
+    if (!updatedPost) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    res.json({ post: updatedPost, state: nextState });
+  });
+
+  app.delete('/api/posts/:id', requireAuth('manage_posts'), (req, res) => {
+    const id = req.params.id;
+    const nextState = store.updateState((s) => {
+      s.posts = s.posts.filter((p) => p.id !== id);
+    }, true);
+    res.json({ state: nextState });
+  });
+
+  // Bulk or single revision management
+  app.put('/api/posts/:id/revisions', requireAuth('manage_posts'), (req, res) => {
+    const id = req.params.id;
+    const { revisions } = req.body as { revisions: PostEntry['revisions'] };
+    const nextState = store.updateState((s) => {
+      const post = s.posts.find((p) => p.id === id);
+      if (post && Array.isArray(revisions)) {
+        post.revisions = revisions;
+      }
+    });
+    res.json({ state: nextState });
+  });
+
+  // PAGES CRUD + Tree Reorder + Alias tracking
+  app.post('/api/pages', requireAuth('manage_pages'), (req, res) => {
+    const input = req.body as Partial<PageEntry>;
+    const now = new Date().toISOString();
+    const title = (input.title || '').trim();
+    if (!title) {
+      res.status(400).json({ error: 'Page title is required' });
+      return;
+    }
+    const slug = slugify(input.slug || title);
+    const page: PageEntry = {
+      id: input.id || `page-${Date.now()}`,
+      type: 'page',
+      title,
+      slug,
+      monthFolder: input.monthFolder || now.slice(0, 7),
+      status: input.status || 'published',
+      scheduledAt: input.scheduledAt,
+      excerpt: input.excerpt || '',
+      editorMode: input.editorMode || 'blocks',
+      contentMarkdown: input.contentMarkdown || '',
+      contentHtml: input.contentHtml || '',
+      blocks: input.blocks || [],
+      heroImage: input.heroImage || '',
+      categoryIds: input.categoryIds || [],
+      tags: input.tags || [],
+      authorId: input.authorId || store.getState().authors[0]?.id || 'auth-claire',
+      blueprintId: input.blueprintId || 'bp-standard-page',
+      customFields: input.customFields || {},
+      seo: input.seo || { metaTitle: title, metaDescription: '', canonicalUrl: '', noIndex: false, ogImage: '', focusKeyword: '' },
+      workflow: input.workflow || { preCommitRewriteRule: 'none', revalidateOnPublish: true, notifyWebhookUrl: '' },
+      revisions: [],
+      revisionCounter: 1,
+      parentId: input.parentId ?? null,
+      order: input.order ?? store.getState().pages.length,
+      template: input.template || 'default',
+      is404: Boolean(input.is404),
+      createdAt: now,
+      updatedAt: now,
+      views: 0,
+    };
+
+    const nextState = store.updateState((s) => {
+      s.pages.push(page);
+    }, true);
+    res.json({ page, state: nextState });
+  });
+
+  app.put('/api/pages/reorder', requireAuth('manage_pages'), (req, res) => {
+    const { orderList } = req.body as { orderList: Array<{ id: string; parentId: string | null; order: number }> };
+    const nextState = store.updateState((s) => {
+      for (const item of orderList || []) {
+        const page = s.pages.find((p) => p.id === item.id);
+        if (page) {
+          page.parentId = item.parentId;
+          page.order = item.order;
+        }
+      }
+      s.pages.sort((a, b) => a.order - b.order);
+    });
+    res.json({ state: nextState });
+  });
+
+  app.put('/api/pages/:id', requireAuth('manage_pages'), (req, res) => {
+    const id = req.params.id;
+    const patch = req.body as Partial<PageEntry>;
+    const now = new Date().toISOString();
+
+    let updated: PageEntry | null = null;
+    const nextState = store.updateState((s) => {
+      const idx = s.pages.findIndex((p) => p.id === id);
+      if (idx === -1) return;
+      const prev = s.pages[idx];
+      const nextSlug = prev.is404 ? '404' : slugify(patch.slug || patch.title || prev.slug);
+
+      if (nextSlug !== prev.slug && !prev.is404) {
+        const fromPath = `/${prev.slug}`;
+        const toPath = `/${nextSlug}`;
+        if (!s.aliases.some((a) => a.fromPath === fromPath)) {
+          s.aliases.unshift({
+            id: `alias-${Date.now()}`,
+            fromPath,
+            toPath,
+            entryId: prev.id,
+            entryType: 'page',
+            createdAt: now,
+          });
+        }
+      }
+
+      const nextRevNum = (prev.revisionCounter || 0) + 1;
+      updated = {
+        ...prev,
+        ...patch,
+        slug: nextSlug,
+        revisionCounter: nextRevNum,
+        revisions: [
+          {
+            id: `rev-${Date.now()}`,
+            revNumber: nextRevNum,
+            createdAt: now,
+            authorId: patch.authorId || prev.authorId,
+            note: `Page revision #${nextRevNum}`,
+            title: patch.title ?? prev.title,
+            slug: nextSlug,
+            status: patch.status ?? prev.status,
+            editorMode: patch.editorMode ?? prev.editorMode,
+            contentMarkdown: patch.contentMarkdown ?? prev.contentMarkdown,
+            contentHtml: patch.contentHtml ?? prev.contentHtml,
+            blocks: patch.blocks ?? prev.blocks,
+          },
+          ...prev.revisions,
+        ],
+        updatedAt: now,
+      };
+      s.pages[idx] = updated;
+    }, true);
+
+    if (!updated) {
+      res.status(404).json({ error: 'Page not found' });
+      return;
+    }
+    res.json({ page: updated, state: nextState });
+  });
+
+  app.delete('/api/pages/:id', requireAuth('manage_pages'), (req, res) => {
+    const id = req.params.id;
+    const nextState = store.updateState((s) => {
+      s.pages = s.pages.filter((p) => p.id !== id || p.is404);
+    }, true);
+    res.json({ state: nextState });
+  });
+
+  // MEDIA Upload + Bulk Edit + Delete
+  app.post('/api/media/upload', requireAuth('manage_media'), (req, res) => {
+    const { filename, base64Data, title, kind, mimeType, category, tags, alt, caption } = req.body ?? {};
+    if (!filename || !base64Data) {
+      res.status(400).json({ error: 'filename and base64Data required' });
+      return;
+    }
+    const saved = store.saveUploadedMedia(String(filename), String(base64Data));
+    const item: MediaItem = {
+      id: `med-${Date.now()}`,
+      title: String(title || filename),
+      filename: String(filename),
+      url: saved.url,
+      kind: kind || 'image',
+      mimeType: String(mimeType || 'application/octet-stream'),
+      sizeBytes: saved.sizeBytes,
+      compressedBytes: Math.round(saved.sizeBytes * 0.72),
+      category: String(category || 'Uploads'),
+      tags: Array.isArray(tags) ? tags : [],
+      alt: String(alt || title || filename),
+      caption: String(caption || ''),
+      uploadedAt: new Date().toISOString(),
+    };
+    const nextState = store.updateState((s) => {
+      s.media.unshift(item);
+    });
+    res.json({ item, state: nextState });
+  });
+
+  app.put('/api/media/bulk', requireAuth('manage_media'), (req, res) => {
+    const { ids, category, addTags, altPrefix, deleteItems } = req.body as {
+      ids: string[];
+      category?: string;
+      addTags?: string[];
+      altPrefix?: string;
+      deleteItems?: boolean;
+    };
+    const idSet = new Set(ids || []);
+    const nextState = store.updateState((s) => {
+      if (deleteItems) {
+        s.media = s.media.filter((m) => !idSet.has(m.id));
+        s.galleries = (s.galleries || []).map((g) => ({
+          ...g,
+          mediaIds: g.mediaIds.filter((mid) => !idSet.has(mid)),
+        }));
+        return;
+      }
+      s.media = s.media.map((m) => {
+        if (!idSet.has(m.id)) return m;
+        return {
+          ...m,
+          category: category ? category : m.category,
+          tags: addTags && addTags.length > 0 ? Array.from(new Set([...m.tags, ...addTags])) : m.tags,
+          alt: altPrefix ? `${altPrefix} ${m.title}`.trim() : m.alt,
+        };
+      });
+    });
+    res.json({ state: nextState });
+  });
+
+  app.put('/api/media/:id/effects', requireAuth('manage_media'), (req, res) => {
+    const id = req.params.id;
+    const effects = req.body;
+    let found = false;
+    const nextState = store.updateState((s) => {
+      s.media = s.media.map((m) => {
+        if (m.id !== id) return m;
+        found = true;
+        return { ...m, effects };
+      });
+    });
+    if (!found) {
+      res.status(404).json({ error: 'Media item not found' });
+      return;
+    }
+    res.json({ state: nextState });
+  });
+
+  // Generic section updates with RBAC
+  app.put('/api/collections/:collection', requireAuth(), (req, res) => {
+    const collection = req.params.collection;
+    const payload = req.body;
+    const permissionMap: Record<string, PermissionKey> = {
+      galleries: 'manage_media',
+      categories: 'manage_taxonomies',
+      tags: 'manage_taxonomies',
+      blueprints: 'manage_taxonomies',
+      authors: 'manage_users',
+      menus: 'manage_pages',
+      globals: 'manage_settings',
+      fonts: 'manage_themes',
+      products: 'manage_store',
+      coupons: 'manage_store',
+      paymentGateways: 'manage_store',
+      orders: 'manage_store',
+      themes: 'manage_themes',
+      animations: 'manage_themes',
+      plugins: 'manage_plugins',
+      groups: 'manage_users',
+      users: 'manage_users',
+      siteSettings: 'manage_settings',
+      cmsSettings: 'manage_settings',
+      securitySettings: 'manage_settings',
+      aliases: 'manage_pages',
+    };
+
+    const reqPerm = permissionMap[collection];
+    if (!reqPerm) {
+      res.status(400).json({ error: 'Unknown collection' });
+      return;
+    }
+
+    const session = (req as Request & { session?: ActiveSession }).session;
+    const group = store.getState().groups.find((g) => g.id === session?.groupId);
+    if (!group || !group.permissions[reqPerm]) {
+      res.status(403).json({ error: `Permission denied: ${reqPerm}` });
+      return;
+    }
+
+    const nextState = store.updateState((s) => {
+      switch (collection) {
+        case 'galleries': s.galleries = Array.isArray(payload) ? (payload as GalleryCollection[]) : s.galleries; break;
+        case 'categories': s.categories = payload as CategoryItem[]; break;
+        case 'tags': s.tags = payload as TagItem[]; break;
+        case 'blueprints': s.blueprints = payload as Blueprint[]; break;
+        case 'authors': s.authors = payload as AuthorItem[]; break;
+        case 'menus': s.menus = payload as MenuCollection[]; break;
+        case 'globals': s.globals = payload; break;
+        case 'fonts': s.fonts = payload; break;
+        case 'products': s.products = payload as StoreProduct[]; break;
+        case 'coupons': s.coupons = payload as StoreCoupon[]; break;
+        case 'paymentGateways': s.paymentGateways = payload; break;
+        case 'orders': s.orders = payload; break;
+        case 'themes': s.themes = payload as ThemeConfig[]; break;
+        case 'animations': s.animations = payload as AnimationProject[]; break;
+        case 'plugins': s.plugins = payload as PluginItem[]; break;
+        case 'groups': s.groups = payload as UserGroup[]; break;
+        case 'users': s.users = payload as UserAccount[]; break;
+        case 'siteSettings': s.siteSettings = payload; break;
+        case 'cmsSettings': s.cmsSettings = payload; break;
+        case 'securitySettings': s.securitySettings = { ...s.securitySettings, ...payload, keyFingerprint: store.getKeyFingerprint() }; break;
+        case 'aliases': s.aliases = payload; break;
+      }
+    });
+
+    res.json({ state: nextState });
+  });
+
+  // Post-Quantum Key Rotation
+  app.post('/api/security/rotate-pq-keys', requireAuth('manage_settings'), (_req, res) => {
+    const fingerprint = store.rotatePqKeyPair();
+    res.json({ fingerprint, state: store.getState() });
+  });
+
+  // Backups: create, restore, download
+  app.post('/api/backups', requireAuth('manage_backups'), (_req, res) => {
+    const record = store.createBackup('manual');
+    res.json({ backup: record, state: store.getState() });
+  });
+
+  app.post('/api/backups/:id/restore', requireAuth('manage_backups'), (req, res) => {
+    try {
+      const state = store.restoreBackup(req.params.id);
+      res.json({ state });
+    } catch (err) {
+      res.status(404).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/backups/:id/download', requireAuth('manage_backups'), (req, res) => {
+    try {
+      const { filename, buffer } = store.getBackupRawBuffer(req.params.id);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buffer);
+    } catch (err) {
+      res.status(404).json({ error: (err as Error).message });
+    }
+  });
+
+  // WordPress WXR/XML Importer
+  app.post('/api/import/wordpress', requireAuth('manage_posts'), (req, res) => {
+    const { xml = '' } = req.body ?? {};
+    if (!String(xml).trim()) {
+      res.status(400).json({ error: 'WordPress WXR XML content is required' });
+      return;
+    }
+    const defaultAuthorId = store.getState().authors[0]?.id || 'auth-claire';
+    const parsed = parseWordPressWxrXml(String(xml), defaultAuthorId);
+
+    const nextState = store.updateState((s) => {
+      for (const catName of parsed.newCategories) {
+        if (!s.categories.some((c) => c.name.toLowerCase() === catName.toLowerCase())) {
+          s.categories.push({
+            id: `cat-${Date.now()}-${slugify(catName)}`,
+            name: catName,
+            slug: slugify(catName),
+            description: 'Imported from WordPress',
+            parentId: null,
+            seoTitle: catName,
+            seoDescription: '',
+          });
+        }
+      }
+      for (const tagName of parsed.newTags) {
+        if (!s.tags.some((t) => t.name.toLowerCase() === tagName.toLowerCase())) {
+          s.tags.push({
+            id: `tag-${Date.now()}-${slugify(tagName)}`,
+            name: tagName,
+            slug: slugify(tagName),
+            description: 'Imported from WordPress',
+            heroImage: '',
+            hidden: false,
+            seoTitle: tagName,
+            seoDescription: '',
+          });
+        }
+      }
+      s.posts.unshift(...parsed.importedPosts);
+      s.pages.push(...parsed.importedPages);
+    }, true);
+
+    res.json({
+      importedPostsCount: parsed.importedPosts.length,
+      importedPagesCount: parsed.importedPages.length,
+      state: nextState,
+    });
+  });
+
+  // Exports: ZIP (universal webserver static site), EPUB, JSON, HTML, TXT, RSS, Sitemap, Config Preview
+  app.get('/api/export/preview-artifacts', requireAuth(), (_req, res) => {
+    const state = store.getState();
+    res.json({
+      rssXml: generateRssXml(state),
+      sitemapXml: generateSitemapXml(state),
+      serverConfigs: generateWebServerConfigs(state),
+    });
+  });
+
+  app.post('/api/export/build-static', requireAuth(), async (_req, res) => {
+    const state = store.getState();
+    const { files } = await buildStaticSiteZip(state, store.dirs.publicBuild);
+    res.json({
+      builtFiles: Object.keys(files),
+      previewUrl: '/site-preview/index.html',
+      builtAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/export/:format', requireAuth(), async (req, res) => {
+    const state = store.getState();
+    const format = req.params.format.toLowerCase();
+    const slugSite = slugify(state.siteSettings.siteName);
+
+    if (format === 'zip') {
+      const { zipBuffer } = await buildStaticSiteZip(state, store.dirs.publicBuild);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-static-site.zip"`);
+      res.send(zipBuffer);
+      return;
+    }
+    if (format === 'epub') {
+      const epub = await generateEpubBuffer(state);
+      res.setHeader('Content-Type', 'application/epub+zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-archive.epub"`);
+      res.send(epub);
+      return;
+    }
+    if (format === 'json') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-export.json"`);
+      res.send(JSON.stringify(state, null, 2));
+      return;
+    }
+    if (format === 'html') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-archive.html"`);
+      res.send(exportAsSingleHtml(state));
+      return;
+    }
+    if (format === 'txt') {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-export.txt"`);
+      res.send(exportAsPlainText(state));
+      return;
+    }
+    if (format === 'rss') {
+      res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="rss.xml"`);
+      res.send(generateRssXml(state));
+      return;
+    }
+    res.status(400).json({ error: 'Unsupported export format' });
+  });
+
+  // Serve pre-built static HTML5 site preview directly from public-build/
+  app.use('/site-preview', async (req, res, next) => {
+    const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
+    const styleOutdated =
+      !fs.existsSync(stylePath) ||
+      !fs.readFileSync(stylePath, 'utf8').includes('.vsl-post-card');
+    const needsBuild =
+      !fs.existsSync(path.join(store.dirs.publicBuild, 'index.html')) ||
+      !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
+      !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'site-fx.js')) ||
+      styleOutdated;
+    if (needsBuild) {
+      await buildStaticSiteZip(store.getState(), store.dirs.publicBuild);
+    }
+    next();
+  }, express.static(store.dirs.publicBuild));
+
+  // Ensure unmatched /api/* routes and API errors always return JSON (never HTML)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
+
+  app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Verselio API error:', err);
+    res.status(500).json({ error: err?.message || 'Internal server error' });
+  });
+
+  const httpServer = http.createServer(app);
+
+  // Vite dev middleware or production dist
+  if (process.env.NODE_ENV !== 'production') {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    if (hmrDisabled) {
+      // Vite 8 middlewareMode with ws:false still injects /@vite/client targeting port 24678;
+      // serve a lightweight WebSocket-free client shim preserving CSS & HMR API exports.
+      const NO_HMR_VITE_CLIENT = `
+const sheetsMap = new Map();
+export class ErrorOverlay extends HTMLElement {}
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+`;
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(NO_HMR_VITE_CLIENT);
+      });
+    }
+
+    app.get('/manifest.webmanifest', (_req, res) => {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.json({
+        id: '/',
+        name: 'Verselio — Flat-File CMS',
+        short_name: 'Verselio',
+        description: 'Post-quantum encrypted flat-file CMS for macOS, Windows, Linux, and Android.',
+        theme_color: '#0f172a',
+        background_color: '#0f172a',
+        display: 'standalone',
+        orientation: 'any',
+        start_url: '/',
+        scope: '/',
+        categories: ['productivity', 'developer', 'utilities'],
+        icons: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      });
+    });
+
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        ws: hmrDisabled ? false : { server: httpServer },
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Verselio Flat-File CMS listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Verselio server:', err);
+  process.exit(1);
+});

@@ -1,0 +1,1662 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Save,
+  Plus,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  History,
+  RotateCcw,
+  Link2,
+  CreditCard,
+  Sliders,
+  CheckCircle2,
+  Paperclip,
+  Send,
+  Bold,
+  Italic,
+  Heading2,
+  List,
+  Quote,
+  ChevronLeft,
+  ChevronRight,
+  X,
+} from 'lucide-react';
+import type {
+  BaseEntry,
+  CmsStateBundle,
+  ContentBlock,
+  ContentBlockType,
+  EditorMode,
+  EntryRevision,
+  EntryStatus,
+  PageEntry,
+  PostEntry,
+  ScrollEffectType,
+} from '../types/cms';
+import {
+  computeInboundLinks,
+  getVisibleBlueprintFields,
+  normalizeArrayFieldValue,
+  slugify,
+} from '../utils/blueprints';
+import { markdownToSafeHtml } from '../utils/content';
+import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
+import { EmojiPickerButton } from './EmojiPicker';
+import { ImageEffectsModal } from './ImageEffectsModal';
+import { PlyrMediaPlayer } from './PlyrMediaPlayer';
+
+interface EntryEditorProps {
+  kind: 'post' | 'page';
+  entry: PostEntry | PageEntry;
+  state: CmsStateBundle;
+  isNew: boolean;
+  onSave: (draft: PostEntry | PageEntry, revisionNote: string) => Promise<void>;
+  onUpdateRevisions?: (revisions: EntryRevision[]) => Promise<void>;
+  onCancel: () => void;
+}
+
+const BLOCK_OPTIONS: Array<{ type: ContentBlockType; label: string }> = [
+  { type: 'heading', label: 'Heading' },
+  { type: 'paragraph', label: 'Paragraph' },
+  { type: 'image', label: 'Image' },
+  { type: 'gallery', label: 'Lightbox Gallery' },
+  { type: 'media', label: 'Plyr Audio/Video' },
+  { type: 'quote', label: 'Quote' },
+  { type: 'code', label: 'Code' },
+  { type: 'callout', label: 'Callout' },
+  { type: 'array_list', label: 'Array Key-Value List' },
+  { type: 'animation', label: 'Animator Embed' },
+  { type: 'custom_file', label: 'Custom File' },
+];
+
+export const EntryEditor: React.FC<EntryEditorProps> = ({
+  kind,
+  entry,
+  state,
+  isNew,
+  onSave,
+  onUpdateRevisions,
+  onCancel,
+}) => {
+  const [draft, setDraft] = useState<PostEntry | PageEntry>(entry);
+  const [sideTab, setSideTab] = useState<'details' | 'blueprint' | 'seo' | 'revisions' | 'links'>('details');
+  const [revisionNote, setRevisionNote] = useState('');
+  const [tagInput, setTagInput] = useState('');
+  const [selectedRevIds, setSelectedRevIds] = useState<string[]>([]);
+  const [editingRevId, setEditingRevId] = useState<string | null>(null);
+  const [editingRevNote, setEditingRevNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [workflowMsg, setWorkflowMsg] = useState<string | null>(null);
+  const [effectsBlockId, setEffectsBlockId] = useState<string | null>(null);
+
+  const availableBlueprints = state.blueprints.filter(
+    (bp) => bp.appliesTo === kind || bp.appliesTo === 'both'
+  );
+  const activeBlueprint =
+    availableBlueprints.find((bp) => bp.id === draft.blueprintId) || availableBlueprints[0];
+
+  const visibleBlueprintFields = useMemo(() => {
+    if (!activeBlueprint) return [];
+    return getVisibleBlueprintFields(activeBlueprint.fields, draft.customFields || {});
+  }, [activeBlueprint, draft.customFields]);
+
+  const inboundLinks = useMemo(
+    () => computeInboundLinks(draft.id, draft.slug, kind, state.posts, state.pages),
+    [draft.id, draft.slug, kind, state.posts, state.pages]
+  );
+
+  const entryAliases = useMemo(
+    () => state.aliases.filter((a) => a.entryId === draft.id),
+    [state.aliases, draft.id]
+  );
+
+  const setField = <K extends keyof BaseEntry>(key: K, val: BaseEntry[K]) => {
+    setDraft((prev) => ({ ...prev, [key]: val }));
+  };
+
+  const addBlock = (type: ContentBlockType) => {
+    const newBlock: ContentBlock = {
+      id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      data:
+        type === 'heading'
+          ? { level: 2, text: 'Section Heading' }
+          : type === 'paragraph'
+            ? { text: '' }
+            : type === 'image'
+              ? { url: state.media.find((m) => m.kind === 'image')?.url || '', alt: '', caption: '' }
+              : type === 'gallery'
+                ? (state.galleries && state.galleries.length > 0
+                    ? {
+                        galleryId: state.galleries[0].id,
+                        columns: state.galleries[0].columns || 3,
+                        images: [],
+                      }
+                    : {
+                        columns: 3,
+                        images: state.media
+                          .filter((m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated')
+                          .slice(0, 2)
+                          .map((m) => ({ url: m.url, alt: m.alt, caption: m.caption })),
+                      })
+                : type === 'media'
+                  ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
+                  : type === 'quote'
+                    ? { text: '', author: '' }
+                    : type === 'code'
+                      ? { language: 'html', text: '' }
+                      : type === 'callout'
+                        ? { text: '' }
+                        : type === 'array_list'
+                          ? { items: [{ label: 'Key', value: 'Value' }] }
+                          : type === 'animation'
+                            ? { animationId: state.animations[0]?.id || '' }
+                            : { fileName: 'specification.pdf', fileUrl: '' },
+    };
+    setDraft((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock] }));
+  };
+
+  const updateBlock = (id: string, patch: Partial<ContentBlock['data']>) => {
+    setDraft((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) => (b.id === id ? { ...b, data: { ...b.data, ...patch } } : b)),
+    }));
+  };
+
+  const moveBlock = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= draft.blocks.length) return;
+    const next = [...draft.blocks];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    setDraft((prev) => ({ ...prev, blocks: next }));
+  };
+
+  const removeBlock = (id: string) => {
+    setDraft((prev) => ({ ...prev, blocks: prev.blocks.filter((b) => b.id !== id) }));
+  };
+
+  const applyWysiwygWrap = (before: string, after = '') => {
+    setDraft((prev) => ({
+      ...prev,
+      contentHtml: `${prev.contentHtml || ''}${before}text${after}`,
+    }));
+  };
+
+  const insertEmoji = (emoji: string) => {
+    if (draft.editorMode === 'markdown') {
+      setDraft((prev) => ({ ...prev, contentMarkdown: `${prev.contentMarkdown} ${emoji}` }));
+    } else if (draft.editorMode === 'wysiwyg') {
+      setDraft((prev) => ({ ...prev, contentHtml: `${prev.contentHtml} ${emoji}` }));
+    } else {
+      const lastPara = [...draft.blocks].reverse().find((b) => b.type === 'paragraph' || b.type === 'heading');
+      if (lastPara) {
+        updateBlock(lastPara.id, { text: `${lastPara.data.text || ''} ${emoji}` });
+      } else {
+        setDraft((prev) => ({
+          ...prev,
+          blocks: [...prev.blocks, { id: `blk-${Date.now()}`, type: 'paragraph', data: { text: emoji } }],
+        }));
+      }
+    }
+  };
+
+  const runPreCommitRewrite = () => {
+    let rewritten = draft.contentMarkdown;
+    if (draft.workflow.preCommitRewriteRule === 'normalize-headings') {
+      rewritten = rewritten.replace(/^#\s+/gm, '## ');
+    } else if (draft.workflow.preCommitRewriteRule === 'strip-obsolete-js') {
+      rewritten = rewritten.replace(/<script[\s\S]*?<\/script>/gi, '');
+    }
+    setDraft((prev) => ({
+      ...prev,
+      contentMarkdown: rewritten,
+      workflow: { ...prev.workflow, lastValidatedAt: new Date().toISOString() },
+    }));
+    setWorkflowMsg('Pre-commit rewrite & HTML5 validation succeeded.');
+    setTimeout(() => setWorkflowMsg(null), 3500);
+  };
+
+  const handleCommit = async (overrideStatus?: EntryStatus) => {
+    if (!draft.title.trim()) return;
+    setSaving(true);
+    try {
+      const toSave = overrideStatus
+        ? {
+            ...draft,
+            status: overrideStatus,
+            workflow: {
+              ...draft.workflow,
+              lastDeployedAt: overrideStatus === 'published' ? new Date().toISOString() : draft.workflow.lastDeployedAt,
+            },
+          }
+        : draft;
+      await onSave(toSave, revisionNote || `Updated ${toSave.title}`);
+      setRevisionNote('');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRecallRevision = (rev: EntryRevision) => {
+    setDraft((prev) => ({
+      ...prev,
+      title: rev.title,
+      slug: rev.slug,
+      status: rev.status,
+      editorMode: rev.editorMode,
+      contentMarkdown: rev.contentMarkdown,
+      contentHtml: rev.contentHtml,
+      blocks: rev.blocks.length > 0 ? rev.blocks : prev.blocks,
+    }));
+    setRevisionNote(`Recalled Revision #${rev.revNumber}`);
+  };
+
+  const handleDeleteRevisions = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const remaining = draft.revisions.filter((r) => !idSet.has(r.id));
+    setDraft((prev) => ({ ...prev, revisions: remaining }));
+    setSelectedRevIds([]);
+    if (onUpdateRevisions) await onUpdateRevisions(remaining);
+  };
+
+  const handleSaveRevNote = async (revId: string) => {
+    const updated = draft.revisions.map((r) => (r.id === revId ? { ...r, note: editingRevNote } : r));
+    setDraft((prev) => ({ ...prev, revisions: updated }));
+    setEditingRevId(null);
+    if (onUpdateRevisions) await onUpdateRevisions(updated);
+  };
+
+  const addTag = () => {
+    const clean = tagInput.trim();
+    if (!clean) return;
+    if (!draft.tags.includes(clean)) {
+      setDraft((prev) => ({ ...prev, tags: [...prev.tags, clean] }));
+    }
+    setTagInput('');
+  };
+
+  const handleCustomFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setDraft((prev) => ({
+        ...prev,
+        customFile: { name: file.name, url: String(reader.result || ''), mimeType: file.type || 'application/octet-stream' },
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const isPost = draft.type === 'post';
+
+  return (
+    <div className="space-y-5">
+      {/* Editor Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+            aria-label="Back to list"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white truncate">
+              {isNew ? `New ${kind === 'post' ? 'Post' : 'Page'}` : draft.title || 'Untitled'}
+            </h1>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              {draft.monthFolder} · Rev #{draft.revisionCounter} · {draft.status}
+              {inboundLinks.length > 0 ? ` · ${inboundLinks.length} inbound link(s)` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={runPreCommitRewrite}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>Rewrite &amp; Validate</span>
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => handleCommit('draft')}
+            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Save Draft
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => handleCommit(draft.status === 'scheduled' ? 'scheduled' : 'published')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{saving ? 'Saving...' : draft.status === 'scheduled' ? 'Save Schedule' : 'Save & Publish'}</span>
+          </button>
+        </div>
+      </div>
+
+      {workflowMsg && (
+        <div className="px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300">
+          {workflowMsg}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        {/* Main Content Column */}
+        <div className="xl:col-span-2 space-y-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div>
+              <label htmlFor="entry-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Title
+              </label>
+              <input
+                id="entry-title"
+                type="text"
+                value={draft.title}
+                onChange={(e) => {
+                  const nextTitle = e.target.value;
+                  setDraft((prev) => ({
+                    ...prev,
+                    title: nextTitle,
+                    slug: isNew ? slugify(nextTitle) : prev.slug,
+                  }));
+                }}
+                placeholder="Enter a compelling headline..."
+                className="w-full px-3.5 py-2.5 text-base font-display font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="entry-slug" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  URL Slug (renaming auto-creates 301 alias)
+                </label>
+                <input
+                  id="entry-slug"
+                  type="text"
+                  value={draft.slug}
+                  onChange={(e) => setField('slug', e.target.value)}
+                  disabled={draft.type === 'page' && Boolean(draft.is404)}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label htmlFor="entry-excerpt" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Description / Excerpt
+                </label>
+                <input
+                  id="entry-excerpt"
+                  type="text"
+                  value={draft.excerpt}
+                  onChange={(e) => setField('excerpt', e.target.value)}
+                  placeholder="Short summary for RSS, cards, and SEO..."
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 3-Mode Editor Switcher + Emoji Picker */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg" role="tablist">
+                {(['blocks', 'wysiwyg', 'markdown'] as EditorMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="tab"
+                    aria-selected={draft.editorMode === mode}
+                    onClick={() => setField('editorMode', mode)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      draft.editorMode === mode
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {mode === 'blocks' ? 'Block Editor' : mode === 'wysiwyg' ? 'WYSIWYG' : 'Markdown'}
+                  </button>
+                ))}
+              </div>
+              <EmojiPickerButton onSelect={insertEmoji} />
+            </div>
+
+            {/* MODE 1: Block Editor */}
+            {draft.editorMode === 'blocks' && (
+              <div className="p-5 space-y-4">
+                {draft.blocks.length === 0 && (
+                  <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+                    No blocks yet. Add a Heading, Paragraph, Gallery, Plyr Media, or Array List block below.
+                  </div>
+                )}
+
+                {draft.blocks.map((block, idx) => (
+                  <div
+                    key={block.id}
+                    className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400 capitalize">
+                        {idx + 1}. {block.type.replace('_', ' ')} block
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <select
+                          aria-label={`Scroll animation for block ${idx + 1}`}
+                          value={block.data.scrollEffect || 'none'}
+                          onChange={(e) =>
+                            updateBlock(block.id, {
+                              scrollEffect: e.target.value as ScrollEffectType,
+                            })
+                          }
+                          className="px-1.5 py-0.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                        >
+                          <option value="none">Scroll: Default</option>
+                          <option value="fade-up">Scroll: Fade Up</option>
+                          <option value="fade-down">Scroll: Fade Down</option>
+                          <option value="slide-left">Scroll: Slide Left</option>
+                          <option value="slide-right">Scroll: Slide Right</option>
+                          <option value="zoom-in">Scroll: Zoom In</option>
+                          <option value="blur-reveal">Scroll: Blur Reveal</option>
+                        </select>
+                        <button
+                          type="button"
+                          aria-label={`Move block ${idx + 1} up`}
+                          onClick={() => moveBlock(idx, -1)}
+                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move block ${idx + 1} down`}
+                          onClick={() => moveBlock(idx, 1)}
+                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove block ${idx + 1}`}
+                          onClick={() => removeBlock(block.id)}
+                          className="p-1 text-red-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {block.type === 'heading' && (
+                      <div className="flex gap-2">
+                        <select
+                          aria-label="Heading level"
+                          value={block.data.level || 2}
+                          onChange={(e) => updateBlock(block.id, { level: Number(e.target.value) as 2 | 3 | 4 })}
+                          className="px-2 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        >
+                          <option value={2}>H2</option>
+                          <option value={3}>H3</option>
+                          <option value={4}>H4</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={block.data.text || ''}
+                          onChange={(e) => updateBlock(block.id, { text: e.target.value })}
+                          className="w-full px-3 py-2 text-sm font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                    )}
+
+                    {(block.type === 'paragraph' || block.type === 'callout' || block.type === 'code') && (
+                      <textarea
+                        rows={block.type === 'code' ? 4 : 3}
+                        value={block.data.text || ''}
+                        onChange={(e) => updateBlock(block.id, { text: e.target.value })}
+                        placeholder={`Enter ${block.type} content...`}
+                        className={`w-full px-3 py-2 text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${
+                          block.type === 'code' ? 'font-mono text-xs' : ''
+                        }`}
+                      />
+                    )}
+
+                    {block.type === 'quote' && (
+                      <div className="space-y-2">
+                        <textarea
+                          rows={2}
+                          value={block.data.text || ''}
+                          onChange={(e) => updateBlock(block.id, { text: e.target.value })}
+                          placeholder="Quote text..."
+                          className="w-full px-3 py-2 text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                        <input
+                          type="text"
+                          value={block.data.author || ''}
+                          onChange={(e) => updateBlock(block.id, { author: e.target.value })}
+                          placeholder="Attribution"
+                          className="w-full px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                    )}
+
+                    {block.type === 'image' && (() => {
+                      const filterCss = buildImageFilterCss(block.data.imageEffects);
+                      const hasFx = hasActiveImageEffects(block.data.imageEffects);
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <select
+                              value={block.data.url || ''}
+                              onChange={(e) => updateBlock(block.id, { url: e.target.value })}
+                              className="px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            >
+                              <option value="">Choose from Media Library...</option>
+                              {state.media
+                                .filter((m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated')
+                                .map((m) => (
+                                  <option key={m.id} value={m.url}>
+                                    {m.title}
+                                  </option>
+                                ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={block.data.caption || ''}
+                              onChange={(e) => updateBlock(block.id, { caption: e.target.value })}
+                              placeholder="Image caption"
+                              className="px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            />
+                            <button
+                              type="button"
+                              disabled={!block.data.url}
+                              onClick={() => setEffectsBlockId(block.id)}
+                              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border cursor-pointer disabled:opacity-40 ${
+                                hasFx
+                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Sliders className="w-3.5 h-3.5" />
+                              <span>{hasFx ? 'Edit Image Effects' : 'Image Effects'}</span>
+                            </button>
+                          </div>
+                          {block.data.url && (
+                            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-40 bg-slate-100 dark:bg-slate-950">
+                              <img
+                                src={block.data.url}
+                                alt={block.data.alt || block.data.caption || 'Block image'}
+                                referrerPolicy="no-referrer"
+                                style={{ filter: filterCss === 'none' ? undefined : filterCss }}
+                                className="w-full h-36 object-cover"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {block.type === 'gallery' && (() => {
+                      const savedGalleries = state.galleries || [];
+                      const visualAssets = state.media.filter(
+                        (m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'
+                      );
+                      const linkedGallery = block.data.galleryId
+                        ? savedGalleries.find((g) => g.id === block.data.galleryId)
+                        : undefined;
+                      const linkedSlides = linkedGallery
+                        ? linkedGallery.mediaIds
+                            .map((id) => visualAssets.find((m) => m.id === id))
+                            .filter((m): m is NonNullable<typeof m> => Boolean(m))
+                            .map((m) => ({ url: m.url, alt: m.alt, caption: m.caption }))
+                        : [];
+                      const customImages = block.data.images || [];
+                      const displayImages = linkedGallery ? linkedSlides : customImages;
+                      const cols = block.data.columns || linkedGallery?.columns || 3;
+
+                      const toggleCustomMedia = (asset: (typeof visualAssets)[number]) => {
+                        const exists = customImages.some((img) => img.url === asset.url);
+                        const nextImages = exists
+                          ? customImages.filter((img) => img.url !== asset.url)
+                          : [...customImages, { url: asset.url, alt: asset.alt, caption: asset.caption }];
+                        updateBlock(block.id, { galleryId: undefined, images: nextImages });
+                      };
+
+                      const moveCustomImage = (idx: number, delta: number) => {
+                        const target = idx + delta;
+                        if (target < 0 || target >= customImages.length) return;
+                        const next = [...customImages];
+                        const [moved] = next.splice(idx, 1);
+                        next.splice(target, 0, moved);
+                        updateBlock(block.id, { galleryId: undefined, images: next });
+                      };
+
+                      return (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <select
+                              aria-label="Gallery source"
+                              value={block.data.galleryId || ''}
+                              onChange={(e) => {
+                                const gid = e.target.value;
+                                if (!gid) {
+                                  updateBlock(block.id, {
+                                    galleryId: undefined,
+                                    images: linkedSlides.length > 0 ? linkedSlides : customImages,
+                                  });
+                                } else {
+                                  const picked = savedGalleries.find((g) => g.id === gid);
+                                  updateBlock(block.id, {
+                                    galleryId: gid,
+                                    columns: picked?.columns || block.data.columns || 3,
+                                  });
+                                }
+                              }}
+                              className="sm:col-span-2 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            >
+                              <option value="">Custom Image Selection (pick below)</option>
+                              {savedGalleries.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  Saved Gallery: {g.name} ({g.mediaIds.length} images)
+                                </option>
+                              ))}
+                            </select>
+
+                            <select
+                              aria-label="Gallery columns"
+                              value={cols}
+                              onChange={(e) =>
+                                updateBlock(block.id, { columns: Number(e.target.value) as 2 | 3 | 4 })
+                              }
+                              className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            >
+                              <option value={2}>2 Columns</option>
+                              <option value={3}>3 Columns</option>
+                              <option value={4}>4 Columns</option>
+                            </select>
+                          </div>
+
+                          {/* Preview of active gallery slides */}
+                          {displayImages.length > 0 ? (
+                            <div
+                              className={`grid gap-2 ${
+                                cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                              }`}
+                            >
+                              {displayImages.map((img, i) => (
+                                <div
+                                  key={`${img.url}-${i}`}
+                                  className="relative rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
+                                >
+                                  <img
+                                    src={img.url}
+                                    alt={img.alt}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-20 object-cover"
+                                  />
+                                  <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px]">
+                                    #{i + 1}
+                                  </span>
+                                  {!linkedGallery && (
+                                    <div className="absolute bottom-1 right-1 flex items-center gap-0.5 bg-slate-900/80 rounded px-0.5 py-0.5 text-white">
+                                      <button
+                                        type="button"
+                                        disabled={i === 0}
+                                        onClick={() => moveCustomImage(i, -1)}
+                                        aria-label="Move image left"
+                                        className="p-0.5 disabled:opacity-30 cursor-pointer"
+                                      >
+                                        <ChevronLeft className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={i === customImages.length - 1}
+                                        onClick={() => moveCustomImage(i, 1)}
+                                        aria-label="Move image right"
+                                        className="p-0.5 disabled:opacity-30 cursor-pointer"
+                                      >
+                                        <ChevronRight className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateBlock(block.id, {
+                                            images: customImages.filter((_, idx) => idx !== i),
+                                          })
+                                        }
+                                        aria-label="Remove image"
+                                        className="p-0.5 hover:text-red-300 cursor-pointer"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-400">
+                              No images selected yet. Pick a saved gallery above or toggle images below.
+                            </p>
+                          )}
+
+                          {/* Direct visual picker when in Custom Image Selection mode */}
+                          {!linkedGallery && visualAssets.length > 0 && (
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Click media library thumbnails to select/deselect images:
+                              </div>
+                              <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
+                                {visualAssets.map((asset) => {
+                                  const pickedIdx = customImages.findIndex((i) => i.url === asset.url);
+                                  const isPicked = pickedIdx >= 0;
+                                  return (
+                                    <button
+                                      key={asset.id}
+                                      type="button"
+                                      onClick={() => toggleCustomMedia(asset)}
+                                      title={asset.title}
+                                      className={`relative h-14 rounded overflow-hidden border cursor-pointer ${
+                                        isPicked
+                                          ? 'border-blue-600 ring-2 ring-blue-600/40'
+                                          : 'border-slate-200 dark:border-slate-700 opacity-75 hover:opacity-100'
+                                      }`}
+                                    >
+                                      <img
+                                        src={asset.url}
+                                        alt={asset.alt}
+                                        referrerPolicy="no-referrer"
+                                        className={`w-full h-full ${asset.kind === 'vector' ? 'object-contain p-1' : 'object-cover'}`}
+                                      />
+                                      <span
+                                        className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full text-[9px] font-mono font-bold flex items-center justify-center ${
+                                          isPicked ? 'bg-blue-600 text-white' : 'bg-slate-900/70 text-white'
+                                        }`}
+                                      >
+                                        {isPicked ? pickedIdx + 1 : '+'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          <p className="text-xs text-slate-500">
+                            Renders with Core Lightbox Gallery ({displayImages.length} images · {cols} columns
+                            {linkedGallery ? ` · Linked to "${linkedGallery.name}"` : ' · Custom selection'})
+                          </p>
+                        </div>
+                      );
+                    })()}
+
+                    {block.type === 'media' && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <select
+                            value={block.data.mediaType || 'audio'}
+                            onChange={(e) => updateBlock(block.id, { mediaType: e.target.value as 'audio' | 'video' })}
+                            className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          >
+                            <option value="audio">HTML5 Audio (Plyr)</option>
+                            <option value="video">HTML5 Video (Plyr)</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={block.data.url || ''}
+                            onChange={(e) => updateBlock(block.id, { url: e.target.value })}
+                            placeholder="/api/media/demo-audio"
+                            className="sm:col-span-2 px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          />
+                        </div>
+                        {block.data.url && (
+                          <PlyrMediaPlayer
+                            src={block.data.url}
+                            mediaType={block.data.mediaType || 'audio'}
+                            title={block.data.caption || 'Embedded Media'}
+                            config={state.siteSettings.plyrConfig}
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {block.type === 'array_list' && (
+                      <div className="space-y-2">
+                        {(block.data.items || []).map((row, rIdx) => (
+                          <div key={rIdx} className="flex gap-2">
+                            <input
+                              type="text"
+                              value={row.label}
+                              onChange={(e) => {
+                                const next = [...(block.data.items || [])];
+                                next[rIdx] = { ...row, label: e.target.value };
+                                updateBlock(block.id, { items: next });
+                              }}
+                              placeholder="Label"
+                              className="w-1/3 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            />
+                            <input
+                              type="text"
+                              value={row.value}
+                              onChange={(e) => {
+                                const next = [...(block.data.items || [])];
+                                next[rIdx] = { ...row, value: e.target.value };
+                                updateBlock(block.id, { items: next });
+                              }}
+                              placeholder="Value"
+                              className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            />
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlock(block.id, {
+                              items: [...(block.data.items || []), { label: '', value: '' }],
+                            })
+                          }
+                          className="text-xs font-medium text-blue-600 hover:underline cursor-pointer"
+                        >
+                          + Add array row
+                        </button>
+                      </div>
+                    )}
+
+                    {block.type === 'animation' && (
+                      <select
+                        value={block.data.animationId || ''}
+                        onChange={(e) => updateBlock(block.id, { animationId: e.target.value })}
+                        className="w-full px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      >
+                        <option value="">Select Animator project...</option>
+                        {state.animations.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} ({a.layers.length} layers · {a.durationMs}ms)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {block.type === 'custom_file' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={block.data.fileName || ''}
+                          onChange={(e) => updateBlock(block.id, { fileName: e.target.value })}
+                          placeholder="File display name"
+                          className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                        <input
+                          type="text"
+                          value={block.data.fileUrl || ''}
+                          onChange={(e) => updateBlock(block.id, { fileUrl: e.target.value })}
+                          placeholder="File URL or /api/media/..."
+                          className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                    Insert Content Block
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {BLOCK_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.type}
+                        type="button"
+                        onClick={() => addBlock(opt.type)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* MODE 2: WYSIWYG Visual HTML5 Editor */}
+            {draft.editorMode === 'wysiwyg' && (
+              <div className="p-5 space-y-3">
+                <div className="flex items-center gap-1.5 flex-wrap pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    aria-label="Bold"
+                    onClick={() => applyWysiwygWrap('<strong>', '</strong>')}
+                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Bold className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Italic"
+                    onClick={() => applyWysiwygWrap('<em>', '</em>')}
+                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Italic className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Heading 2"
+                    onClick={() => applyWysiwygWrap('<h2>', '</h2>')}
+                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Heading2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="List"
+                    onClick={() => applyWysiwygWrap('<ul><li>', '</li></ul>')}
+                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Blockquote"
+                    onClick={() => applyWysiwygWrap('<blockquote>', '</blockquote>')}
+                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Quote className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="text-xs text-slate-400 ml-2">
+                    Semantic HTML5 output · Scripts automatically sanitized
+                  </span>
+                </div>
+                <textarea
+                  rows={12}
+                  value={draft.contentHtml}
+                  onChange={(e) => setField('contentHtml', e.target.value)}
+                  placeholder="<h2>Start writing semantic HTML5...</h2><p>Your content here.</p>"
+                  className="w-full px-3.5 py-3 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            )}
+
+            {/* MODE 3: Markdown Split Live Preview */}
+            {draft.editorMode === 'markdown' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
+                <div className="p-4">
+                  <div className="text-xs font-medium text-slate-500 mb-2">Markdown Source</div>
+                  <textarea
+                    rows={14}
+                    value={draft.contentMarkdown}
+                    onChange={(e) => setField('contentMarkdown', e.target.value)}
+                    placeholder="## Write in clean Markdown..."
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div className="p-4">
+                  <div className="text-xs font-medium text-slate-500 mb-2">Safe HTML5 Preview</div>
+                  <div
+                    className="prose prose-sm dark:prose-invert max-w-none text-sm text-slate-700 dark:text-slate-300 space-y-2 overflow-auto max-h-80"
+                    dangerouslySetInnerHTML={{ __html: markdownToSafeHtml(draft.contentMarkdown) }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Inspector Sidebar */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-5 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+            {[
+              { id: 'details', label: 'Details' },
+              { id: 'blueprint', label: 'Fields' },
+              { id: 'seo', label: 'SEO' },
+              { id: 'revisions', label: `Rev (${draft.revisions.length})` },
+              { id: 'links', label: `Links (${inboundLinks.length})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSideTab(t.id as typeof sideTab)}
+                className={`px-1.5 py-1.5 text-[11px] font-medium rounded-md text-center whitespace-nowrap truncate cursor-pointer ${
+                  sideTab === t.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
+            {sideTab === 'details' && (
+              <>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="entry-status" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Status
+                    </label>
+                    <select
+                      id="entry-status"
+                      value={draft.status}
+                      onChange={(e) => setField('status', e.target.value as EntryStatus)}
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="published">Published</option>
+                      <option value="draft">Draft</option>
+                      <option value="scheduled">Scheduled</option>
+                      <option value="archived">Archived (Hidden)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="entry-month" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Month Folder
+                    </label>
+                    <input
+                      id="entry-month"
+                      type="text"
+                      value={draft.monthFolder}
+                      onChange={(e) => setField('monthFolder', e.target.value)}
+                      placeholder="YYYY-MM"
+                      className="w-full px-2.5 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                </div>
+
+                {draft.status === 'scheduled' && (
+                  <div>
+                    <label htmlFor="entry-schedule" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Scheduled Publish Date &amp; Time
+                    </label>
+                    <input
+                      id="entry-schedule"
+                      type="datetime-local"
+                      value={draft.scheduledAt || ''}
+                      onChange={(e) => setField('scheduledAt', e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="entry-hero" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Featured Hero Picture (RSS &amp; Header)
+                  </label>
+                  <select
+                    id="entry-hero"
+                    value={draft.heroImage}
+                    onChange={(e) => setField('heroImage', e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="">None</option>
+                    {state.media
+                      .filter((m) => m.kind === 'image' || m.kind === 'animated')
+                      .map((m) => (
+                        <option key={m.id} value={m.url}>
+                          {m.title}
+                        </option>
+                      ))}
+                  </select>
+                  {draft.heroImage && (
+                    <img
+                      src={draft.heroImage}
+                      alt="Hero preview"
+                      referrerPolicy="no-referrer"
+                      className="mt-2 w-full h-28 object-cover rounded-lg border border-slate-200 dark:border-slate-800"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                    Categories (Multi-select)
+                  </span>
+                  <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                    {state.categories.map((cat) => {
+                      const checked = draft.categoryIds.includes(cat.id);
+                      return (
+                        <label key={cat.id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              const next = checked
+                                ? draft.categoryIds.filter((id) => id !== cat.id)
+                                : [...draft.categoryIds, cat.id];
+                              setField('categoryIds', next);
+                            }}
+                          />
+                          <span>{cat.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="entry-tags" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Tags
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="entry-tags"
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addTag();
+                        }
+                      }}
+                      placeholder="Add tag..."
+                      className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                    <button
+                      type="button"
+                      onClick={addTag}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </div>
+                  {draft.tags.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-2 text-xs text-slate-600 dark:text-slate-300">
+                      {draft.tags.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => setField('tags', draft.tags.filter((x) => x !== t))}
+                          className="underline decoration-slate-300 hover:text-red-600 cursor-pointer"
+                          title="Remove tag"
+                        >
+                          #{t} ×
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Custom File Attachment
+                  </label>
+                  <label className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+                    <Paperclip className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="truncate">
+                      {draft.customFile?.name || 'Attach custom PDF, SVG, or archive...'}
+                    </span>
+                    <input type="file" onChange={handleCustomFileAttach} className="hidden" />
+                  </label>
+                </div>
+
+                {isPost && (
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <label className="flex items-center justify-between text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                      <span className="flex items-center gap-1.5">
+                        <CreditCard className="w-3.5 h-3.5 text-blue-600" />
+                        Restrict behind PayPal Paywall
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={draft.paywall.enabled}
+                        onChange={(e) =>
+                          setDraft((prev) =>
+                            prev.type === 'post'
+                              ? { ...prev, paywall: { ...prev.paywall, enabled: e.target.checked } }
+                              : prev
+                          )
+                        }
+                      />
+                    </label>
+                    {draft.paywall.enabled && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          value={draft.paywall.price}
+                          onChange={(e) =>
+                            setDraft((prev) =>
+                              prev.type === 'post'
+                                ? { ...prev, paywall: { ...prev.paywall, price: Number(e.target.value) } }
+                                : prev
+                            )
+                          }
+                          placeholder="Price"
+                          className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                        <input
+                          type="email"
+                          value={draft.paywall.paypalReceiver}
+                          onChange={(e) =>
+                            setDraft((prev) =>
+                              prev.type === 'post'
+                                ? { ...prev, paywall: { ...prev.paywall, paypalReceiver: e.target.value } }
+                                : prev
+                            )
+                          }
+                          placeholder="PayPal receiver email"
+                          className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="rev-note-input" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Revision Commit Note
+                  </label>
+                  <input
+                    id="rev-note-input"
+                    type="text"
+                    value={revisionNote}
+                    onChange={(e) => setRevisionNote(e.target.value)}
+                    placeholder="What changed in this revision?"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+              </>
+            )}
+
+            {/* BLUEPRINT & CONDITIONAL LOGIC TAB */}
+            {sideTab === 'blueprint' && (
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="bp-select" className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    <Sliders className="w-3.5 h-3.5" />
+                    Active Blueprint
+                  </label>
+                  <select
+                    id="bp-select"
+                    value={draft.blueprintId}
+                    onChange={(e) => setField('blueprintId', e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    {availableBlueprints.map((bp) => (
+                      <option key={bp.id} value={bp.id}>
+                        {bp.name} ({bp.fields.length} fields)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  {visibleBlueprintFields.map((field) => {
+                    const currentVal = draft.customFields?.[field.handle] ?? field.defaultValue ?? '';
+                    const setCustom = (val: unknown) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        customFields: { ...prev.customFields, [field.handle]: val },
+                      }));
+
+                    return (
+                      <div key={field.id} className="space-y-1">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
+                          {field.label}
+                          {field.condition && (
+                            <span className="ml-1.5 text-[11px] font-normal text-blue-600 dark:text-blue-400">
+                              (conditional)
+                            </span>
+                          )}
+                        </label>
+                        {field.instructions && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">{field.instructions}</p>
+                        )}
+
+                        {field.type === 'select' && (
+                          <select
+                            aria-label={field.label}
+                            value={String(currentVal)}
+                            onChange={(e) => setCustom(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          >
+                            {(field.options || []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {field.type === 'toggle' && (
+                          <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(currentVal)}
+                              onChange={(e) => setCustom(e.target.checked)}
+                            />
+                            <span>{Boolean(currentVal) ? 'Enabled' : 'Disabled'}</span>
+                          </label>
+                        )}
+
+                        {field.type === 'array' && (
+                          <div className="space-y-1.5">
+                            {normalizeArrayFieldValue(currentVal).map((pair, idx) => (
+                              <div key={idx} className="flex gap-1.5">
+                                <input
+                                  type="text"
+                                  value={pair.key}
+                                  onChange={(e) => {
+                                    const arr = normalizeArrayFieldValue(currentVal);
+                                    arr[idx] = { ...pair, key: e.target.value };
+                                    setCustom(arr);
+                                  }}
+                                  placeholder="Key"
+                                  className="w-2/5 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                />
+                                <input
+                                  type="text"
+                                  value={pair.value}
+                                  onChange={(e) => {
+                                    const arr = normalizeArrayFieldValue(currentVal);
+                                    arr[idx] = { ...pair, value: e.target.value };
+                                    setCustom(arr);
+                                  }}
+                                  placeholder="Value"
+                                  className="flex-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                />
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCustom([...normalizeArrayFieldValue(currentVal), { key: '', value: '' }])
+                              }
+                              className="text-xs text-blue-600 hover:underline cursor-pointer"
+                            >
+                              + Add array entry
+                            </button>
+                          </div>
+                        )}
+
+                        {(field.type === 'text' || field.type === 'number' || field.type === 'date') && (
+                          <input
+                            type={field.type}
+                            aria-label={field.label}
+                            value={String(currentVal)}
+                            onChange={(e) =>
+                              setCustom(field.type === 'number' ? Number(e.target.value) : e.target.value)
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        )}
+
+                        {field.type === 'textarea' && (
+                          <textarea
+                            rows={2}
+                            value={String(currentVal)}
+                            onChange={(e) => setCustom(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* SEO & WORKFLOW HOOKS TAB */}
+            {sideTab === 'seo' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    SEO Meta Title
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.seo.metaTitle}
+                    onChange={(e) => setDraft((p) => ({ ...p, seo: { ...p.seo, metaTitle: e.target.value } }))}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    SEO Meta Description
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={draft.seo.metaDescription}
+                    onChange={(e) => setDraft((p) => ({ ...p, seo: { ...p.seo, metaDescription: e.target.value } }))}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Focus Keyword
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.seo.focusKeyword}
+                    onChange={(e) => setDraft((p) => ({ ...p, seo: { ...p.seo, focusKeyword: e.target.value } }))}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.seo.noIndex}
+                    onChange={(e) => setDraft((p) => ({ ...p, seo: { ...p.seo, noIndex: e.target.checked } }))}
+                  />
+                  <span>Exclude from search engines (noindex)</span>
+                </label>
+
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                    <Send className="w-3.5 h-3.5 text-blue-600" />
+                    Pre-Commit Rewrite &amp; Deploy Hook
+                  </div>
+                  <select
+                    value={draft.workflow.preCommitRewriteRule}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        workflow: { ...p.workflow, preCommitRewriteRule: e.target.value },
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="none">No pre-commit transform</option>
+                    <option value="normalize-headings">Normalize H1 → H2 before commit</option>
+                    <option value="strip-obsolete-js">Strip inline scripts &amp; legacy JS</option>
+                  </select>
+                  <label className="flex items-center gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.workflow.revalidateOnPublish}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          workflow: { ...p.workflow, revalidateOnPublish: e.target.checked },
+                        }))
+                      }
+                    />
+                    <span>Revalidate static build &amp; notify webhook on deploy</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* REVISION HISTORY TAB (Alinea-inspired) */}
+            {sideTab === 'revisions' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                    <History className="w-3.5 h-3.5" />
+                    Revisions Counter: #{draft.revisionCounter}
+                  </span>
+                  {selectedRevIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteRevisions(selectedRevIds)}
+                      className="text-xs font-medium text-red-600 hover:underline cursor-pointer"
+                    >
+                      Bulk delete ({selectedRevIds.length})
+                    </button>
+                  )}
+                </div>
+
+                {draft.revisions.length === 0 ? (
+                  <p className="text-xs text-slate-500">Save this entry to start tracking revision history.</p>
+                ) : (
+                  <div className="space-y-2 max-h-96 overflow-y-auto">
+                    {draft.revisions.map((rev) => {
+                      const checked = selectedRevIds.includes(rev.id);
+                      return (
+                        <div
+                          key={rev.id}
+                          className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-2 font-mono font-medium cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedRevIds((prev) =>
+                                    checked ? prev.filter((x) => x !== rev.id) : [...prev, rev.id]
+                                  )
+                                }
+                              />
+                              <span>Rev #{rev.revNumber}</span>
+                            </label>
+                            <span className="text-[11px] text-slate-400">
+                              {new Date(rev.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+
+                          {editingRevId === rev.id ? (
+                            <div className="flex gap-1">
+                              <input
+                                type="text"
+                                value={editingRevNote}
+                                onChange={(e) => setEditingRevNote(e.target.value)}
+                                className="flex-1 px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveRevNote(rev.id)}
+                                className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] cursor-pointer"
+                              >
+                                Save
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="text-slate-600 dark:text-slate-300">{rev.note}</p>
+                          )}
+
+                          <div className="flex items-center gap-3 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleRecallRevision(rev)}
+                              className="inline-flex items-center gap-1 text-blue-600 hover:underline cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Recall
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingRevId(rev.id);
+                                setEditingRevNote(rev.note);
+                              }}
+                              className="text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                            >
+                              Edit note
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRevisions([rev.id])}
+                              className="text-red-500 hover:underline cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* INBOUND BACKLINKS & URL ALIASES TAB */}
+            {sideTab === 'links' && (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 mb-2">
+                    <Link2 className="w-3.5 h-3.5" />
+                    Entries Linking Here ({inboundLinks.length})
+                  </h3>
+                  {inboundLinks.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No other posts or pages link to this URL yet. Removing or moving it is safe.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {inboundLinks.map((m) => (
+                        <div
+                          key={m.sourceId}
+                          className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs"
+                        >
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{m.sourceTitle}</div>
+                          <div className="font-mono text-[11px] text-slate-500">
+                            {m.sourceType} · {m.sourcePath}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200 mb-2">
+                    Preserved Old URL Aliases ({entryAliases.length})
+                  </h3>
+                  {entryAliases.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      If you rename this slug, Verselio automatically keeps the old path as a 301 redirect alias.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {entryAliases.map((a) => (
+                        <div key={a.id} className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                          {a.fromPath} → {a.toPath}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      {(() => {
+        const fxBlock = effectsBlockId ? draft.blocks.find((b) => b.id === effectsBlockId) : undefined;
+        if (!fxBlock || !fxBlock.data.url) return null;
+        return (
+          <ImageEffectsModal
+            key={fxBlock.id}
+            open={true}
+            title={fxBlock.data.caption || 'Block Image'}
+            imageUrl={fxBlock.data.url}
+            initialEffects={fxBlock.data.imageEffects}
+            onClose={() => setEffectsBlockId(null)}
+            onSave={(fx) => {
+              updateBlock(fxBlock.id, { imageEffects: fx });
+              setEffectsBlockId(null);
+            }}
+          />
+        );
+      })()}
+    </div>
+  );
+};

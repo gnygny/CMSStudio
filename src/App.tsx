@@ -1,0 +1,606 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  LayoutDashboard,
+  FileText,
+  Layers,
+  Image as ImageIcon,
+  Tags,
+  Compass,
+  ShoppingBag,
+  Palette,
+  Sparkles,
+  Package,
+  ShieldCheck,
+  Search,
+  Lock,
+  Eye,
+  Sun,
+  Moon,
+  Menu,
+  X,
+  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react';
+import { api, type AuthStatusResponse } from './api/client';
+import type { CmsStateBundle, UserAccount, UserGroup } from './types/cms';
+import { AuthGate } from './components/AuthGate';
+import { CommandPalette } from './components/CommandPalette';
+import { DashboardView } from './components/DashboardView';
+import { PostsView } from './components/PostsView';
+import { PagesView } from './components/PagesView';
+import { MediaView } from './components/MediaView';
+import { TaxonomiesView } from './components/TaxonomiesView';
+import { SiteStructureView } from './components/SiteStructureView';
+import { StoreView } from './components/StoreView';
+import { ThemeDesignerView } from './components/ThemeDesignerView';
+import { AnimatorView } from './components/AnimatorView';
+import { ToolsAndExportView } from './components/ToolsAndExportView';
+import { SystemAdminView } from './components/SystemAdminView';
+import { LivePreviewModal } from './components/LivePreviewModal';
+import { OfflineIndicator, PWAInstallButton } from './components/CrossPlatformInstall';
+import { usePWAInstall } from './hooks/usePWAInstall';
+
+type SectionId =
+  | 'dashboard'
+  | 'posts'
+  | 'pages'
+  | 'media'
+  | 'taxonomies'
+  | 'structure'
+  | 'store'
+  | 'themes'
+  | 'animator'
+  | 'tools'
+  | 'system';
+
+const NAV_GROUPS: Array<{
+  heading: string;
+  items: Array<{ id: SectionId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+}> = [
+  {
+    heading: 'Overview',
+    items: [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+  },
+  {
+    heading: 'Content',
+    items: [
+      { id: 'posts', label: 'Posts', icon: FileText },
+      { id: 'pages', label: 'Pages & 404', icon: Layers },
+      { id: 'media', label: 'Media Library', icon: ImageIcon },
+      { id: 'taxonomies', label: 'Taxonomies & Blueprints', icon: Tags },
+    ],
+  },
+  {
+    heading: 'Site & Commerce',
+    items: [
+      { id: 'structure', label: 'Menus, Footer & Fonts', icon: Compass },
+      { id: 'store', label: 'Store & Checkout', icon: ShoppingBag },
+      { id: 'themes', label: 'Theme Designer', icon: Palette },
+      { id: 'animator', label: 'Animator', icon: Sparkles },
+    ],
+  },
+  {
+    heading: 'Delivery & Vault',
+    items: [
+      { id: 'tools', label: 'Export ZIP & Backups', icon: Package },
+      { id: 'system', label: 'Security, Users & Plugins', icon: ShieldCheck },
+    ],
+  },
+];
+
+const SECTION_LABELS: Record<SectionId, string> = {
+  dashboard: 'Dashboard',
+  posts: 'Posts',
+  pages: 'Pages & 404',
+  media: 'Media Library',
+  taxonomies: 'Taxonomies & Blueprints',
+  structure: 'Menus, Authors, Footer & Fonts',
+  store: 'Store & Checkout',
+  themes: 'Theme Designer',
+  animator: 'Interactive Animator',
+  tools: 'Export ZIP, RSS & Backups',
+  system: 'Security, Users, Plugins & Settings',
+};
+
+export default function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [authLoadError, setAuthLoadError] = useState<string | null>(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [sessionUser, setSessionUser] = useState<UserAccount | null>(null);
+  const [sessionGroup, setSessionGroup] = useState<UserGroup | null>(null);
+  const [locked, setLocked] = useState(false);
+
+  const [cmsState, setCmsState] = useState<CmsStateBundle | null>(null);
+  const [section, setSection] = useState<SectionId>('dashboard');
+  const [openItemId, setOpenItemId] = useState<string | undefined>(undefined);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const { platform } = usePWAInstall();
+  const shortcutLabel = platform === 'macOS' ? '⌘K' : 'Ctrl+K';
+
+  // Sync Tailwind v4 dark class from server-persisted cmsSettings (zero localStorage!)
+  const isDark = cmsState?.cmsSettings.controlPanelTheme === 'dark';
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', Boolean(isDark));
+  }, [isDark]);
+
+  const loadAuthStatus = useCallback(async () => {
+    setLoadingAuth(true);
+    setAuthLoadError(null);
+    let lastError: string | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const status = await api.getAuthStatus();
+        setAuthStatus(status);
+        setLoadingAuth(false);
+        return;
+      } catch (err) {
+        lastError = (err as Error).message || 'Unable to connect to Verselio server.';
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
+    }
+    setAuthLoadError(lastError);
+    setLoadingAuth(false);
+  }, []);
+
+  // Initial auth status check
+  useEffect(() => {
+    api.setOnLock(() => setLocked(true));
+    void loadAuthStatus();
+  }, [loadAuthStatus]);
+
+  // Cmd/Ctrl + K command palette shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (sessionUser && !locked) setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sessionUser, locked]);
+
+  // Inactivity Auto-Lock Watcher (zero cookies / zero localStorage)
+  const lockNow = useCallback(async () => {
+    setLocked(true);
+    try {
+      await api.lockSession();
+    } catch {
+      // session already locked locally
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sessionUser || locked || !cmsState) return;
+    const timeoutMs = Math.max(1, cmsState.securitySettings.inactivityLockMinutes) * 60 * 1000;
+    let timer = setTimeout(lockNow, timeoutMs);
+
+    const reset = () => {
+      clearTimeout(timer);
+      timer = setTimeout(lockNow, timeoutMs);
+    };
+
+    const events = ['mousemove', 'keydown', 'pointerdown', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, reset, { passive: true }));
+    return () => {
+      clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, reset));
+    };
+  }, [sessionUser, locked, cmsState?.securitySettings.inactivityLockMinutes, lockNow]);
+
+  const hydrateAfterAuth = async (token: string, user: UserAccount, group: UserGroup) => {
+    api.setToken(token);
+    setSessionUser(user);
+    setSessionGroup(group);
+    setLocked(false);
+    const state = await api.fetchState();
+    setCmsState(state);
+  };
+
+  const handleSetup = async (username: string, password: string) => {
+    const res = await api.setupAdmin(username, password);
+    setAuthStatus((prev) => (prev ? { ...prev, requiresSetup: false } : prev));
+    await hydrateAfterAuth(res.token, res.user, res.group);
+  };
+
+  const handleLogin = async (username: string, password: string) => {
+    const res = await api.login(username, password);
+    await hydrateAfterAuth(res.token, res.user, res.group);
+  };
+
+  const handleUnlock = async (password: string) => {
+    await api.unlockSession(password);
+    setLocked(false);
+    const state = await api.fetchState();
+    setCmsState(state);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore
+    }
+    api.setToken(null);
+    setSessionUser(null);
+    setSessionGroup(null);
+    setCmsState(null);
+    setLocked(false);
+  };
+
+  const handleNavigate = (nextSec: string, itemId?: string) => {
+    setSection(nextSec as SectionId);
+    setOpenItemId(itemId);
+    setMobileMenuOpen(false);
+  };
+
+  const toggleDarkTheme = async () => {
+    if (!cmsState) return;
+    const nextTheme = isDark ? 'light' : 'dark';
+    const res = await api.saveCollection('cmsSettings', {
+      ...cmsState.cmsSettings,
+      controlPanelTheme: nextTheme,
+    });
+    setCmsState(res.state);
+  };
+
+  if (loadingAuth) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500">
+        Initializing Verselio Post-Quantum Vault...
+      </div>
+    );
+  }
+
+  if (authLoadError && !authStatus) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="max-w-sm w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 text-center space-y-4">
+          <p className="text-sm font-medium text-slate-900 dark:text-white">
+            Could not reach Verselio Vault
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{authLoadError}</p>
+          <button
+            type="button"
+            onClick={() => void loadAuthStatus()}
+            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+          >
+            Retry Connection
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!sessionUser) {
+    return (
+      <AuthGate
+        mode={authStatus?.requiresSetup ? 'setup' : 'login'}
+        status={authStatus}
+        onSetup={handleSetup}
+        onLogin={handleLogin}
+        onUnlock={handleUnlock}
+      />
+    );
+  }
+
+  if (locked) {
+    return (
+      <AuthGate
+        mode="locked"
+        status={authStatus}
+        usernameHint={sessionUser.username}
+        onSetup={handleSetup}
+        onLogin={handleLogin}
+        onUnlock={handleUnlock}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (!cmsState) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500">
+        Decrypting flat-file workspace...
+      </div>
+    );
+  }
+
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+      <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+        <button
+          type="button"
+          onClick={() => handleNavigate('dashboard')}
+          className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          Verselio
+        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+            onClick={() => setSidebarCollapsed(true)}
+            className="hidden lg:inline-flex p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-2 -mr-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      <nav aria-label="Control panel navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.heading}>
+            <div className="px-3 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+              {group.heading}
+            </div>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const active = section === item.id;
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 sm:py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white dark:bg-blue-600 dark:text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0 pb-safe">
+        <div className="px-2.5 py-1 text-xs">
+          <div className="font-medium text-slate-900 dark:text-white truncate">{sessionUser.displayName}</div>
+          <div className="text-[11px] text-slate-500 truncate">{sessionGroup?.name || 'Admin'}</div>
+        </div>
+        <PWAInstallButton compact />
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleDarkTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            <span>{isDark ? 'Light' : 'Dark'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Sign out"
+            className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            title="Sign out"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-clip">
+      {/* Desktop Sidebar (collapsible on lg+ for ultra-wide canvas freedom) */}
+      {!sidebarCollapsed && (
+        <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
+          {sidebarContent}
+        </aside>
+      )}
+
+      {/* Mobile & Tablet Slide-Over Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden bg-slate-950/50 backdrop-blur-xs flex"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div className="w-72 max-w-[85vw] h-full" onClick={(e) => e.stopPropagation()}>
+            {sidebarContent}
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Clean Single-Row Top Bar (compact 48px on mobile, 56px on md+) */}
+        <header className="h-12 md:h-14 pt-safe sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Open navigation menu"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                onClick={() => setSidebarCollapsed(false)}
+                className="hidden lg:inline-flex p-2 -ml-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            )}
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+              <span className="hidden sm:inline">{cmsState.siteSettings.siteName}</span>
+              <span className="hidden sm:inline">/</span>
+              <span className="font-medium text-slate-900 dark:text-white truncate">
+                {SECTION_LABELS[section]}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Fast global search"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Search</span>
+              <kbd className="hidden md:inline font-mono text-[10px] text-slate-400">{shortcutLabel}</kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              aria-label="Preview Site"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Preview Site</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={lockNow}
+              aria-label="Lock vault session"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Lock Vault</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Viewport Container — Fluid across mobile, tablet, desktop & 4K displays */}
+        <main className="flex-1 w-full max-w-[1600px] 2xl:max-w-[1840px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-5 sm:py-8 pb-20 md:pb-8">
+          {section === 'dashboard' && (
+            <DashboardView
+              state={cmsState}
+              onNavigate={handleNavigate}
+              onExportZip={() => api.downloadProtectedFile('/api/export/zip', 'verselio-static-site.zip')}
+            />
+          )}
+          {section === 'posts' && (
+            <PostsView
+              state={cmsState}
+              initialOpenId={openItemId}
+              onStateChange={(next) => {
+                setCmsState(next);
+                setOpenItemId(undefined);
+              }}
+            />
+          )}
+          {section === 'pages' && (
+            <PagesView
+              state={cmsState}
+              initialOpenId={openItemId}
+              onStateChange={(next) => {
+                setCmsState(next);
+                setOpenItemId(undefined);
+              }}
+            />
+          )}
+          {section === 'media' && (
+            <MediaView state={cmsState} onStateChange={setCmsState} />
+          )}
+          {section === 'taxonomies' && (
+            <TaxonomiesView state={cmsState} onStateChange={setCmsState} />
+          )}
+          {section === 'structure' && (
+            <SiteStructureView state={cmsState} onStateChange={setCmsState} />
+          )}
+          {section === 'store' && (
+            <StoreView state={cmsState} onStateChange={setCmsState} />
+          )}
+          {section === 'themes' && (
+            <ThemeDesignerView state={cmsState} onStateChange={setCmsState} />
+          )}
+          {section === 'animator' && (
+            <AnimatorView state={cmsState} onStateChange={setCmsState} />
+          )}
+          {section === 'tools' && (
+            <ToolsAndExportView
+              state={cmsState}
+              onStateChange={setCmsState}
+              onOpenPreview={() => setPreviewOpen(true)}
+            />
+          )}
+          {section === 'system' && (
+            <SystemAdminView state={cmsState} onStateChange={setCmsState} />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Thumb-Zone Bottom Bar (44px+ hitboxes, compact 56px height) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-4"
+      >
+        {(
+          [
+            { id: 'dashboard' as SectionId, label: 'Home', icon: LayoutDashboard },
+            { id: 'posts' as SectionId, label: 'Posts', icon: FileText },
+            { id: 'media' as SectionId, label: 'Media', icon: ImageIcon },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleNavigate(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+                active
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 cursor-pointer"
+        >
+          <Menu className="w-4 h-4" />
+          <span>More</span>
+        </button>
+      </nav>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        state={cmsState}
+        onNavigate={handleNavigate}
+      />
+
+      <LivePreviewModal open={previewOpen} onClose={() => setPreviewOpen(false)} />
+      <OfflineIndicator />
+    </div>
+  );
+}

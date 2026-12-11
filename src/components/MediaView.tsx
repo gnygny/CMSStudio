@@ -1,0 +1,1244 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Upload,
+  Maximize2,
+  Trash2,
+  CheckSquare,
+  Music,
+  Film,
+  FileText,
+  Images,
+  Plus,
+  Pencil,
+  Copy,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Search,
+  FolderPlus,
+  Sliders,
+} from 'lucide-react';
+import { api } from '../api/client';
+import type { CmsStateBundle, GalleryCollection, ImageEffectsConfig, MediaItem, MediaKind } from '../types/cms';
+import { slugify } from '../utils/blueprints';
+import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
+import { ImageEffectsModal } from './ImageEffectsModal';
+import { CoreLightboxGallery, PlyrMediaPlayer } from './PlyrMediaPlayer';
+
+interface MediaViewProps {
+  state: CmsStateBundle;
+  onStateChange: (next: CmsStateBundle) => void;
+}
+
+type MediaFilterTab = 'all' | 'image' | 'vector' | 'animated' | 'audio' | 'video' | 'gallery';
+
+interface LightboxSlide {
+  url: string;
+  title: string;
+  caption?: string;
+  alt?: string;
+}
+
+interface GalleryDraft {
+  id: string | null;
+  name: string;
+  description: string;
+  category: string;
+  tagsText: string;
+  columns: 2 | 3 | 4;
+  mediaIds: string[];
+}
+
+function isVisualMedia(item: MediaItem): boolean {
+  return item.kind === 'image' || item.kind === 'animated' || item.kind === 'vector';
+}
+
+export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) => {
+  const [kindFilter, setKindFilter] = useState<MediaFilterTab>('all');
+  const [catFilter, setCatFilter] = useState<string>('all');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkTags, setBulkTags] = useState('');
+  const [bulkAltPrefix, setBulkAltPrefix] = useState('');
+  const [bulkTargetGalleryId, setBulkTargetGalleryId] = useState('');
+  const [uploading, setUploading] = useState(false);
+
+  // Lightbox state (supports both filtered media library slides & individual curated galleries)
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
+  const [lightboxSlides, setLightboxSlides] = useState<LightboxSlide[] | null>(null);
+
+  // Gallery builder & image selection state
+  const [galleryDraft, setGalleryDraft] = useState<GalleryDraft | null>(null);
+  const [pickerKindFilter, setPickerKindFilter] = useState<'all' | 'image' | 'vector' | 'animated'>('all');
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [savingGallery, setSavingGallery] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [effectsTarget, setEffectsTarget] = useState<MediaItem | null>(null);
+  const [savingEffects, setSavingEffects] = useState(false);
+
+  const galleries = useMemo(() => state.galleries || [], [state.galleries]);
+
+  const mediaById = useMemo(() => {
+    const map = new Map<string, MediaItem>();
+    for (const item of state.media) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [state.media]);
+
+  const visualMedia = useMemo(() => state.media.filter(isVisualMedia), [state.media]);
+
+  const categories = useMemo(() => {
+    if (kindFilter === 'gallery') {
+      return Array.from(new Set(galleries.map((g) => g.category).filter(Boolean))).sort();
+    }
+    return Array.from(new Set(state.media.map((m) => m.category).filter(Boolean))).sort();
+  }, [kindFilter, galleries, state.media]);
+
+  const filteredMedia = useMemo(
+    () =>
+      state.media.filter((m) => {
+        if (kindFilter !== 'all' && kindFilter !== 'gallery' && m.kind !== kindFilter) return false;
+        if (catFilter !== 'all' && m.category !== catFilter) return false;
+        return true;
+      }),
+    [state.media, kindFilter, catFilter]
+  );
+
+  const filteredGalleries = useMemo(
+    () =>
+      galleries.filter((g) => {
+        if (catFilter !== 'all' && g.category !== catFilter) return false;
+        return true;
+      }),
+    [galleries, catFilter]
+  );
+
+  const imageSlides = useMemo<LightboxSlide[]>(
+    () =>
+      filteredMedia
+        .filter(isVisualMedia)
+        .map((m) => ({ url: m.url, title: m.title, caption: m.caption, alt: m.alt })),
+    [filteredMedia]
+  );
+
+  const selectedVisualIds = useMemo(
+    () => selectedIds.filter((id) => {
+      const m = mediaById.get(id);
+      return m ? isVisualMedia(m) : false;
+    }),
+    [selectedIds, mediaById]
+  );
+
+  const pickerVisualMedia = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    return visualMedia.filter((m) => {
+      if (pickerKindFilter !== 'all' && m.kind !== pickerKindFilter) return false;
+      if (!q) return true;
+      return (
+        m.title.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q) ||
+        m.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [visualMedia, pickerKindFilter, pickerSearch]);
+
+  const resolveGalleryItems = (mediaIds: string[]): MediaItem[] =>
+    mediaIds
+      .map((id) => mediaById.get(id))
+      .filter((m): m is MediaItem => Boolean(m && isVisualMedia(m)));
+
+  const showToast = (msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  const openLightboxWithSlides = (slides: LightboxSlide[], index = 0) => {
+    if (slides.length === 0) return;
+    setLightboxSlides(slides);
+    setLightboxIndex(index);
+    setLightboxOpen(true);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+      const mime = file.type || 'application/octet-stream';
+      const kind: MediaKind = mime.includes('svg')
+        ? 'vector'
+        : mime.includes('gif')
+          ? 'animated'
+          : mime.startsWith('image/')
+            ? 'image'
+            : mime.startsWith('audio/')
+              ? 'audio'
+              : mime.startsWith('video/')
+                ? 'video'
+                : 'document';
+      const res = await api.uploadMedia({
+        filename: file.name,
+        base64Data: dataUrl,
+        title: file.name.replace(/\.[^.]+$/, ''),
+        kind,
+        mimeType: mime,
+        category: 'Uploads',
+        tags: [kind],
+        alt: file.name,
+        caption: '',
+      });
+      onStateChange(res.state);
+      showToast(`Uploaded "${file.name}" to Media Library`);
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const applyBulkEdit = async (deleteItems = false) => {
+    if (selectedIds.length === 0) return;
+    const res = await api.bulkEditMedia({
+      ids: selectedIds,
+      category: bulkCategory.trim() || undefined,
+      addTags: bulkTags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+      altPrefix: bulkAltPrefix.trim() || undefined,
+      deleteItems,
+    });
+    onStateChange(res.state);
+    setSelectedIds([]);
+    setBulkCategory('');
+    setBulkTags('');
+    setBulkAltPrefix('');
+    showToast(deleteItems ? 'Deleted selected media items' : 'Updated selected media items');
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const persistGalleries = async (nextGalleries: GalleryCollection[], successMessage: string) => {
+    setSavingGallery(true);
+    try {
+      const res = await api.saveCollection('galleries', nextGalleries);
+      onStateChange(res.state);
+      showToast(successMessage);
+    } finally {
+      setSavingGallery(false);
+    }
+  };
+
+  const startNewGallery = (preselectedMediaIds: string[] = []) => {
+    setKindFilter('gallery');
+    setCatFilter('all');
+    setPickerKindFilter('all');
+    setPickerSearch('');
+    setGalleryDraft({
+      id: null,
+      name: preselectedMediaIds.length > 0 ? `Selected Gallery (${galleries.length + 1})` : '',
+      description: '',
+      category: 'Editorial',
+      tagsText: '',
+      columns: 3,
+      mediaIds: preselectedMediaIds,
+    });
+  };
+
+  const startEditGallery = (gallery: GalleryCollection) => {
+    setPickerKindFilter('all');
+    setPickerSearch('');
+    setGalleryDraft({
+      id: gallery.id,
+      name: gallery.name,
+      description: gallery.description,
+      category: gallery.category,
+      tagsText: gallery.tags.join(', '),
+      columns: gallery.columns,
+      mediaIds: [...gallery.mediaIds],
+    });
+  };
+
+  const toggleDraftImage = (mediaId: string) => {
+    setGalleryDraft((prev) => {
+      if (!prev) return prev;
+      const exists = prev.mediaIds.includes(mediaId);
+      return {
+        ...prev,
+        mediaIds: exists
+          ? prev.mediaIds.filter((id) => id !== mediaId)
+          : [...prev.mediaIds, mediaId],
+      };
+    });
+  };
+
+  const moveDraftImage = (index: number, delta: number) => {
+    setGalleryDraft((prev) => {
+      if (!prev) return prev;
+      const target = index + delta;
+      if (target < 0 || target >= prev.mediaIds.length) return prev;
+      const next = [...prev.mediaIds];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return { ...prev, mediaIds: next };
+    });
+  };
+
+  const handleSaveGallery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!galleryDraft) return;
+    const cleanName = galleryDraft.name.trim() || `Untitled Gallery ${galleries.length + 1}`;
+    const now = new Date().toISOString();
+    const tags = galleryDraft.tagsText
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    let nextGalleries: GalleryCollection[];
+    if (galleryDraft.id) {
+      nextGalleries = galleries.map((g) =>
+        g.id === galleryDraft.id
+          ? {
+              ...g,
+              name: cleanName,
+              slug: slugify(cleanName) || g.slug,
+              description: galleryDraft.description.trim(),
+              category: galleryDraft.category.trim() || 'General',
+              tags,
+              columns: galleryDraft.columns,
+              mediaIds: galleryDraft.mediaIds,
+              updatedAt: now,
+            }
+          : g
+      );
+    } else {
+      const created: GalleryCollection = {
+        id: `gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        slug: slugify(cleanName) || `gallery-${Date.now()}`,
+        description: galleryDraft.description.trim(),
+        category: galleryDraft.category.trim() || 'General',
+        tags,
+        columns: galleryDraft.columns,
+        mediaIds: galleryDraft.mediaIds,
+        createdAt: now,
+        updatedAt: now,
+      };
+      nextGalleries = [created, ...galleries];
+    }
+
+    await persistGalleries(
+      nextGalleries,
+      galleryDraft.id ? `Updated gallery "${cleanName}"` : `Created gallery "${cleanName}"`
+    );
+    setGalleryDraft(null);
+    setSelectedIds([]);
+  };
+
+  const handleDuplicateGallery = async (gallery: GalleryCollection) => {
+    const now = new Date().toISOString();
+    const copyName = `${gallery.name} (Copy)`;
+    const duplicated: GalleryCollection = {
+      ...gallery,
+      id: `gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: copyName,
+      slug: slugify(copyName) || `${gallery.slug}-copy`,
+      mediaIds: [...gallery.mediaIds],
+      tags: [...gallery.tags],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await persistGalleries([duplicated, ...galleries], `Duplicated "${gallery.name}"`);
+  };
+
+  const handleDeleteGallery = async (gallery: GalleryCollection) => {
+    const next = galleries.filter((g) => g.id !== gallery.id);
+    if (galleryDraft?.id === gallery.id) {
+      setGalleryDraft(null);
+    }
+    await persistGalleries(next, `Deleted gallery "${gallery.name}"`);
+  };
+
+  const handleAddSelectedToExistingGallery = async () => {
+    if (!bulkTargetGalleryId || selectedVisualIds.length === 0) return;
+    const target = galleries.find((g) => g.id === bulkTargetGalleryId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const mergedIds = Array.from(new Set([...target.mediaIds, ...selectedVisualIds]));
+    const next = galleries.map((g) =>
+      g.id === target.id ? { ...g, mediaIds: mergedIds, updatedAt: now } : g
+    );
+    await persistGalleries(
+      next,
+      `Added ${selectedVisualIds.length} image${selectedVisualIds.length === 1 ? '' : 's'} to "${target.name}"`
+    );
+    setSelectedIds([]);
+    setBulkTargetGalleryId('');
+  };
+
+  const tabs: Array<{ id: MediaFilterTab; label: string; count?: number }> = [
+    { id: 'all', label: 'All', count: state.media.length },
+    { id: 'image', label: 'Image' },
+    { id: 'vector', label: 'Vector' },
+    { id: 'animated', label: 'Animated' },
+    { id: 'audio', label: 'Audio' },
+    { id: 'video', label: 'Video' },
+    { id: 'gallery', label: 'Gallery', count: galleries.length },
+  ];
+
+  const activeLightboxSlides = lightboxSlides ?? imageSlides;
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Media Library &amp; Galleries
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Images, vectors, animations, Plyr audio/video assets, curated galleries, and Core Lightbox
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => startNewGallery(selectedVisualIds)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/70 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Gallery</span>
+          </button>
+          {kindFilter !== 'gallery' && imageSlides.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openLightboxWithSlides(imageSlides, 0)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Open Core Lightbox</span>
+            </button>
+          )}
+          <label className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
+            <span>{uploading ? 'Uploading...' : 'Upload Media'}</span>
+            <input type="file" onChange={handleFileUpload} className="hidden" />
+          </label>
+        </div>
+      </div>
+
+      {/* Feedback Banner */}
+      {feedback && (
+        <div className="px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
+          <span>{feedback}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-emerald-700 dark:text-emerald-300 hover:opacity-75 cursor-pointer"
+            aria-label="Dismiss message"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Category Filter Tabs (Image, Vector, Animated, Audio, Video, Gallery) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setKindFilter(tab.id);
+                setCatFilter('all');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                kindFilter === tab.id
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              {tab.id === 'gallery' && <Images className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />}
+              <span>{tab.label}</span>
+              {typeof tab.count === 'number' && (
+                <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        <select
+          aria-label={kindFilter === 'gallery' ? 'Filter galleries by category' : 'Filter by media category'}
+          value={catFilter}
+          onChange={(e) => setCatFilter(e.target.value)}
+          className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+        >
+          <option value="all">
+            {kindFilter === 'gallery' ? 'All Gallery Categories' : 'All Categories'}
+          </option>
+          {categories.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* GALLERY CATEGORY VIEW */}
+      {kindFilter === 'gallery' ? (
+        <div className="space-y-6">
+          {/* Gallery Builder & Visual Image Selector */}
+          {galleryDraft && (
+            <form
+              onSubmit={handleSaveGallery}
+              className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900 rounded-xl p-5 space-y-5 shadow-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Images className="w-4 h-4 text-blue-600" />
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    {galleryDraft.id ? 'Edit Gallery & Image Selection' : 'Create New Gallery'}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2">
+                  {galleryDraft.mediaIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const slides = resolveGalleryItems(galleryDraft.mediaIds).map((m) => ({
+                          url: m.url,
+                          title: m.title,
+                          caption: m.caption,
+                          alt: m.alt,
+                        }));
+                        openLightboxWithSlides(slides, 0);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Preview Lightbox</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setGalleryDraft(null)}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingGallery}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{savingGallery ? 'Saving...' : 'Save Gallery'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Gallery Metadata Inputs */}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Gallery Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={galleryDraft.name}
+                    onChange={(e) => setGalleryDraft({ ...galleryDraft, name: e.target.value })}
+                    placeholder="e.g. Autumn Pavilion Portfolio"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Category
+                  </label>
+                  <input
+                    type="text"
+                    value={galleryDraft.category}
+                    onChange={(e) => setGalleryDraft({ ...galleryDraft, category: e.target.value })}
+                    placeholder="Architecture"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Grid Columns
+                  </label>
+                  <select
+                    value={galleryDraft.columns}
+                    onChange={(e) =>
+                      setGalleryDraft({
+                        ...galleryDraft,
+                        columns: Number(e.target.value) as 2 | 3 | 4,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value={2}>2 Columns</option>
+                    <option value={3}>3 Columns</option>
+                    <option value={4}>4 Columns</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Description
+                  </label>
+                  <input
+                    type="text"
+                    value={galleryDraft.description}
+                    onChange={(e) =>
+                      setGalleryDraft({ ...galleryDraft, description: e.target.value })
+                    }
+                    placeholder="Short editorial note for this gallery..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Tags (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={galleryDraft.tagsText}
+                    onChange={(e) =>
+                      setGalleryDraft({ ...galleryDraft, tagsText: e.target.value })
+                    }
+                    placeholder="architecture, studio, print"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+
+              {/* Selected Images Sequence Strip */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Selected Images ({galleryDraft.mediaIds.length}) — Display Order
+                  </span>
+                  {galleryDraft.mediaIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGalleryDraft({ ...galleryDraft, mediaIds: [] })}
+                      className="text-xs text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                    >
+                      Clear selection
+                    </button>
+                  )}
+                </div>
+
+                {galleryDraft.mediaIds.length === 0 ? (
+                  <div className="p-4 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 text-center">
+                    Click images in the Media Library picker below to add them to this gallery in order.
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3 overflow-x-auto pb-1">
+                    {resolveGalleryItems(galleryDraft.mediaIds).map((item, idx) => (
+                      <div
+                        key={`${item.id}-${idx}`}
+                        className="w-36 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 overflow-hidden"
+                      >
+                        <div className="relative h-20 bg-slate-100 dark:bg-slate-900">
+                          <img
+                            src={item.url}
+                            alt={item.alt}
+                            referrerPolicy="no-referrer"
+                            className={`w-full h-full ${item.kind === 'vector' ? 'object-contain p-2' : 'object-cover'}`}
+                          />
+                          <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-slate-900/85 text-white font-mono text-[10px] font-semibold">
+                            #{idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleDraftImage(item.id)}
+                            aria-label={`Remove ${item.title} from gallery`}
+                            className="absolute top-1 right-1 p-0.5 rounded bg-slate-900/80 text-white hover:bg-red-600 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <div className="p-1.5 flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
+                            {item.title}
+                          </span>
+                          <div className="flex items-center shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveDraftImage(idx, -1)}
+                              aria-label="Move left"
+                              className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === galleryDraft.mediaIds.length - 1}
+                              onClick={() => moveDraftImage(idx, 1)}
+                              aria-label="Move right"
+                              className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Visual Media Library Picker Grid */}
+              <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white mr-1">
+                      Choose Images from Media Library
+                    </span>
+                    {(['all', 'image', 'vector', 'animated'] as const).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setPickerKindFilter(k)}
+                        className={`px-2 py-1 text-[11px] font-medium rounded-md capitalize cursor-pointer ${
+                          pickerKindFilter === k
+                            ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={pickerSearch}
+                        onChange={(e) => setPickerSearch(e.target.value)}
+                        placeholder="Search visual assets..."
+                        className="pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 w-44"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const visibleIds = pickerVisualMedia.map((m) => m.id);
+                        setGalleryDraft({
+                          ...galleryDraft,
+                          mediaIds: Array.from(new Set([...galleryDraft.mediaIds, ...visibleIds])),
+                        });
+                      }}
+                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Select All Visible
+                    </button>
+                  </div>
+                </div>
+
+                {pickerVisualMedia.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">
+                    No matching visual media found. Upload images, vectors, or animations to add them.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                    {pickerVisualMedia.map((item) => {
+                      const orderIdx = galleryDraft.mediaIds.indexOf(item.id);
+                      const isPicked = orderIdx >= 0;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => toggleDraftImage(item.id)}
+                          className={`group text-left rounded-lg overflow-hidden border transition-colors cursor-pointer ${
+                            isPicked
+                              ? 'border-blue-600 ring-2 ring-blue-600/30 bg-blue-50/40 dark:bg-blue-950/30'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-slate-300 dark:hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="relative h-28 bg-slate-100 dark:bg-slate-900 overflow-hidden">
+                            <img
+                              src={item.url}
+                              alt={item.alt}
+                              referrerPolicy="no-referrer"
+                              className={`w-full h-full ${item.kind === 'vector' ? 'object-contain p-3' : 'object-cover'}`}
+                            />
+                            <div
+                              className={`absolute top-2 right-2 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-mono font-bold ${
+                                isPicked
+                                  ? 'bg-blue-600 text-white shadow-sm'
+                                  : 'bg-white/90 dark:bg-slate-900/90 text-slate-500 border border-slate-300 dark:border-slate-700 group-hover:border-blue-500'
+                              }`}
+                            >
+                              {isPicked ? orderIdx + 1 : '+'}
+                            </div>
+                          </div>
+                          <div className="p-2">
+                            <div className="text-xs font-medium text-slate-900 dark:text-white truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {item.category} · {item.kind}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </form>
+          )}
+
+          {/* Saved Galleries Grid */}
+          {filteredGalleries.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-10 text-center space-y-3">
+              <Images className="w-8 h-8 text-slate-400 mx-auto" />
+              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                No galleries in this category yet
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                Create multiple galleries by selecting images from your Media Library and embed them directly in posts, pages, or the Core Lightbox.
+              </p>
+              <button
+                type="button"
+                onClick={() => startNewGallery([])}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create First Gallery</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {filteredGalleries.map((gallery) => {
+                const items = resolveGalleryItems(gallery.mediaIds);
+                const previewItems = items.slice(0, 4);
+                const slides: LightboxSlide[] = items.map((m) => ({
+                  url: m.url,
+                  title: m.title,
+                  caption: m.caption,
+                  alt: m.alt,
+                }));
+
+                return (
+                  <div
+                    key={gallery.id}
+                    className={`bg-white dark:bg-slate-900 border rounded-xl overflow-hidden flex flex-col ${
+                      galleryDraft?.id === gallery.id
+                        ? 'border-blue-600 ring-1 ring-blue-600'
+                        : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {/* Visual Collage Preview */}
+                    <div
+                      className="relative h-48 bg-slate-100 dark:bg-slate-950 overflow-hidden cursor-pointer group"
+                      onClick={() => {
+                        if (slides.length > 0) openLightboxWithSlides(slides, 0);
+                        else startEditGallery(gallery);
+                      }}
+                    >
+                      {previewItems.length === 0 ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-400">
+                          <Images className="w-8 h-8" />
+                          <span className="text-xs">No images selected</span>
+                        </div>
+                      ) : previewItems.length === 1 ? (
+                        <img
+                          src={previewItems[0].url}
+                          alt={previewItems[0].alt}
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-full ${previewItems[0].kind === 'vector' ? 'object-contain p-6' : 'object-cover'}`}
+                        />
+                      ) : (
+                        <div className="grid grid-cols-2 grid-rows-2 gap-0.5 w-full h-full bg-slate-200 dark:bg-slate-800">
+                          {previewItems.map((m, idx) => (
+                            <div
+                              key={`${m.id}-${idx}`}
+                              className={`relative bg-slate-100 dark:bg-slate-950 overflow-hidden ${
+                                previewItems.length === 2 ? 'row-span-2' : ''
+                              } ${previewItems.length === 3 && idx === 0 ? 'row-span-2' : ''}`}
+                            >
+                              <img
+                                src={m.url}
+                                alt={m.alt}
+                                referrerPolicy="no-referrer"
+                                className={`w-full h-full ${m.kind === 'vector' ? 'object-contain p-3' : 'object-cover'}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[11px] font-mono">
+                        {items.length} {items.length === 1 ? 'image' : 'images'} · {gallery.columns} cols
+                      </div>
+
+                      {slides.length > 0 && (
+                        <button
+                          type="button"
+                          aria-label={`Open ${gallery.name} in Lightbox`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openLightboxWithSlides(slides, 0);
+                          }}
+                          className="absolute top-2.5 right-2.5 p-1.5 rounded-md bg-slate-900/80 text-white hover:bg-slate-900 cursor-pointer"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Gallery Info & Controls */}
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {gallery.name}
+                          </h3>
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                            {gallery.category}
+                          </span>
+                        </div>
+                        {gallery.description && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+                            {gallery.description}
+                          </p>
+                        )}
+                        {gallery.tags.length > 0 && (
+                          <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate pt-0.5">
+                            {gallery.tags.map((t) => `#${t}`).join(' ')}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => startEditGallery(gallery)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Select Images</span>
+                        </button>
+
+                        <div className="flex items-center gap-1">
+                          {slides.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openLightboxWithSlides(slides, 0)}
+                              title="Open Lightbox"
+                              className="p-1.5 rounded-md text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateGallery(gallery)}
+                            title="Duplicate gallery"
+                            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGallery(gallery)}
+                            title="Delete gallery"
+                            className="p-1.5 rounded-md text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Bulk Edit & Selection-to-Gallery Toolbar */}
+          {selectedIds.length > 0 && (
+            <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-semibold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
+                  <CheckSquare className="w-4 h-4" />
+                  {selectedIds.length} selected
+                </span>
+                <input
+                  type="text"
+                  value={bulkCategory}
+                  onChange={(e) => setBulkCategory(e.target.value)}
+                  placeholder="Set category..."
+                  className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <input
+                  type="text"
+                  value={bulkTags}
+                  onChange={(e) => setBulkTags(e.target.value)}
+                  placeholder="Add tags (comma sep)"
+                  className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <input
+                  type="text"
+                  value={bulkAltPrefix}
+                  onChange={(e) => setBulkAltPrefix(e.target.value)}
+                  placeholder="Alt text prefix..."
+                  className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => applyBulkEdit(false)}
+                  className="px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  Apply Bulk Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyBulkEdit(true)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Selected</span>
+                </button>
+              </div>
+
+              {/* Direct Image Selection → Gallery Actions */}
+              {selectedVisualIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-blue-200/80 dark:border-blue-900/70">
+                  <span className="text-[11px] font-medium text-blue-800 dark:text-blue-300">
+                    Gallery actions ({selectedVisualIds.length} visual):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => startNewGallery(selectedVisualIds)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 cursor-pointer"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>Create Gallery from Selection</span>
+                  </button>
+                  {galleries.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        aria-label="Choose gallery to add selected images"
+                        value={bulkTargetGalleryId}
+                        onChange={(e) => setBulkTargetGalleryId(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      >
+                        <option value="">Add to existing gallery...</option>
+                        {galleries.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name} ({g.mediaIds.length})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!bulkTargetGalleryId || savingGallery}
+                        onClick={handleAddSelectedToExistingGallery}
+                        className="px-3 py-1.5 text-xs font-medium rounded-md border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 disabled:opacity-40 cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Media Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5">
+            {filteredMedia.map((item) => {
+              const isSelected = selectedIds.includes(item.id);
+              const isVisual = isVisualMedia(item);
+              const slideIdx = imageSlides.findIndex((s) => s.url === item.url);
+              const memberOfCount = isVisual
+                ? galleries.filter((g) => g.mediaIds.includes(item.id)).length
+                : 0;
+              const filterCss = isVisual ? buildImageFilterCss(item.effects) : 'none';
+              const fxActive = isVisual && hasActiveImageEffects(item.effects);
+
+              return (
+                <div
+                  key={item.id}
+                  className={`bg-white dark:bg-slate-900 border rounded-xl overflow-hidden flex flex-col ${
+                    isSelected
+                      ? 'border-blue-600 ring-1 ring-blue-600'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="relative h-44 bg-slate-100 dark:bg-slate-950 flex items-center justify-center overflow-hidden">
+                    {isVisual ? (
+                      <>
+                        <img
+                          src={item.url}
+                          alt={item.alt}
+                          referrerPolicy="no-referrer"
+                          style={{ filter: filterCss === 'none' ? undefined : filterCss }}
+                          className={`w-full h-full transition-all ${item.kind === 'vector' ? 'object-contain p-6' : 'object-cover'}`}
+                        />
+                        {item.effects && item.effects.vignette > 0 && (
+                          <div
+                            className="absolute inset-0 pointer-events-none"
+                            style={{
+                              boxShadow: `inset 0 0 ${Math.round(item.effects.vignette * 1.1)}px rgba(0,0,0,${(item.effects.vignette / 100).toFixed(2)})`,
+                            }}
+                          />
+                        )}
+                      </>
+                    ) : item.kind === 'audio' || item.kind === 'video' ? (
+                      <div className="w-full p-3">
+                        <PlyrMediaPlayer
+                          src={item.url}
+                          mediaType={item.kind}
+                          title={item.title}
+                          config={state.siteSettings.plyrConfig}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center gap-2 text-slate-400">
+                        <FileText className="w-8 h-8" />
+                        <span className="text-xs font-mono">{item.filename}</span>
+                      </div>
+                    )}
+
+                    <label className="absolute top-2.5 left-2.5 bg-white/90 dark:bg-slate-900/90 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 text-[11px] font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(item.id)}
+                      />
+                      <span>Select</span>
+                    </label>
+
+                    {isVisual && (
+                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit image effects for ${item.title}`}
+                          onClick={() => setEffectsTarget(item)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                            fxActive
+                              ? 'bg-blue-600 text-white hover:bg-blue-700'
+                              : 'bg-slate-900/80 text-white hover:bg-slate-900'
+                          }`}
+                        >
+                          <Sliders className="w-3 h-3" />
+                          <span>Effects</span>
+                        </button>
+                        {slideIdx >= 0 && (
+                          <button
+                            type="button"
+                            aria-label={`Inspect ${item.title} in Lightbox`}
+                            onClick={() => openLightboxWithSlides(imageSlides, slideIdx)}
+                            className="p-1.5 rounded-md bg-slate-900/80 text-white hover:bg-slate-900 cursor-pointer"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {item.category} · {item.kind} · {(item.compressedBytes / 1024).toFixed(1)} KB
+                        {memberOfCount > 0 && ` · In ${memberOfCount} ${memberOfCount === 1 ? 'gallery' : 'galleries'}`}
+                        {fxActive && ` · ${item.effects?.preset !== 'none' ? item.effects?.preset : 'custom fx'}`}
+                      </div>
+                    </div>
+                    {item.tags.length > 0 && (
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {item.tags.map((t) => `#${t}`).join(' ')}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Featured Plyr Audio/Video Showcase Bar */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Music className="w-4 h-4 text-blue-600" />
+                <Film className="w-4 h-4 text-slate-400" />
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Built-in Plyr HTML5 Audio &amp; Video Engine
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-slate-500">
+                Engine v{state.siteSettings.plyrConfig.version} · Speed / Captions / Keyboard
+              </span>
+            </div>
+            <PlyrMediaPlayer
+              src="/api/media/demo-audio"
+              mediaType="audio"
+              title="Studio Acoustic Field Recording — Built-in HTML5 Plyr Verification"
+              config={state.siteSettings.plyrConfig}
+            />
+          </div>
+        </>
+      )}
+
+      <CoreLightboxGallery
+        slides={activeLightboxSlides}
+        initialIndex={lightboxIndex}
+        open={lightboxOpen}
+        onClose={() => setLightboxOpen(false)}
+        config={state.siteSettings.lightboxConfig}
+      />
+
+      {effectsTarget && (
+        <ImageEffectsModal
+          key={effectsTarget.id}
+          open={true}
+          title={effectsTarget.title}
+          imageUrl={effectsTarget.url}
+          initialEffects={effectsTarget.effects}
+          saving={savingEffects}
+          onClose={() => setEffectsTarget(null)}
+          onSave={async (fx: ImageEffectsConfig) => {
+            setSavingEffects(true);
+            try {
+              const res = await api.saveMediaEffects(effectsTarget.id, fx);
+              onStateChange(res.state);
+              showToast(`Saved image effects for "${effectsTarget.title}"`);
+              setEffectsTarget(null);
+            } finally {
+              setSavingEffects(false);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+};

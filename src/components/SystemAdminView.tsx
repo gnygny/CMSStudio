@@ -1,0 +1,866 @@
+import React, { useState } from 'react';
+import {
+  Shield,
+  Users,
+  Puzzle,
+  Globe,
+  Sliders,
+  KeyRound,
+  Save,
+  Plus,
+  Trash2,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Lock,
+  AlertTriangle,
+} from 'lucide-react';
+import { api } from '../api/client';
+import { PaymentSecretsCard } from './PaymentSecretsCard';
+import type {
+  CmsStateBundle,
+  PermissionKey,
+  PluginItem,
+  UserAccount,
+} from '../types/cms';
+
+interface SystemAdminViewProps {
+  state: CmsStateBundle;
+  onStateChange: (next: CmsStateBundle) => void;
+}
+
+const PERMISSION_LABELS: Record<PermissionKey, string> = {
+  manage_posts: 'Posts',
+  manage_pages: 'Pages',
+  manage_media: 'Media',
+  manage_taxonomies: 'Taxonomies',
+  manage_store: 'Store',
+  manage_themes: 'Themes',
+  manage_plugins: 'Plugins',
+  manage_backups: 'Backups',
+  manage_users: 'Users',
+  manage_settings: 'Settings',
+};
+
+export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onStateChange }) => {
+  const [tab, setTab] = useState<'security' | 'users' | 'plugins' | 'site' | 'cms'>('security');
+  const [secDraft, setSecDraft] = useState(state.securitySettings);
+  const [siteDraft, setSiteDraft] = useState(state.siteSettings);
+  const [cmsDraft, setCmsDraft] = useState(state.cmsSettings);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // New user form
+  const [newUsername, setNewUsername] = useState('');
+  const [newDisplayName, setNewDisplayName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newGroupId, setNewGroupId] = useState(state.groups[1]?.id || state.groups[0]?.id || 'grp-editor');
+
+  // New custom plugin form
+  const [pluginName, setPluginName] = useState('');
+  const [pluginDesc, setPluginDesc] = useState('');
+
+  // Change admin password form
+  const [currentPass, setCurrentPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [showPassFields, setShowPassFields] = useState(false);
+  const [changingPass, setChangingPass] = useState(false);
+  const [passError, setPassError] = useState<string | null>(null);
+
+  const flash = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(null), 3500);
+  };
+
+  const newPassStrength = (() => {
+    let score = 0;
+    const minLen = state.securitySettings.minPasswordLength || 10;
+    if (newPass.length >= minLen) score += 25;
+    if (newPass.length >= 16) score += 15;
+    if (/[A-Z]/.test(newPass)) score += 15;
+    if (/[a-z]/.test(newPass)) score += 15;
+    if (/\d/.test(newPass)) score += 15;
+    if (/[^A-Za-z0-9]/.test(newPass)) score += 15;
+    return Math.min(100, score);
+  })();
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassError(null);
+    if (!currentPass || !newPass) {
+      setPassError('Enter your current passphrase and a new passphrase.');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      setPassError('New passphrase and confirmation do not match.');
+      return;
+    }
+    setChangingPass(true);
+    try {
+      const res = await api.changePassword(currentPass, newPass);
+      api.setToken(res.token);
+      setCurrentPass('');
+      setNewPass('');
+      setConfirmPass('');
+      flash('Administrator passphrase updated with scrypt hash and active session rotated.');
+    } catch (err) {
+      setPassError((err as Error).message || 'Could not update passphrase.');
+    } finally {
+      setChangingPass(false);
+    }
+  };
+
+  const toggleGroupPermission = async (groupId: string, key: PermissionKey) => {
+    const updated = state.groups.map((g) =>
+      g.id === groupId
+        ? { ...g, permissions: { ...g.permissions, [key]: !g.permissions[key] } }
+        : g
+    );
+    const res = await api.saveCollection('groups', updated);
+    onStateChange(res.state);
+  };
+
+  const addUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUsername.trim() || !newDisplayName.trim()) return;
+    const u: UserAccount = {
+      id: `usr-${Date.now()}`,
+      username: newUsername.trim().toLowerCase(),
+      displayName: newDisplayName.trim(),
+      email: newEmail.trim() || `${newUsername.trim()}@verselio.studio`,
+      groupId: newGroupId,
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    const res = await api.saveCollection('users', [...state.users, u]);
+    onStateChange(res.state);
+    setNewUsername('');
+    setNewDisplayName('');
+    setNewEmail('');
+    flash(`Added user ${u.displayName}.`);
+  };
+
+  const togglePlugin = async (id: string) => {
+    const next = state.plugins.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p));
+    const res = await api.saveCollection('plugins', next);
+    onStateChange(res.state);
+  };
+
+  const installPlugin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pluginName.trim()) return;
+    const item: PluginItem = {
+      id: `plg-${Date.now()}`,
+      name: pluginName.trim(),
+      version: '1.0.0',
+      author: 'Custom Extension',
+      category: 'content',
+      description: pluginDesc.trim() || 'Custom flat-file extension registered in verselio-store/plugins/.',
+      enabled: true,
+      config: {},
+    };
+    const res = await api.saveCollection('plugins', [...state.plugins, item]);
+    onStateChange(res.state);
+    setPluginName('');
+    setPluginDesc('');
+    flash(`Registered plugin "${item.name}".`);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+          Security, Access Control, Plugins &amp; Settings
+        </h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          Post-quantum cryptography, brute-force locker, RBAC groups, Publii plugins, Website &amp; CMS settings
+        </p>
+      </div>
+
+      {notice && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
+        {[
+          { id: 'security', label: 'Security Vault', icon: Shield },
+          { id: 'users', label: 'Users & Groups', icon: Users },
+          { id: 'plugins', label: `Plugins (${state.plugins.filter((p) => p.enabled).length}/${state.plugins.length})`, icon: Puzzle },
+          { id: 'site', label: 'Website Settings', icon: Globe },
+          { id: 'cms', label: 'CMS Global Settings', icon: Sliders },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id as typeof tab)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === t.id
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+            }`}
+          >
+            <t.icon className="w-3.5 h-3.5" />
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* SECURITY VAULT */}
+      {tab === 'security' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Brute-Force Resistance &amp; Inactivity Locker
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="sec-inactivity" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Inactivity Auto-Lock (Minutes)
+                </label>
+                <select
+                  id="sec-inactivity"
+                  value={secDraft.inactivityLockMinutes}
+                  onChange={(e) => setSecDraft((s) => ({ ...s, inactivityLockMinutes: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  {[1, 5, 10, 15, 30, 60].map((m) => (
+                    <option key={m} value={m}>
+                      {m} minute{m === 1 ? '' : 's'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="sec-max-attempts" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Max Failed Password Attempts
+                </label>
+                <select
+                  id="sec-max-attempts"
+                  value={secDraft.maxLoginAttempts}
+                  onChange={(e) => setSecDraft((s) => ({ ...s, maxLoginAttempts: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  {[3, 5, 8, 10].map((n) => (
+                    <option key={n} value={n}>
+                      {n} attempts before lockout
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Lockout Cooldown (Minutes)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={secDraft.lockoutDurationMinutes}
+                  onChange={(e) => setSecDraft((s) => ({ ...s, lockoutDurationMinutes: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Min High-Security Passphrase Length
+                </label>
+                <input
+                  type="number"
+                  min={8}
+                  max={64}
+                  value={secDraft.minPasswordLength}
+                  onChange={(e) => setSecDraft((s) => ({ ...s, minPasswordLength: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await api.saveCollection('securitySettings', secDraft);
+                onStateChange(res.state);
+                flash('Security & locker policy updated.');
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save Security Policy
+            </button>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Post-Quantum Vault &amp; GDPR / CCPA / PECR Compliance
+            </h2>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Cipher Suite</span>
+                <span className="font-mono font-medium">{state.securitySettings.pqAlgorithm}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">Password KDF</span>
+                <span className="font-mono font-medium">{state.securitySettings.kdfAlgorithm}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">ML-KEM-768 Fingerprint</span>
+                <span className="font-mono font-medium">{state.securitySettings.keyFingerprint}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500">GDPR · CCPA · PECR</span>
+                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                  Native Zero-Cookie &amp; Zero-LocalStorage
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await api.rotatePqKeys();
+                onStateChange(res.state);
+                flash(`Rotated ML-KEM-768 keypair and re-encrypted all flat files (${res.fingerprint}).`);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Rotate Post-Quantum Vault Keys
+            </button>
+          </div>
+
+          {/* MODIFY ADMINISTRATOR PASSWORD */}
+          <form
+            onSubmit={handleChangePassword}
+            className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-blue-600" />
+                  Modify Administrator Passphrase
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Re-hashes your master passphrase with scrypt, seals it inside the PQ vault, and rotates active session tokens.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPassFields((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {showPassFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showPassFields ? 'Hide Passphrases' : 'Show Passphrases'}</span>
+              </button>
+            </div>
+
+            {passError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{passError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="pw-current"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Current Passphrase
+                </label>
+                <input
+                  id="pw-current"
+                  type={showPassFields ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={currentPass}
+                  onChange={(e) => setCurrentPass(e.target.value)}
+                  placeholder="Enter current passphrase"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  required
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="pw-new"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  New Passphrase (min {state.securitySettings.minPasswordLength} chars)
+                </label>
+                <input
+                  id="pw-new"
+                  type={showPassFields ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={newPass}
+                  onChange={(e) => setNewPass(e.target.value)}
+                  placeholder="Upper, lower, number, symbol"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  required
+                />
+                {newPass.length > 0 && (
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <div className="flex-1 h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full transition-all ${
+                          newPassStrength >= 80
+                            ? 'bg-emerald-600'
+                            : newPassStrength >= 50
+                              ? 'bg-amber-500'
+                              : 'bg-red-500'
+                        }`}
+                        style={{ width: `${newPassStrength}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {newPassStrength}%
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div>
+                <label
+                  htmlFor="pw-confirm"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Confirm New Passphrase
+                </label>
+                <input
+                  id="pw-confirm"
+                  type={showPassFields ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPass}
+                  onChange={(e) => setConfirmPass(e.target.value)}
+                  placeholder="Re-enter new passphrase"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  required
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={changingPass}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>{changingPass ? 'Updating Passphrase...' : 'Update Master Passphrase'}</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* USERS & GRANULAR RBAC GROUPS */}
+      {tab === 'users' && (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Granular Access Control Matrix (User Groups)
+              </h2>
+            </div>
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                  <th className="py-3 px-4 font-medium">Group</th>
+                  {(Object.keys(PERMISSION_LABELS) as PermissionKey[]).map((k) => (
+                    <th key={k} className="py-3 px-2 font-medium text-center">
+                      {PERMISSION_LABELS[k]}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {state.groups.map((grp) => (
+                  <tr key={grp.id}>
+                    <td className="py-3 px-4 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                      {grp.name}
+                    </td>
+                    {(Object.keys(PERMISSION_LABELS) as PermissionKey[]).map((k) => (
+                      <td key={k} className="py-3 px-2 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`${grp.name} ${PERMISSION_LABELS[k]}`}
+                          checked={grp.permissions[k]}
+                          disabled={grp.id === 'grp-admin'}
+                          onChange={() => toggleGroupPermission(grp.id, k)}
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <form
+              onSubmit={addUser}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 h-fit"
+            >
+              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Add User Account
+              </h3>
+              <input
+                type="text"
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="Username"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                required
+              />
+              <input
+                type="text"
+                value={newDisplayName}
+                onChange={(e) => setNewDisplayName(e.target.value)}
+                placeholder="Display Name"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                required
+              />
+              <input
+                type="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="Email"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <select
+                value={newGroupId}
+                onChange={(e) => setNewGroupId(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                {state.groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+              >
+                Add User
+              </button>
+            </form>
+
+            <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+              {state.users.map((u) => {
+                const grp = state.groups.find((g) => g.id === u.groupId);
+                return (
+                  <div key={u.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {u.displayName} <span className="font-mono text-xs text-slate-400">@{u.username}</span>
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {grp?.name || u.groupId} · {u.email}
+                      </div>
+                    </div>
+                    {u.id !== 'usr-admin' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await api.saveCollection(
+                            'users',
+                            state.users.filter((x) => x.id !== u.id)
+                          );
+                          onStateChange(res.state);
+                        }}
+                        className="p-1.5 text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PLUGINS (Publii-style) */}
+      {tab === 'plugins' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 h-fit">
+            {state.plugins.map((plg) => (
+              <div
+                key={plg.id}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{plg.name}</div>
+                    <input
+                      type="checkbox"
+                      aria-label={`Toggle plugin ${plg.name}`}
+                      checked={plg.enabled}
+                      onChange={() => togglePlugin(plg.id)}
+                      className="cursor-pointer mt-0.5"
+                    />
+                  </div>
+                  <div className="text-xs text-slate-400 font-mono mt-0.5">
+                    v{plg.version} · {plg.category} · {plg.author}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
+                    {plg.description}
+                  </p>
+                </div>
+                <div className="text-xs font-medium text-slate-500">
+                  {plg.enabled ? 'Active in static pipeline' : 'Disabled'}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={installPlugin}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 h-fit"
+          >
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Register Flat-File Plugin
+            </h2>
+            <input
+              type="text"
+              value={pluginName}
+              onChange={(e) => setPluginName(e.target.value)}
+              placeholder="Plugin name"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              required
+            />
+            <textarea
+              rows={3}
+              value={pluginDesc}
+              onChange={(e) => setPluginDesc(e.target.value)}
+              placeholder="Plugin hook description..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Install Plugin
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* WEBSITE SETTINGS (Publii Website Settings + Plyr + Lightbox + RSS Resize + Payment Secrets) */}
+      {tab === 'site' && (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Site Name</label>
+                <input
+                  type="text"
+                  value={siteDraft.siteName}
+                  onChange={(e) => setSiteDraft((s) => ({ ...s, siteName: e.target.value }))}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Canonical Domain URL</label>
+                <input
+                  type="url"
+                  value={siteDraft.siteUrl}
+                  onChange={(e) => setSiteDraft((s) => ({ ...s, siteUrl: e.target.value }))}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">RSS Featured Picture Width (px)</label>
+                <input
+                  type="number"
+                  value={siteDraft.rssImageWidth}
+                  onChange={(e) => setSiteDraft((s) => ({ ...s, rssImageWidth: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">RSS Featured Picture Height (px)</label>
+                <input
+                  type="number"
+                  value={siteDraft.rssImageHeight}
+                  onChange={(e) => setSiteDraft((s) => ({ ...s, rssImageHeight: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Built-in Plyr Media Player Options
+                </div>
+                <input
+                  type="text"
+                  value={siteDraft.plyrConfig.version}
+                  onChange={(e) =>
+                    setSiteDraft((s) => ({ ...s, plyrConfig: { ...s.plyrConfig, version: e.target.value } }))
+                  }
+                  placeholder="Plyr engine version tag"
+                  className="w-full px-3 py-1.5 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={siteDraft.plyrConfig.captionsDefault}
+                    onChange={(e) =>
+                      setSiteDraft((s) => ({
+                        ...s,
+                        plyrConfig: { ...s.plyrConfig, captionsDefault: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>Enable WebVTT captions by default</span>
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Core Lightbox Gallery Options
+                </div>
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={siteDraft.lightboxConfig.enableZoom}
+                    onChange={(e) =>
+                      setSiteDraft((s) => ({
+                        ...s,
+                        lightboxConfig: { ...s.lightboxConfig, enableZoom: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>Enable Zoom controls</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={siteDraft.lightboxConfig.enableSlideshow}
+                    onChange={(e) =>
+                      setSiteDraft((s) => ({
+                        ...s,
+                        lightboxConfig: { ...s.lightboxConfig, enableSlideshow: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>Enable Autoplay Slideshow &amp; Thumbnails</span>
+                </label>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await api.saveCollection('siteSettings', siteDraft);
+                onStateChange(res.state);
+                flash('Website settings saved.');
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save Website Settings
+            </button>
+          </div>
+
+          <PaymentSecretsCard onSaved={flash} />
+        </div>
+      )}
+
+      {/* CMS GLOBAL SETTINGS */}
+      {tab === 'cms' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Control Panel Theme
+              </label>
+              <select
+                value={cmsDraft.controlPanelTheme}
+                onChange={(e) =>
+                  setCmsDraft((c) => ({ ...c, controlPanelTheme: e.target.value as 'light' | 'dark' }))
+                }
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="light">Light (Statamic Crisp)</option>
+                <option value="dark">Dark (Midnight Slate)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Flat-File Compression
+              </label>
+              <select
+                value={cmsDraft.compressionMethod}
+                onChange={(e) =>
+                  setCmsDraft((c) => ({ ...c, compressionMethod: e.target.value as 'gzip' | 'brotli' }))
+                }
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="gzip">Gzip (Fast CPU)</option>
+                <option value="brotli">Brotli (Max Disk Savings)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Compression Level ({cmsDraft.compressionLevel})
+              </label>
+              <input
+                type="range"
+                min={1}
+                max={9}
+                value={cmsDraft.compressionLevel}
+                onChange={(e) => setCmsDraft((c) => ({ ...c, compressionLevel: Number(e.target.value) }))}
+                className="verselio-range w-full mt-2"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cmsDraft.monthlyFolderStorage}
+                onChange={(e) => setCmsDraft((c) => ({ ...c, monthlyFolderStorage: e.target.checked }))}
+              />
+              <span>Store content in separate monthly folders (content/YYYY-MM/)</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cmsDraft.minifyStaticHtml}
+                onChange={(e) => setCmsDraft((c) => ({ ...c, minifyStaticHtml: e.target.checked }))}
+              />
+              <span>Minify exported HTML5 output for faster delivery</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cmsDraft.stripObsoleteJs}
+                onChange={(e) => setCmsDraft((c) => ({ ...c, stripObsoleteJs: e.target.checked }))}
+              />
+              <span>HTML5 Throughout — Strip obsolete JavaScript from static exports</span>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await api.saveCollection('cmsSettings', cmsDraft);
+              onStateChange(res.state);
+              flash('CMS global settings saved.');
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Save CMS Settings
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

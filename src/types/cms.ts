@@ -1,0 +1,688 @@
+export type EntryStatus = 'published' | 'draft' | 'scheduled' | 'archived';
+export type EditorMode = 'blocks' | 'wysiwyg' | 'markdown';
+
+export type ContentBlockType =
+  | 'heading'
+  | 'paragraph'
+  | 'image'
+  | 'gallery'
+  | 'media'
+  | 'quote'
+  | 'code'
+  | 'callout'
+  | 'array_list'
+  | 'animation'
+  | 'custom_file';
+
+export interface ContentBlock {
+  id: string;
+  type: ContentBlockType;
+  data: {
+    text?: string;
+    level?: 2 | 3 | 4;
+    url?: string;
+    alt?: string;
+    caption?: string;
+    mediaType?: 'audio' | 'video';
+    images?: Array<{ url: string; alt: string; caption?: string }>;
+    galleryId?: string;
+    columns?: 2 | 3 | 4;
+    imageEffects?: ImageEffectsConfig;
+    scrollEffect?: ScrollEffectType;
+    language?: string;
+    author?: string;
+    items?: Array<{ label: string; value: string }>;
+    animationId?: string;
+    fileName?: string;
+    fileUrl?: string;
+  };
+}
+
+export interface SeoMeta {
+  metaTitle: string;
+  metaDescription: string;
+  canonicalUrl: string;
+  noIndex: boolean;
+  ogImage: string;
+  focusKeyword: string;
+}
+
+export interface PaywallConfig {
+  enabled: boolean;
+  price: number;
+  currency: string;
+  previewExcerpt: string;
+  paypalReceiver: string;
+}
+
+export interface EntryRevision {
+  id: string;
+  revNumber: number;
+  createdAt: string;
+  authorId: string;
+  note: string;
+  title: string;
+  slug: string;
+  status: EntryStatus;
+  editorMode: EditorMode;
+  contentMarkdown: string;
+  contentHtml: string;
+  blocks: ContentBlock[];
+}
+
+export interface WorkflowHookState {
+  preCommitRewriteRule: string;
+  revalidateOnPublish: boolean;
+  notifyWebhookUrl: string;
+  lastValidatedAt?: string;
+  lastDeployedAt?: string;
+}
+
+export interface BaseEntry {
+  id: string;
+  title: string;
+  slug: string;
+  monthFolder: string; // YYYY-MM
+  status: EntryStatus;
+  scheduledAt?: string;
+  excerpt: string;
+  editorMode: EditorMode;
+  contentMarkdown: string;
+  contentHtml: string;
+  blocks: ContentBlock[];
+  heroImage: string;
+  categoryIds: string[];
+  tags: string[];
+  authorId: string;
+  blueprintId: string;
+  customFields: Record<string, unknown>;
+  customFile?: { name: string; url: string; mimeType: string };
+  seo: SeoMeta;
+  workflow: WorkflowHookState;
+  revisions: EntryRevision[];
+  revisionCounter: number;
+  createdAt: string;
+  updatedAt: string;
+  views: number;
+}
+
+export interface PostEntry extends BaseEntry {
+  type: 'post';
+  order?: number;
+  featured: boolean;
+  ratingAvg?: number;
+  ratingCount?: number;
+  paywall: PaywallConfig;
+}
+
+export interface PageEntry extends BaseEntry {
+  type: 'page';
+  parentId: string | null;
+  order: number;
+  template: 'default' | 'full-width' | 'landing' | 'error-404';
+  is404?: boolean;
+}
+
+export interface UrlAlias {
+  id: string;
+  fromPath: string;
+  toPath: string;
+  entryId: string;
+  entryType: 'post' | 'page';
+  createdAt: string;
+}
+
+export type MediaKind = 'image' | 'animated' | 'vector' | 'audio' | 'video' | 'document';
+
+export type ImageEffectPreset =
+  | 'none'
+  | 'noir'
+  | 'warm-film'
+  | 'cool-editorial'
+  | 'vivid'
+  | 'matte'
+  | 'grayscale'
+  | 'sepia'
+  | 'duotone';
+
+export type ImageHoverEffect = 'none' | 'zoom' | 'lift' | 'color-reveal' | 'ken-burns' | 'tilt';
+export type ImageFrameStyle = 'none' | 'rounded' | 'editorial-border' | 'polaroid' | 'circle';
+
+export interface ImageEffectsConfig {
+  preset: ImageEffectPreset;
+  brightness: number; // 50 - 150
+  contrast: number;   // 50 - 160
+  saturate: number;   // 0 - 200
+  blur: number;       // 0 - 10 px
+  sepia: number;      // 0 - 100
+  grayscale: number;  // 0 - 100
+  hueRotate: number;  // -180 - 180 deg
+  vignette: number;   // 0 - 80
+  hoverEffect: ImageHoverEffect;
+  frame: ImageFrameStyle;
+}
+
+export interface MediaItem {
+  id: string;
+  title: string;
+  filename: string;
+  url: string;
+  kind: MediaKind;
+  mimeType: string;
+  sizeBytes: number;
+  compressedBytes: number;
+  width?: number;
+  height?: number;
+  category: string;
+  tags: string[];
+  alt: string;
+  caption: string;
+  uploadedAt: string;
+  effects?: ImageEffectsConfig;
+}
+
+export interface GalleryCollection {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  category: string;
+  tags: string[];
+  columns: 2 | 3 | 4;
+  mediaIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  parentId: string | null;
+  seoTitle: string;
+  seoDescription: string;
+}
+
+export interface TagItem {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  heroImage: string;
+  hidden: boolean;
+  seoTitle: string;
+  seoDescription: string;
+}
+
+export interface AuthorItem {
+  id: string;
+  name: string;
+  slug: string;
+  email: string;
+  roleTitle: string;
+  bio: string;
+  avatar: string;
+  website: string;
+  twitter: string;
+  seoDescription: string;
+}
+
+export type BlueprintFieldType = 'text' | 'textarea' | 'number' | 'select' | 'toggle' | 'array' | 'date';
+
+export interface FieldCondition {
+  field: string;
+  operator: 'equals' | 'not_equals' | 'contains' | 'truthy';
+  value: string;
+}
+
+export interface BlueprintField {
+  id: string;
+  handle: string;
+  label: string;
+  type: BlueprintFieldType;
+  instructions: string;
+  required?: boolean;
+  options?: string[];
+  defaultValue?: unknown;
+  condition?: FieldCondition;
+}
+
+export interface Blueprint {
+  id: string;
+  name: string;
+  handle: string;
+  appliesTo: 'post' | 'page' | 'both';
+  fields: BlueprintField[];
+}
+
+export interface MenuItemNode {
+  id: string;
+  label: string;
+  linkType: 'page' | 'post' | 'tag' | 'category' | 'custom' | 'store';
+  target: string;
+  openInNewTab: boolean;
+  order: number;
+}
+
+export interface MenuCollection {
+  id: string;
+  name: string;
+  position: 'header' | 'footer' | 'sidebar';
+  items: MenuItemNode[];
+}
+
+export interface GlobalsConfig {
+  footerColumns: Array<{
+    id: string;
+    heading: string;
+    links: Array<{ label: string; url: string }>;
+  }>;
+  copyrightText: string;
+  map: {
+    enabled: boolean;
+    label: string;
+    address: string;
+    lat: number;
+    lng: number;
+    zoom: number;
+  };
+  socialLinks: Array<{
+    id: string;
+    network: 'github' | 'x' | 'mastodon' | 'linkedin' | 'instagram' | 'youtube' | 'rss';
+    label: string;
+    url: string;
+  }>;
+}
+
+export interface FontPreset {
+  id: string;
+  name: string;
+  stack: string;
+  category: 'display' | 'body' | 'mono';
+  source: 'system-local' | 'bundled-woff2';
+  weights: string;
+}
+
+export interface FontsConfig {
+  displayFontId: string;
+  bodyFontId: string;
+  monoFontId: string;
+  baseSizePx: number;
+  lineHeight: number;
+  privacyLocalOnly: boolean;
+  presets: FontPreset[];
+}
+
+export interface StoreProduct {
+  id: string;
+  title: string;
+  slug: string;
+  price: number;
+  currency: string;
+  image: string;
+  description: string;
+  sizes: string[];
+  options: string[];
+  stock: number;
+  linkedPostId?: string;
+  active: boolean;
+}
+
+export interface StoreCoupon {
+  id: string;
+  code: string;
+  discountType: 'percent' | 'fixed';
+  value: number;
+  minSubtotal: number;
+  active: boolean;
+}
+
+export interface PaymentGatewaysConfig {
+  stripe: { enabled: boolean; mode: 'test' | 'live'; label: string };
+  paypal: { enabled: boolean; merchantEmail: string; label: string };
+  applePay: { enabled: boolean; label: string };
+  googlePay: { enabled: boolean; label: string };
+  sepaBank: { enabled: boolean; ibanMask: string; label: string };
+  klarna: { enabled: boolean; label: string };
+}
+
+export interface StoreOrder {
+  id: string;
+  createdAt: string;
+  customerName: string;
+  customerEmail: string;
+  items: Array<{ productId: string; title: string; size?: string; option?: string; quantity: number; unitPrice: number }>;
+  couponCode?: string;
+  discount: number;
+  total: number;
+  currency: string;
+  gateway: string;
+  status: 'paid' | 'pending' | 'fulfilled';
+}
+
+export interface ThemeBlock {
+  id: string;
+  type: 'navbar' | 'hero' | 'post-grid' | 'featured-split' | 'store-shelf' | 'gallery-strip' | 'footer';
+  label: string;
+  enabled: boolean;
+  paddingY: 'compact' | 'normal' | 'spacious';
+  columns: 1 | 2 | 3;
+  surface: 'canvas' | 'surface' | 'contrast';
+}
+
+export type ScrollEffectType =
+  | 'none'
+  | 'fade-up'
+  | 'fade-down'
+  | 'slide-left'
+  | 'slide-right'
+  | 'zoom-in'
+  | 'blur-reveal';
+
+export interface ScrollEffectsConfig {
+  enabled: boolean;
+  defaultReveal: ScrollEffectType;
+  durationMs: number;
+  staggerMs: number;
+  distancePx: number;
+  easing: 'ease-out' | 'cubic-smooth' | 'spring';
+  once: boolean;
+  progressBar: boolean;
+  progressBarHeightPx: number;
+  parallaxEnabled: boolean;
+  parallaxIntensity: number; // 0 - 40
+  respectReducedMotion: boolean;
+}
+
+export type ThemeStylePresetId =
+  | 'swiss-editorial'
+  | 'architectural-minimal'
+  | 'nordic-dark'
+  | 'glass-studio'
+  | 'brutalist-press'
+  | 'warm-monograph'
+  | 'botanical-craft'
+  | 'monospace-lab';
+
+export type PostCardPresetId =
+  | 'swiss-editorial'
+  | 'studio-3d'
+  | 'brutalist-offset'
+  | 'glass-horizon'
+  | 'gallery-frame'
+  | 'noir-overlay'
+  | 'custom';
+
+export type PostCardLayout =
+  | 'vertical'
+  | 'horizontal-left'
+  | 'horizontal-right'
+  | 'overlay'
+  | 'magazine-framed';
+
+export type PostCardBorderRadius = 'square' | 'subtle' | 'rounded' | 'soft' | 'pill-top';
+export type PostCardBorderWidth = 'none' | 'thin' | 'medium' | 'thick';
+export type PostCardSurfaceStyle = 'paper' | 'tinted' | 'glass' | 'dark-contrast' | 'outlined';
+export type PostCard3DEffect = 'none' | 'tilt-subtle' | 'tilt-deep' | 'isometric-lift' | 'parallax-float';
+export type PostCardShadowDepth = 'none' | 'soft' | 'medium' | 'deep' | 'hard-offset';
+export type PostCardShadowOrientation =
+  | 'bottom'
+  | 'bottom-right'
+  | 'bottom-left'
+  | 'top-right'
+  | 'top-left'
+  | 'ambient';
+export type PostCardSeparatorStyle =
+  | 'none'
+  | 'hairline'
+  | 'accent-bar'
+  | 'dashed'
+  | 'double-rule'
+  | 'gradient-fade'
+  | 'notched-wave';
+
+export interface PostCardDesignConfig {
+  preset: PostCardPresetId;
+  layout: PostCardLayout;
+  borderRadius: PostCardBorderRadius;
+  borderWidth: PostCardBorderWidth;
+  surfaceStyle: PostCardSurfaceStyle;
+  effect3d: PostCard3DEffect;
+  specularGlare: boolean;
+  shadowDepth: PostCardShadowDepth;
+  shadowOrientation: PostCardShadowOrientation;
+  shadowTint: 'neutral' | 'accent';
+  imageAspect: '16/9' | '4/3' | '3/2' | '1/1';
+  imageHover: 'none' | 'zoom' | 'color-reveal' | 'pan';
+  separatorStyle: PostCardSeparatorStyle;
+  accentOrnament: 'none' | 'top-bar' | 'bottom-bar' | 'corner-index';
+  showStarVoting: boolean;
+  showCopyLink: boolean;
+  showAuthor: boolean;
+  showDate: boolean;
+  showTags: boolean;
+  showReadingTime: boolean;
+  excerptLines: 2 | 3 | 4;
+}
+
+export interface ThemeConfig {
+  id: string;
+  name: string;
+  description: string;
+  stylePreset?: ThemeStylePresetId;
+  accentColor: string;
+  canvasColor: string;
+  surfaceColor: string;
+  inkColor: string;
+  containerMaxWidth: '960px' | '1140px' | '1280px' | '1440px';
+  borderRadius: '0px' | '6px' | '12px' | '20px';
+  shadowStyle?: 'none' | 'subtle' | 'elevated' | 'crisp-offset';
+  borderStyle?: 'hairline' | 'solid' | 'none';
+  cardStyle?: 'clean' | 'tinted' | 'outlined' | 'glass';
+  buttonStyle?: 'solid' | 'outline' | 'soft';
+  headerStyle?: 'classic' | 'centered' | 'glass-sticky' | 'minimal';
+  headingStyle?: 'sans' | 'editorial-serif' | 'mono-tech' | 'condensed';
+  density?: 'compact' | 'comfortable' | 'airy';
+  scrollEffects?: ScrollEffectsConfig;
+  postCardDesign?: PostCardDesignConfig;
+  blocks: ThemeBlock[];
+  updatedAt: string;
+}
+
+export interface AnimKeyframe {
+  timeMs: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+}
+
+export interface AnimLayer {
+  id: string;
+  name: string;
+  shape: 'rect' | 'circle' | 'polygon' | 'text';
+  fill: string;
+  stroke: string;
+  width: number;
+  height: number;
+  text?: string;
+  keyframes: AnimKeyframe[];
+}
+
+export interface AnimTrigger {
+  id: string;
+  event: 'idle' | 'hover' | 'click';
+  targetState: 'play' | 'reverse' | 'pulse' | 'reset';
+  speed: number;
+}
+
+export interface AnimationProject {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  durationMs: number;
+  fps: number;
+  background: string;
+  layers: AnimLayer[];
+  triggers: AnimTrigger[];
+  updatedAt: string;
+}
+
+export interface PluginItem {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  category: 'media' | 'seo' | 'security' | 'search' | 'commerce' | 'content';
+  description: string;
+  enabled: boolean;
+  config: Record<string, string | number | boolean>;
+}
+
+export type PermissionKey =
+  | 'manage_posts'
+  | 'manage_pages'
+  | 'manage_media'
+  | 'manage_taxonomies'
+  | 'manage_store'
+  | 'manage_themes'
+  | 'manage_plugins'
+  | 'manage_backups'
+  | 'manage_users'
+  | 'manage_settings';
+
+export interface UserGroup {
+  id: string;
+  name: string;
+  description: string;
+  permissions: Record<PermissionKey, boolean>;
+}
+
+export interface UserAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  groupId: string;
+  active: boolean;
+  lastLoginAt?: string;
+  createdAt: string;
+}
+
+export interface SiteSettings {
+  siteName: string;
+  tagline: string;
+  siteUrl: string;
+  language: string;
+  timezone: string;
+  postsPerPage: number;
+  rssEnabled: boolean;
+  rssItemLimit: number;
+  rssImageWidth: number;
+  rssImageHeight: number;
+  seoDefaultTitlePattern: string;
+  seoDefaultDescription: string;
+  robotsTxt: string;
+  gdprCompliantMode: boolean;
+  ccpaCompliantMode: boolean;
+  pecrCompliantMode: boolean;
+  zeroCookiesEnforced: boolean;
+  zeroLocalStorageEnforced: boolean;
+  plyrConfig: {
+    version: string;
+    controls: string[];
+    defaultSpeed: number;
+    autoplayMuted: boolean;
+    captionsDefault: boolean;
+    keyboardShortcuts: boolean;
+  };
+  lightboxConfig: {
+    showCaptions: boolean;
+    enableZoom: boolean;
+    enableSlideshow: boolean;
+    slideshowIntervalMs: number;
+    showThumbnails: boolean;
+    keyboardNav: boolean;
+  };
+}
+
+export interface CmsSettings {
+  controlPanelTheme: 'light' | 'dark';
+  compressionMethod: 'gzip' | 'brotli';
+  compressionLevel: number;
+  monthlyFolderStorage: boolean;
+  activeThemeId: string;
+  backupOnSave: boolean;
+  backupScheduleValue: number;
+  backupScheduleUnit: 'minutes' | 'hours';
+  maxBackups: number;
+  minifyStaticHtml: boolean;
+  stripObsoleteJs: boolean;
+}
+
+export interface SecuritySettings {
+  inactivityLockMinutes: number;
+  maxLoginAttempts: number;
+  lockoutDurationMinutes: number;
+  minPasswordLength: number;
+  requireUpperLowerNumberSymbol: boolean;
+  pqAlgorithm: 'ML-KEM-768 + AES-256-GCM';
+  kdfAlgorithm: 'scrypt-N32768-r8-p1';
+  keyFingerprint: string;
+  lastKeyRotationAt: string;
+}
+
+export interface BackupRecord {
+  id: string;
+  filename: string;
+  createdAt: string;
+  reason: 'manual' | 'on-save' | 'scheduled';
+  sizeBytes: number;
+  rawBytes: number;
+  compressionRatio: number;
+  pqEncrypted: boolean;
+}
+
+export interface AnalyticsSnapshot {
+  dailyViews: Array<{ date: string; views: number; visitors: number; staticHits: number }>;
+  topPages: Array<{ path: string; title: string; views: number; avgLoadMs: number }>;
+  storageStats: {
+    rawBytes: number;
+    compressedBytes: number;
+    savingsPercent: number;
+    monthlyFolders: Array<{ month: string; files: number; bytes: number }>;
+    estimatedMemoryMb: number;
+  };
+}
+
+export interface CmsStateBundle {
+  posts: PostEntry[];
+  pages: PageEntry[];
+  aliases: UrlAlias[];
+  media: MediaItem[];
+  galleries: GalleryCollection[];
+  categories: CategoryItem[];
+  tags: TagItem[];
+  authors: AuthorItem[];
+  blueprints: Blueprint[];
+  menus: MenuCollection[];
+  globals: GlobalsConfig;
+  fonts: FontsConfig;
+  products: StoreProduct[];
+  coupons: StoreCoupon[];
+  paymentGateways: PaymentGatewaysConfig;
+  orders: StoreOrder[];
+  themes: ThemeConfig[];
+  animations: AnimationProject[];
+  plugins: PluginItem[];
+  groups: UserGroup[];
+  users: UserAccount[];
+  siteSettings: SiteSettings;
+  cmsSettings: CmsSettings;
+  securitySettings: SecuritySettings;
+  backups: BackupRecord[];
+  analytics: AnalyticsSnapshot;
+}

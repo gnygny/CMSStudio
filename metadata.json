@@ -1,0 +1,6 @@
+{
+  "name": "Verselio",
+  "description": "Post-quantum encrypted flat-file CMS with static site ZIP export, visual block & theme builders, media library, e-commerce store, and interactive animator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

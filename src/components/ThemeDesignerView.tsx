@@ -1,0 +1,797 @@
+import React, { useState } from 'react';
+import {
+  ArrowUp,
+  ArrowDown,
+  Save,
+  Copy,
+  Trash2,
+  Check,
+  Monitor,
+  Tablet,
+  Smartphone,
+  Search,
+  Sparkles,
+} from 'lucide-react';
+import { api } from '../api/client';
+import type { CmsStateBundle, ThemeBlock, ThemeConfig } from '../types/cms';
+import { THEME_STYLE_PRESETS, type ThemeStylePreset } from '../utils/effects';
+
+interface ThemeDesignerViewProps {
+  state: CmsStateBundle;
+  onStateChange: (next: CmsStateBundle) => void;
+}
+
+export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onStateChange }) => {
+  const initial =
+    state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
+  const [draft, setDraft] = useState<ThemeConfig>(initial);
+  const [previewMode, setPreviewMode] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const flash = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(null), 2600);
+  };
+
+  const loadTheme = (id: string) => {
+    const found = state.themes.find((t) => t.id === id);
+    if (found) setDraft(found);
+  };
+
+  const applyStylePreset = (preset: ThemeStylePreset) => {
+    setDraft((prev) => ({
+      ...prev,
+      ...preset.tokens,
+    }));
+    flash(`Applied "${preset.name}" style tokens. Save theme to persist.`);
+  };
+
+  const saveTheme = async (asNew = false) => {
+    const now = new Date().toISOString();
+    const target: ThemeConfig = asNew
+      ? {
+          ...draft,
+          id: `theme-${Date.now()}`,
+          name: `${draft.name} Copy`,
+          updatedAt: now,
+        }
+      : { ...draft, updatedAt: now };
+
+    const nextThemes = asNew
+      ? [...state.themes, target]
+      : state.themes.map((t) => (t.id === target.id ? target : t));
+
+    const res = await api.saveCollection('themes', nextThemes);
+    onStateChange(res.state);
+    setDraft(target);
+    flash(asNew ? `Saved new theme "${target.name}".` : `Saved theme "${target.name}".`);
+  };
+
+  const activateTheme = async (id: string) => {
+    const res = await api.saveCollection('cmsSettings', {
+      ...state.cmsSettings,
+      activeThemeId: id,
+    });
+    onStateChange(res.state);
+    flash('Active static export theme updated.');
+  };
+
+  const deleteTheme = async (id: string) => {
+    if (state.themes.length <= 1) return;
+    const remaining = state.themes.filter((t) => t.id !== id);
+    const res = await api.saveCollection('themes', remaining);
+    onStateChange(res.state);
+    setDraft(remaining[0]);
+    flash('Theme deleted from verselio-store/themes/.');
+  };
+
+  const moveBlock = (idx: number, delta: number) => {
+    const to = idx + delta;
+    if (to < 0 || to >= draft.blocks.length) return;
+    const copy = [...draft.blocks];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(to, 0, moved);
+    setDraft((prev) => ({ ...prev, blocks: copy }));
+  };
+
+  const updateBlockField = <K extends keyof ThemeBlock>(
+    id: string,
+    key: K,
+    value: ThemeBlock[K]
+  ) => {
+    setDraft((d) => ({
+      ...d,
+      blocks: d.blocks.map((b) => (b.id === id ? { ...b, [key]: value } : b)),
+    }));
+  };
+
+  const isActive = state.cmsSettings.activeThemeId === draft.id;
+
+  const headingFontClass =
+    draft.headingStyle === 'editorial-serif'
+      ? 'font-serif'
+      : draft.headingStyle === 'mono-tech'
+        ? 'font-mono tracking-tight'
+        : draft.headingStyle === 'condensed'
+          ? 'font-display tracking-tighter uppercase'
+          : 'font-display';
+
+  const cardShadowStyle =
+    draft.shadowStyle === 'crisp-offset'
+      ? `4px 4px 0px ${draft.inkColor}`
+      : draft.shadowStyle === 'elevated'
+        ? '0 14px 32px -14px rgba(15,23,42,0.22)'
+        : draft.shadowStyle === 'subtle'
+          ? '0 2px 8px -2px rgba(15,23,42,0.08)'
+          : 'none';
+
+  const borderCss =
+    draft.borderStyle === 'solid'
+      ? `2px solid ${draft.inkColor}`
+      : draft.borderStyle === 'none'
+        ? 'none'
+        : `1px solid ${draft.inkColor}22`;
+
+  const sectionPadClass =
+    draft.density === 'compact'
+      ? 'px-4 py-3.5'
+      : draft.density === 'airy'
+        ? 'px-7 py-7'
+        : 'px-6 py-5';
+
+  const previewButtonStyle = (solidOverride = false): React.CSSProperties => {
+    if (!solidOverride && draft.buttonStyle === 'outline') {
+      return {
+        border: `1.5px solid ${draft.accentColor}`,
+        color: draft.accentColor,
+        backgroundColor: 'transparent',
+        borderRadius: draft.borderRadius,
+      };
+    }
+    if (!solidOverride && draft.buttonStyle === 'soft') {
+      return {
+        backgroundColor: `${draft.accentColor}20`,
+        color: draft.accentColor,
+        borderRadius: draft.borderRadius,
+      };
+    }
+    return {
+      backgroundColor: draft.accentColor,
+      color: '#ffffff',
+      borderRadius: draft.borderRadius,
+    };
+  };
+
+  const previewCardStyle = (): React.CSSProperties => ({
+    borderRadius: draft.borderRadius,
+    border: borderCss,
+    boxShadow: cardShadowStyle,
+    backgroundColor:
+      draft.cardStyle === 'tinted'
+        ? draft.surfaceColor
+        : draft.cardStyle === 'glass'
+          ? `${draft.surfaceColor}cc`
+          : draft.canvasColor,
+    color: draft.inkColor,
+    backdropFilter: draft.cardStyle === 'glass' ? 'blur(10px)' : undefined,
+  });
+
+  const previewWidthClass =
+    previewMode === 'mobile'
+      ? 'max-w-[375px] mx-auto'
+      : previewMode === 'tablet'
+        ? 'max-w-[720px] mx-auto'
+        : 'w-full';
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Block-Based Theme Designer
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Choose curated design systems, customize palette, shadows, borders, typography, and preview across screen sizes
+          </p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => saveTheme(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Save As New</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => saveTheme(false)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Save Theme</span>
+          </button>
+          {!isActive && (
+            <button
+              type="button"
+              onClick={() => activateTheme(draft.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Set Active</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {notice && (
+        <div className="px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300">
+          {notice}
+        </div>
+      )}
+
+      {/* Saved Themes Selector */}
+      <div className="flex items-center gap-2 flex-wrap">
+        {state.themes.map((t) => (
+          <div
+            key={t.id}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-xs ${
+              draft.id === t.id
+                ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200 font-semibold'
+                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0 border border-slate-300"
+              style={{ backgroundColor: t.accentColor }}
+            />
+            <button type="button" onClick={() => loadTheme(t.id)} className="cursor-pointer">
+              {t.name} {state.cmsSettings.activeThemeId === t.id ? '(Active)' : ''}
+            </button>
+            {state.themes.length > 1 && (
+              <button
+                type="button"
+                aria-label={`Delete theme ${t.name}`}
+                onClick={() => deleteTheme(t.id)}
+                className="text-red-500 hover:text-red-700 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Curated Style Presets Strip */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-blue-600" />
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Design Style Presets
+            </h2>
+          </div>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            One-click aesthetic systems for static HTML5 exports
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {THEME_STYLE_PRESETS.map((preset) => {
+            const selected = draft.stylePreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyStylePreset(preset)}
+                className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                  selected
+                    ? 'border-blue-600 ring-1 ring-blue-600 bg-blue-50/40 dark:bg-blue-950/30'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-50/50 dark:bg-slate-950/60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                    {preset.name}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {[
+                      preset.tokens.canvasColor,
+                      preset.tokens.surfaceColor,
+                      preset.tokens.inkColor,
+                      preset.tokens.accentColor,
+                    ].map((col, idx) => (
+                      <span
+                        key={idx}
+                        className="w-3.5 h-3.5 rounded-sm border border-slate-300/70"
+                        style={{ backgroundColor: col }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                  {preset.tagline}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main Controls + Responsive Live Canvas */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        {/* Controls Column */}
+        <div className="xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
+          <div className="space-y-3">
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Color Palette &amp; Geometry
+            </h2>
+            <input
+              type="text"
+              aria-label="Theme name"
+              value={draft.name}
+              onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+              className="w-full px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Accent
+                <input
+                  type="color"
+                  value={draft.accentColor}
+                  onChange={(e) => setDraft((d) => ({ ...d, accentColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Canvas
+                <input
+                  type="color"
+                  value={draft.canvasColor}
+                  onChange={(e) => setDraft((d) => ({ ...d, canvasColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Surface
+                <input
+                  type="color"
+                  value={draft.surfaceColor}
+                  onChange={(e) => setDraft((d) => ({ ...d, surfaceColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Ink / Text
+                <input
+                  type="color"
+                  value={draft.inkColor}
+                  onChange={(e) => setDraft((d) => ({ ...d, inkColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Component &amp; Surface Styles
+            </h2>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Container Width
+                <select
+                  value={draft.containerMaxWidth}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      containerMaxWidth: e.target.value as ThemeConfig['containerMaxWidth'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="960px">960px Editorial</option>
+                  <option value="1140px">1140px Standard</option>
+                  <option value="1280px">1280px Wide</option>
+                  <option value="1440px">1440px Large Display</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Corner Radius
+                <select
+                  value={draft.borderRadius}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      borderRadius: e.target.value as ThemeConfig['borderRadius'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="0px">0px Sharp</option>
+                  <option value="6px">6px Crisp</option>
+                  <option value="12px">12px Soft</option>
+                  <option value="20px">20px Rounded</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Elevation Shadow
+                <select
+                  value={draft.shadowStyle || 'subtle'}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      shadowStyle: e.target.value as ThemeConfig['shadowStyle'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="none">Flat (None)</option>
+                  <option value="subtle">Subtle Hairline</option>
+                  <option value="elevated">Soft Elevated</option>
+                  <option value="crisp-offset">Crisp Brutalist Offset</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Border Treatment
+                <select
+                  value={draft.borderStyle || 'hairline'}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      borderStyle: e.target.value as ThemeConfig['borderStyle'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="hairline">1px Hairline</option>
+                  <option value="solid">2px High-Contrast</option>
+                  <option value="none">Borderless</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Card Surface
+                <select
+                  value={draft.cardStyle || 'clean'}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      cardStyle: e.target.value as ThemeConfig['cardStyle'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="clean">Clean Canvas</option>
+                  <option value="tinted">Tinted Surface</option>
+                  <option value="outlined">Strong Outlined</option>
+                  <option value="glass">Frosted Glass</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Button Style
+                <select
+                  value={draft.buttonStyle || 'solid'}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      buttonStyle: e.target.value as ThemeConfig['buttonStyle'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="solid">Solid Filled</option>
+                  <option value="outline">Architectural Outline</option>
+                  <option value="soft">Soft Tinted</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Header Layout
+                <select
+                  value={draft.headerStyle || 'classic'}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      headerStyle: e.target.value as ThemeConfig['headerStyle'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="classic">Classic Left-Right</option>
+                  <option value="centered">Centered Editorial</option>
+                  <option value="glass-sticky">Frosted Glass Sticky</option>
+                  <option value="minimal">Minimal Compact</option>
+                </select>
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Heading Feel
+                <select
+                  value={draft.headingStyle || 'sans'}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      headingStyle: e.target.value as ThemeConfig['headingStyle'],
+                    }))
+                  }
+                  className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="sans">Geometric Sans</option>
+                  <option value="editorial-serif">Editorial Serif</option>
+                  <option value="mono-tech">Monospace Technical</option>
+                  <option value="condensed">Condensed Display</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block text-xs text-slate-600 dark:text-slate-400">
+              Section Rhythm &amp; Spacing Density
+              <div className="grid grid-cols-3 gap-1.5 mt-1">
+                {(['compact', 'comfortable', 'airy'] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDraft((prev) => ({ ...prev, density: d }))}
+                    className={`py-1.5 text-xs rounded-md border capitalize cursor-pointer ${
+                      (draft.density || 'comfortable') === d
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-medium'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </label>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Layout Sections ({draft.blocks.filter((b) => b.enabled).length} enabled)
+            </h2>
+            {draft.blocks.map((blk, idx) => (
+              <div
+                key={blk.id}
+                className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
+              >
+                <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={blk.enabled}
+                    onChange={(e) => updateBlockField(blk.id, 'enabled', e.target.checked)}
+                  />
+                  <span className="truncate font-medium">{blk.label}</span>
+                </label>
+                <div className="flex items-center gap-1 shrink-0">
+                  <select
+                    aria-label={`${blk.label} surface`}
+                    value={blk.surface}
+                    onChange={(e) =>
+                      updateBlockField(blk.id, 'surface', e.target.value as ThemeBlock['surface'])
+                    }
+                    className="px-1.5 py-0.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="canvas">Canvas</option>
+                    <option value="surface">Surface</option>
+                    <option value="contrast">Dark</option>
+                  </select>
+                  <button
+                    type="button"
+                    aria-label={`Move ${blk.label} up`}
+                    onClick={() => moveBlock(idx, -1)}
+                    className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Move ${blk.label} down`}
+                    onClick={() => moveBlock(idx, 1)}
+                    className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Live Visual Block Canvas */}
+        <div className="xl:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-500">
+              <span className="font-medium text-slate-900 dark:text-white">{draft.name}</span>
+              {' · '}
+              <span className="font-mono">
+                {draft.containerMaxWidth} · r {draft.borderRadius} · {draft.cardStyle || 'clean'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              {(
+                [
+                  { id: 'desktop', icon: Monitor, label: 'Desktop' },
+                  { id: 'tablet', icon: Tablet, label: 'Tablet' },
+                  { id: 'mobile', icon: Smartphone, label: 'Mobile' },
+                ] as const
+              ).map((vp) => {
+                const Icon = vp.icon;
+                return (
+                  <button
+                    key={vp.id}
+                    type="button"
+                    aria-label={`${vp.label} theme preview`}
+                    onClick={() => setPreviewMode(vp.id)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                      previewMode === vp.id
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{vp.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className={`transition-all duration-200 ${previewWidthClass}`}>
+            <div
+              style={{
+                backgroundColor: draft.canvasColor,
+                color: draft.inkColor,
+                borderRadius: draft.borderRadius,
+                border: borderCss,
+              }}
+              className="overflow-hidden shadow-xs"
+            >
+              {draft.blocks
+                .filter((b) => b.enabled)
+                .map((blk) => (
+                  <div
+                    key={blk.id}
+                    style={{
+                      backgroundColor:
+                        blk.surface === 'contrast'
+                          ? '#0f172a'
+                          : blk.surface === 'surface'
+                            ? draft.surfaceColor
+                            : draft.canvasColor,
+                      color: blk.surface === 'contrast' ? '#f8fafc' : draft.inkColor,
+                      borderBottom: `1px solid ${draft.inkColor}14`,
+                    }}
+                    className={`${sectionPadClass} last:border-b-0`}
+                  >
+                    {blk.type === 'navbar' && (
+                      <div
+                        className={`flex gap-3 ${
+                          draft.headerStyle === 'centered'
+                            ? 'flex-col items-center text-center'
+                            : 'items-center justify-between flex-wrap'
+                        }`}
+                      >
+                        <span className={`${headingFontClass} font-bold text-sm`}>
+                          {state.siteSettings.siteName}
+                        </span>
+                        <div className="flex items-center gap-3 text-xs opacity-85 flex-wrap justify-center">
+                          <span>Journal</span>
+                          <span>About</span>
+                          <span
+                            style={{
+                              borderRadius: draft.borderRadius,
+                              border: `1px solid ${draft.inkColor}24`,
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] opacity-80"
+                          >
+                            <Search className="w-3 h-3" />
+                            <span>Search site...</span>
+                          </span>
+                          <span
+                            style={previewButtonStyle()}
+                            className="px-2.5 py-1 font-medium opacity-100"
+                          >
+                            Store
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {(blk.type === 'hero' || blk.type === 'featured-split') && (
+                      <div
+                        className={`grid gap-5 items-center ${
+                          previewMode === 'mobile' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'
+                        }`}
+                      >
+                        <div className="space-y-2.5">
+                          <div className="text-[11px] opacity-60">Featured Edition</div>
+                          <div className={`${headingFontClass} text-lg font-bold leading-snug`}>
+                            {state.posts[0]?.title || 'Editorial Headline'}
+                          </div>
+                          <p className="text-xs opacity-75 line-clamp-2">{state.posts[0]?.excerpt}</p>
+                          <span
+                            style={previewButtonStyle()}
+                            className="inline-block px-3.5 py-1.5 text-xs font-medium"
+                          >
+                            Read Essay
+                          </span>
+                        </div>
+                        {state.posts[0]?.heroImage && (
+                          <img
+                            src={state.posts[0].heroImage}
+                            alt="Theme hero preview"
+                            referrerPolicy="no-referrer"
+                            style={{
+                              borderRadius: draft.borderRadius,
+                              boxShadow: cardShadowStyle,
+                              border: borderCss,
+                            }}
+                            className="w-full h-36 object-cover"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {blk.type === 'post-grid' && (
+                      <div className="space-y-3">
+                        <div className={`${headingFontClass} text-sm font-semibold`}>
+                          Latest Publications
+                        </div>
+                        <div
+                          className={`grid gap-3 ${
+                            previewMode === 'mobile'
+                              ? 'grid-cols-1'
+                              : previewMode === 'tablet'
+                                ? 'grid-cols-2'
+                                : 'grid-cols-1 sm:grid-cols-3'
+                          }`}
+                        >
+                          {state.posts.slice(0, 3).map((p) => (
+                            <div key={p.id} style={previewCardStyle()} className="p-3.5 space-y-1">
+                              <div className={`${headingFontClass} text-xs font-semibold line-clamp-2`}>
+                                {p.title}
+                              </div>
+                              <div className="text-[10px] opacity-60">{p.monthFolder}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {blk.type === 'store-shelf' && (
+                      <div className="space-y-3">
+                        <div className={`${headingFontClass} text-sm font-semibold`}>
+                          Studio Editions Store
+                        </div>
+                        <div
+                          className={`grid gap-3 ${
+                            previewMode === 'mobile' ? 'grid-cols-1' : 'grid-cols-3'
+                          }`}
+                        >
+                          {state.products.slice(0, 3).map((pr) => (
+                            <div key={pr.id} style={previewCardStyle()} className="p-3 text-xs">
+                              <div className="font-medium truncate">{pr.title}</div>
+                              <div className="font-mono text-[11px] opacity-70 mt-0.5">
+                                ${pr.price.toFixed(2)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {blk.type === 'footer' && (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs opacity-80">
+                        <span>{state.globals.copyrightText}</span>
+                        <span>{state.globals.map.label}</span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

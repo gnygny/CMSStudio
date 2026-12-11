@@ -1,0 +1,123 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    overscroll-behavior-y: none;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  code, pre, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Safe-area spacing for iOS/Android notches and gesture bars */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Coarse-pointer touch target ergonomics on phones and tablets */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Custom Plyr-style sleek range scrubber */
+input[type="range"].verselio-range {
+  accent-color: #2563eb;
+}
+
+/* Reusable image effect helpers inside CMS previews */
+.vsl-fx-wrap {
+  position: relative;
+  overflow: hidden;
+  display: block;
+}
+
+.vsl-fx-wrap img {
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), filter 0.45s ease;
+}
+
+.vsl-fx-hover-zoom:hover img {
+  transform: scale(1.06);
+}
+
+.vsl-fx-hover-lift:hover {
+  transform: translateY(-4px);
+}
+
+.vsl-fx-hover-tilt:hover img {
+  transform: scale(1.04) rotate(1.2deg);
+}
+
+.vsl-fx-hover-color img {
+  filter: grayscale(100%);
+}
+
+.vsl-fx-hover-color:hover img {
+  filter: none !important;
+}
+
+.vsl-fx-hover-kenburns img {
+  animation: vslKenBurnsPreview 14s ease-in-out infinite alternate;
+}
+
+@keyframes vslKenBurnsPreview {
+  0% { transform: scale(1); }
+  100% { transform: scale(1.1) translate3d(-1.5%, -1.5%, 0); }
+}
+
+.vsl-fx-frame-rounded {
+  border-radius: 18px;
+}
+
+.vsl-fx-frame-editorial {
+  padding: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+}
+
+.vsl-fx-frame-polaroid {
+  padding: 8px 8px 24px;
+  background: #fff;
+  box-shadow: 0 10px 24px -12px rgba(15, 23, 42, 0.25);
+}
+
+.vsl-fx-frame-circle {
+  border-radius: 9999px;
+  aspect-ratio: 1 / 1;
+}
+
+/* Smooth reduced-motion respect */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
