@@ -352,12 +352,17 @@ export interface StoreOrder {
   createdAt: string;
   customerName: string;
   customerEmail: string;
+  shippingAddress?: string;
   items: Array<{ productId: string; title: string; size?: string; option?: string; quantity: number; unitPrice: number }>;
+  subtotal?: number;
   couponCode?: string;
   discount: number;
   total: number;
   currency: string;
   gateway: string;
+  paymentMethodDetail?: string;
+  paymentReference?: string;
+  source?: 'admin-storefront' | 'public-store';
   status: 'paid' | 'pending' | 'fulfilled';
 }
 

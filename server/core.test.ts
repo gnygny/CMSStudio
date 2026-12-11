@@ -607,7 +607,117 @@ test('GitHub Actions cross-platform workflow avoids startup_failure expression t
   );
   assert.ok(wf.includes('ubuntu-latest') && wf.includes('macos-latest') && wf.includes('windows-latest'));
   assert.ok(wf.includes('assembleDebug'));
+  assert.ok(
+    !wf.includes('actions/checkout@v4') &&
+      !wf.includes('actions/setup-node@v4') &&
+      !wf.includes('actions/setup-java@v4') &&
+      !wf.includes('android-actions/setup-android@v3'),
+    'Workflow must not use deprecated Node 20 GitHub Action versions'
+  );
+  assert.ok(
+    wf.includes('actions/checkout@v7') &&
+      wf.includes('actions/setup-node@v7') &&
+      wf.includes('actions/setup-java@v6') &&
+      wf.includes('android-actions/setup-android@v4'),
+    'Workflow must use Node 24-native GitHub Action majors'
+  );
 });
+
+test('Store cart operations, Luhn/expiry/payment validation, safe masking, and interactive public store.html export work end-to-end', async () => {
+  const {
+    addOrIncrementCartItem,
+    updateCartItemQuantity,
+    validateCardNumberLuhn,
+    validateCardExpiry,
+    validateCheckoutCustomer,
+    validateCheckoutPayment,
+    maskPaymentDetail,
+  } = await import('../src/utils/store');
+
+  // Cart variant separation & stock capping
+  let cart = addOrIncrementCartItem([], { productId: 'p1', size: 'A4', option: 'Signed', quantity: 2 }, 3);
+  assert.equal(cart.length, 1);
+  assert.equal(cart[0].quantity, 2);
+
+  // Adding a different size respects combined product stock cap (only 1 unit remaining)
+  cart = addOrIncrementCartItem(cart, { productId: 'p1', size: 'A3', option: 'Unsigned', quantity: 5 }, 3);
+  assert.equal(cart.length, 2);
+  assert.equal(cart[1].quantity, 1);
+
+  // Decrementing quantity to 0 removes the line item
+  cart = updateCartItemQuantity(cart, 1, -1, 3);
+  assert.equal(cart.length, 1);
+
+  // Luhn card check & expiry check
+  assert.equal(validateCardNumberLuhn('4242 4242 4242 4242'), true);
+  assert.equal(validateCardNumberLuhn('4242 4242 4242 4241'), false);
+  assert.equal(validateCardExpiry('12/29', new Date('2026-12-11T00:00:00Z')), true);
+  assert.equal(validateCardExpiry('01/25', new Date('2026-12-11T00:00:00Z')), false);
+
+  // Customer & payment form validation reject missing fields
+  const custErrs = validateCheckoutCustomer({
+    customerName: '',
+    customerEmail: 'bad-email',
+    shippingAddress: '',
+    city: '',
+    postalCode: '',
+    country: '',
+  });
+  assert.ok(custErrs.customerName && custErrs.customerEmail && custErrs.shippingAddress);
+
+  const payErrs = validateCheckoutPayment({
+    gatewayId: 'stripe',
+    cardholderName: '',
+    cardNumber: '1234',
+    cardExpiry: '00/20',
+    cardCvc: '1',
+  });
+  assert.ok(payErrs.cardholderName && payErrs.cardNumber && payErrs.cardExpiry && payErrs.cardCvc);
+
+  // Masking never exposes full PAN or CVC
+  const masked = maskPaymentDetail({
+    gatewayId: 'stripe',
+    cardholderName: 'Claire Laurent',
+    cardNumber: '4242 4242 4242 4242',
+    cardExpiry: '12/29',
+    cardCvc: '789',
+  });
+  assert.equal(masked, 'Visa •••• 4242');
+  assert.ok(!masked.includes('4242 4242') && !masked.includes('789'));
+
+  // Exported static site store.html + store-data.json include interactive cart & payment checkout
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-store-export-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const state = cms.getState();
+    const { zipBuffer } = await buildStaticSiteZip(state);
+    const zip = await JSZip.loadAsync(zipBuffer);
+
+    const storeHtml = (await zip.file('store.html')?.async('string')) || '';
+    const storeJson = (await zip.file('store-data.json')?.async('string')) || '';
+    const siteFx = (await zip.file('assets/site-fx.js')?.async('string')) || '';
+    const styleCss = (await zip.file('assets/style.css')?.async('string')) || '';
+
+    assert.ok(storeHtml.includes('data-vsl-add-to-cart'), 'store.html must render Add to Cart buttons');
+    assert.ok(storeHtml.includes('data-vsl-size-btn'), 'store.html must render selectable size chips');
+    assert.ok(storeHtml.includes('data-vsl-cart-backdrop'), 'store.html must include Cart Drawer');
+    assert.ok(storeHtml.includes('data-vsl-checkout-backdrop'), 'store.html must include Checkout Modal');
+    assert.ok(siteFx.includes('/api/store/checkout'), 'site-fx.js must submit checkout to /api/store/checkout');
+    assert.ok(styleCss.includes('.vsl-cart-drawer'), 'style.css must style the Cart Drawer');
+
+    const parsedStore = JSON.parse(storeJson) as {
+      products: Array<{ id: string }>;
+      coupons: Array<{ code: string }>;
+      gateways: Array<{ id: string }>;
+    };
+    assert.ok(parsedStore.products.length >= 1, 'store-data.json must include active products');
+    assert.ok(parsedStore.gateways.length >= 1, 'store-data.json must include enabled gateways');
+    assert.ok(!storeJson.includes('sk_live_') && !storeJson.includes('sk_test_'), 'store-data.json must never leak secrets');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

@@ -606,7 +606,13 @@ export default function App() {
         onNavigate={handleNavigate}
       />
 
-      <LivePreviewModal open={previewOpen} onClose={() => setPreviewOpen(false)} />
+      <LivePreviewModal
+        open={previewOpen}
+        onClose={() => {
+          setPreviewOpen(false);
+          api.fetchState().then(setCmsState).catch(() => {});
+        }}
+      />
       <OfflineIndicator />
     </div>
   );

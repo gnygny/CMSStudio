@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Monitor, MonitorSmartphone, Tablet, Smartphone, X, RefreshCw, Search, Home } from 'lucide-react';
+import { Monitor, MonitorSmartphone, Tablet, Smartphone, X, RefreshCw, Search, Home, ShoppingBag } from 'lucide-react';
 import { api } from '../api/client';
 
 interface LivePreviewModalProps {
@@ -8,7 +8,7 @@ interface LivePreviewModalProps {
 }
 
 type PreviewViewport = 'large' | 'desktop' | 'tablet' | 'mobile';
-type PreviewRoute = 'index.html' | 'search.html';
+type PreviewRoute = 'index.html' | 'store.html' | 'search.html';
 
 export const LivePreviewModal: React.FC<LivePreviewModalProps> = ({ open, onClose }) => {
   const [viewport, setViewport] = useState<PreviewViewport>('desktop');
@@ -62,6 +62,18 @@ export const LivePreviewModal: React.FC<LivePreviewModalProps> = ({ open, onClos
               >
                 <Home className="w-3 h-3" />
                 <span>Home</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoute('store.html')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                  route === 'store.html'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <ShoppingBag className="w-3 h-3" />
+                <span>Store</span>
               </button>
               <button
                 type="button"

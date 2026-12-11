@@ -1,10 +1,29 @@
 import React, { useMemo, useState } from 'react';
-import { ShoppingCart, Plus, Trash2, Tag, CreditCard, CheckCircle2 } from 'lucide-react';
+import {
+  ShoppingCart,
+  Plus,
+  Minus,
+  Trash2,
+  Tag,
+  CreditCard,
+  CheckCircle2,
+  Check,
+  ArrowRight,
+  Package,
+  Lock,
+} from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, StoreCoupon, StoreOrder, StoreProduct } from '../types/cms';
-import { calculateCartSummary, formatCurrency, type CartItem } from '../utils/store';
+import {
+  addOrIncrementCartItem,
+  calculateCartSummary,
+  formatCurrency,
+  updateCartItemQuantity,
+  type CartItem,
+} from '../utils/store';
 import { slugify } from '../utils/blueprints';
 import { PaymentSecretsCard } from './PaymentSecretsCard';
+import { CheckoutModal } from './CheckoutModal';
 
 interface StoreViewProps {
   state: CmsStateBundle;
@@ -14,18 +33,20 @@ interface StoreViewProps {
 export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) => {
   const [tab, setTab] = useState<'storefront' | 'catalog' | 'coupons' | 'gateways' | 'orders'>('storefront');
 
-  // Interactive Storefront Cart
+  // Interactive Storefront Cart & Product Selection
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [selectedOptions, setSelectedOptions] = useState<Record<string, { size: string; option: string }>>({});
+  const [selectedOptions, setSelectedOptions] = useState<
+    Record<string, { size: string; option: string; quantity: number }>
+  >({});
+  const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null);
   const [couponInput, setCouponInput] = useState('');
-  const [checkoutGateway, setCheckoutGateway] = useState('Stripe Cards');
-  const [customerName, setCustomerName] = useState('');
-  const [customerEmail, setCustomerEmail] = useState('');
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
 
   // Catalog form
   const [prodTitle, setProdTitle] = useState('');
   const [prodPrice, setProdPrice] = useState(48);
+  const [prodStock, setProdStock] = useState(25);
   const [prodSizes, setProdSizes] = useState('Standard, Collector');
   const [prodOptions, setProdOptions] = useState('Unsigned, Signed');
   const [prodDesc, setProdDesc] = useState('');
@@ -43,58 +64,69 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
     [cart, state.products, state.coupons, couponInput]
   );
 
-  const addToCart = (product: StoreProduct) => {
-    const picked = selectedOptions[product.id] || {
+  const getProductSelection = (product: StoreProduct) =>
+    selectedOptions[product.id] || {
       size: product.sizes[0] || '',
       option: product.options[0] || '',
+      quantity: 1,
     };
-    setCart((prev) => {
-      const idx = prev.findIndex(
-        (c) => c.productId === product.id && c.size === picked.size && c.option === picked.option
-      );
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
-        return next;
-      }
-      return [...prev, { productId: product.id, size: picked.size, option: picked.option, quantity: 1 }];
-    });
+
+  const getInCartCount = (productId: string) =>
+    cart.filter((c) => c.productId === productId).reduce((sum, c) => sum + c.quantity, 0);
+
+  const addToCart = (product: StoreProduct) => {
+    if (product.stock <= 0) return;
+    const picked = getProductSelection(product);
+    const inCart = getInCartCount(product.id);
+    if (inCart >= product.stock) {
+      setOrderNotice(`Maximum available stock (${product.stock}) for "${product.title}" is already in your cart.`);
+      setTimeout(() => setOrderNotice(null), 3500);
+      return;
+    }
+
+    setCart((prev) =>
+      addOrIncrementCartItem(
+        prev,
+        {
+          productId: product.id,
+          size: picked.size,
+          option: picked.option,
+          quantity: picked.quantity,
+        },
+        product.stock
+      )
+    );
+    setRecentlyAddedId(product.id);
+    setTimeout(() => {
+      setRecentlyAddedId((cur) => (cur === product.id ? null : cur));
+    }, 1400);
   };
 
-  const placeOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (cart.length === 0 || !customerName.trim() || !customerEmail.trim()) return;
-    const order: StoreOrder = {
-      id: `ord-${Date.now().toString().slice(-5)}`,
-      createdAt: new Date().toISOString(),
-      customerName: customerName.trim(),
-      customerEmail: customerEmail.trim(),
-      items: cart.map((c) => {
-        const p = state.products.find((x) => x.id === c.productId)!;
-        return {
-          productId: c.productId,
-          title: p.title,
-          size: c.size,
-          option: c.option,
-          quantity: c.quantity,
-          unitPrice: p.price,
-        };
-      }),
-      couponCode: summary.appliedCoupon?.code,
-      discount: summary.discount,
-      total: summary.total,
-      currency: 'USD',
-      gateway: checkoutGateway,
-      status: 'paid',
-    };
-    const res = await api.saveCollection('orders', [order, ...state.orders]);
-    onStateChange(res.state);
+  const adjustCartQty = (idx: number, delta: number) => {
+    const item = cart[idx];
+    if (!item) return;
+    const prod = state.products.find((p) => p.id === item.productId);
+    setCart((prev) => updateCartItemQuantity(prev, idx, delta, prod?.stock));
+  };
+
+  const handleOrderComplete = (order: StoreOrder, nextState?: CmsStateBundle) => {
+    if (nextState) {
+      onStateChange(nextState);
+    }
     setCart([]);
     setCouponInput('');
-    setCustomerName('');
-    setCustomerEmail('');
-    setOrderNotice(`Order ${order.id} recorded via ${checkoutGateway} (${formatCurrency(order.total)}).`);
-    setTimeout(() => setOrderNotice(null), 4000);
+    setOrderNotice(
+      `Payment confirmed — Order ${order.id} (${formatCurrency(order.total, order.currency)}) via ${order.gateway}.`
+    );
+    setTimeout(() => setOrderNotice(null), 6000);
+  };
+
+  const toggleOrderFulfilled = async (orderId: string) => {
+    const updated = state.orders.map((o) =>
+      o.id === orderId ? { ...o, status: o.status === 'fulfilled' ? ('paid' as const) : ('fulfilled' as const) } : o
+    );
+    const res = await api.saveCollection('orders', updated);
+    onStateChange(res.state);
   };
 
   const createProduct = async (e: React.FormEvent) => {
@@ -110,7 +142,7 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
       description: prodDesc.trim(),
       sizes: prodSizes.split(',').map((s) => s.trim()).filter(Boolean),
       options: prodOptions.split(',').map((s) => s.trim()).filter(Boolean),
-      stock: 25,
+      stock: Math.max(0, Number(prodStock) || 0),
       active: true,
     };
     const res = await api.saveCollection('products', [item, ...state.products]);
@@ -135,36 +167,47 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
     setCpnCode('');
   };
 
-  const enabledGateways = [
-    gwDraft.stripe.enabled && gwDraft.stripe.label,
-    gwDraft.paypal.enabled && gwDraft.paypal.label,
-    gwDraft.applePay.enabled && gwDraft.applePay.label,
-    gwDraft.googlePay.enabled && gwDraft.googlePay.label,
-    gwDraft.sepaBank.enabled && gwDraft.sepaBank.label,
-    gwDraft.klarna.enabled && gwDraft.klarna.label,
-  ].filter(Boolean) as string[];
+  const activeCoupons = state.coupons.filter((c) => c.active);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-          Store, Shopping Cart &amp; Gateways
-        </h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Sell articles &amp; editions with sizes/options, coupons, and Stripe, PayPal, Apple Pay, Google Pay &amp; SEPA gateways
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Store, Shopping Cart &amp; Checkout
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Select editions and options, manage your shopping cart, apply coupons, and complete multi-gateway payments
+          </p>
+        </div>
+
+        {tab === 'storefront' && summary.itemCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setCheckoutOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm cursor-pointer shrink-0"
+          >
+            <ShoppingCart className="w-4 h-4" />
+            <span>
+              Checkout ({summary.itemCount} · {formatCurrency(summary.total)})
+            </span>
+          </button>
+        )}
       </div>
 
       {orderNotice && (
-        <div className="flex items-center gap-2 px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300">
+        <div
+          role="status"
+          className="flex items-center gap-2 px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300"
+        >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{orderNotice}</span>
         </div>
       )}
 
-      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
+      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto max-w-full">
         {[
-          { id: 'storefront', label: `Live Storefront & Cart (${summary.itemCount})` },
+          { id: 'storefront', label: `Storefront & Cart (${summary.itemCount})` },
           { id: 'catalog', label: `Products (${state.products.length})` },
           { id: 'coupons', label: `Coupons (${state.coupons.length})` },
           { id: 'gateways', label: 'Payment Gateways' },
@@ -187,33 +230,48 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
 
       {/* LIVE STOREFRONT & CART */}
       {tab === 'storefront' && (
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-          <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-5 h-fit">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
+          <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-5">
             {state.products.filter((p) => p.active).map((prod) => {
-              const sel = selectedOptions[prod.id] || {
-                size: prod.sizes[0] || '',
-                option: prod.options[0] || '',
-              };
+              const sel = getProductSelection(prod);
+              const inCart = getInCartCount(prod.id);
+              const remaining = Math.max(0, prod.stock - inCart);
+              const isJustAdded = recentlyAddedId === prod.id;
+              const outOfStock = prod.stock <= 0;
+
               return (
-                <div
+                <article
                   key={prod.id}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col"
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
                 >
                   {prod.image && (
-                    <img
-                      src={prod.image}
-                      alt={prod.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-44 object-cover"
-                    />
+                    <div className="relative">
+                      <img
+                        src={prod.image}
+                        alt={prod.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-44 object-cover"
+                      />
+                      <span
+                        className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium backdrop-blur-xs ${
+                          outOfStock
+                            ? 'bg-red-600/90 text-white'
+                            : prod.stock <= 5
+                              ? 'bg-amber-600/90 text-white'
+                              : 'bg-slate-900/80 text-white'
+                        }`}
+                      >
+                        {outOfStock ? 'Out of stock' : `${prod.stock} in stock`}
+                      </span>
+                    </div>
                   )}
-                  <div className="p-5 flex-1 flex flex-col justify-between gap-3">
+                  <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                           {prod.title}
                         </h3>
-                        <span className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-white shrink-0">
+                        <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white shrink-0">
                           {formatCurrency(prod.price, prod.currency)}
                         </span>
                       </div>
@@ -222,100 +280,232 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
                       </p>
                     </div>
 
-                    <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                      {/* Selectable Size Chips */}
                       {prod.sizes.length > 0 && (
-                        <select
-                          aria-label={`Select size for ${prod.title}`}
-                          value={sel.size}
-                          onChange={(e) =>
-                            setSelectedOptions((prev) => ({
-                              ...prev,
-                              [prod.id]: { ...sel, size: e.target.value },
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        >
-                          {prod.sizes.map((s) => (
-                            <option key={s} value={s}>
-                              Format / Size: {s}
-                            </option>
-                          ))}
-                        </select>
+                        <div>
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                            Format / Size
+                          </div>
+                          <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Select size for ${prod.title}`}>
+                            {prod.sizes.map((s) => {
+                              const active = sel.size === s;
+                              return (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    setSelectedOptions((prev) => ({
+                                      ...prev,
+                                      [prod.id]: { ...sel, size: s },
+                                    }))
+                                  }
+                                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
+                                      : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                                  }`}
+                                >
+                                  {s}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
+
+                      {/* Selectable Option Chips */}
                       {prod.options.length > 0 && (
-                        <select
-                          aria-label={`Select option for ${prod.title}`}
-                          value={sel.option}
-                          onChange={(e) =>
-                            setSelectedOptions((prev) => ({
-                              ...prev,
-                              [prod.id]: { ...sel, option: e.target.value },
-                            }))
-                          }
-                          className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        >
-                          {prod.options.map((o) => (
-                            <option key={o} value={o}>
-                              Option: {o}
-                            </option>
-                          ))}
-                        </select>
+                        <div>
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                            Edition Option
+                          </div>
+                          <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Select option for ${prod.title}`}>
+                            {prod.options.map((o) => {
+                              const active = sel.option === o;
+                              return (
+                                <button
+                                  key={o}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    setSelectedOptions((prev) => ({
+                                      ...prev,
+                                      [prod.id]: { ...sel, option: o },
+                                    }))
+                                  }
+                                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-blue-600 text-white border-blue-600'
+                                      : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                                  }`}
+                                >
+                                  {o}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => addToCart(prod)}
-                        className="w-full py-2 px-3 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
-                      >
-                        Add to Cart
-                      </button>
+
+                      {/* Quantity Stepper + Add to Cart Button */}
+                      <div className="flex items-center gap-2 pt-1">
+                        <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity for ${prod.title}`}
+                            disabled={outOfStock || sel.quantity <= 1}
+                            onClick={() =>
+                              setSelectedOptions((prev) => ({
+                                ...prev,
+                                [prod.id]: { ...sel, quantity: Math.max(1, sel.quantity - 1) },
+                              }))
+                            }
+                            className="p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="w-7 text-center font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
+                            {sel.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase quantity for ${prod.title}`}
+                            disabled={outOfStock || sel.quantity >= Math.max(1, remaining)}
+                            onClick={() =>
+                              setSelectedOptions((prev) => ({
+                                ...prev,
+                                [prod.id]: {
+                                  ...sel,
+                                  quantity: Math.min(Math.max(1, remaining), sel.quantity + 1),
+                                },
+                              }))
+                            }
+                            className="p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={outOfStock || remaining === 0}
+                          onClick={() => addToCart(prod)}
+                          aria-label={`Add ${prod.title} to cart`}
+                          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                            isJustAdded
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white'
+                          }`}
+                        >
+                          {outOfStock ? (
+                            <span>Out of Stock</span>
+                          ) : remaining === 0 ? (
+                            <span>Max in Cart</span>
+                          ) : isJustAdded ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Added to Cart</span>
+                            </>
+                          ) : (
+                            <>
+                              <ShoppingCart className="w-3.5 h-3.5" />
+                              <span>Add to Cart</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
 
-          {/* Shopping Cart + Coupon + Checkout */}
-          <form
-            onSubmit={placeOrder}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 h-fit"
+          {/* Sticky Shopping Cart & Payment Launch Panel */}
+          <aside
+            aria-label="Shopping Cart"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 xl:sticky xl:top-6 shadow-xs"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                 <ShoppingCart className="w-4 h-4 text-blue-600" />
                 Shopping Cart
               </h2>
-              <span className="font-mono text-xs tabular-nums text-slate-500">
-                {summary.itemCount} item{summary.itemCount === 1 ? '' : 's'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs tabular-nums text-slate-500">
+                  {summary.itemCount} item{summary.itemCount === 1 ? '' : 's'}
+                </span>
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCart([])}
+                    className="text-[11px] text-red-600 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
 
             {cart.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
-                Your cart is empty. Add an edition to test coupons and gateways.
-              </p>
+              <div className="text-xs text-slate-500 py-8 px-4 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-lg space-y-1.5">
+                <ShoppingCart className="w-6 h-6 mx-auto text-slate-300 dark:text-slate-700" />
+                <div className="font-medium text-slate-700 dark:text-slate-300">Your cart is empty</div>
+                <p>Select a size or option on any store item and click Add to Cart to start checkout.</p>
+              </div>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {cart.map((c, idx) => {
                   const p = state.products.find((x) => x.id === c.productId);
                   if (!p) return null;
                   return (
-                    <div key={`${c.productId}-${idx}`} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-900 dark:text-white truncate">{p.title}</div>
-                        <div className="text-slate-500">
-                          {c.size} {c.option ? `· ${c.option}` : ''} × {c.quantity}
+                    <div key={`${c.productId}-${c.size}-${c.option}-${idx}`} className="py-3 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">{p.title}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {[c.size, c.option].filter(Boolean).join(' · ') || 'Standard'}
+                          </div>
                         </div>
+                        <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white shrink-0">
+                          {formatCurrency(p.price * c.quantity, p.currency)}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono tabular-nums">{formatCurrency(p.price * c.quantity)}</span>
+
+                      <div className="flex items-center justify-between">
+                        <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity of ${p.title} in cart`}
+                            onClick={() => adjustCartQty(idx, -1)}
+                            className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="px-2 font-mono text-[11px] font-semibold tabular-nums">
+                            {c.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase quantity of ${p.title} in cart`}
+                            disabled={getInCartCount(p.id) >= p.stock}
+                            onClick={() => adjustCartQty(idx, 1)}
+                            className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+
                         <button
                           type="button"
                           aria-label={`Remove ${p.title} from cart`}
                           onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-red-500 cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11px] text-red-500 hover:text-red-600 cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
                         </button>
                       </div>
                     </div>
@@ -324,32 +514,64 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
               </div>
             )}
 
-            <div>
-              <label htmlFor="cart-coupon" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                Coupon Code (Try VERSELIO15)
+            {/* Coupon Code */}
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <label htmlFor="cart-coupon" className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                Promo / Coupon Code
               </label>
-              <input
-                id="cart-coupon"
-                type="text"
-                value={couponInput}
-                onChange={(e) => setCouponInput(e.target.value)}
-                placeholder="VERSELIO15"
-                className="w-full px-3 py-1.5 text-xs font-mono uppercase rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  id="cart-coupon"
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value)}
+                  placeholder="Enter code (e.g. VERSELIO15)"
+                  className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono uppercase rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+                {couponInput && (
+                  <button
+                    type="button"
+                    onClick={() => setCouponInput('')}
+                    className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {activeCoupons.length > 0 && !summary.appliedCoupon && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-slate-400">Available:</span>
+                  {activeCoupons.slice(0, 3).map((cp) => (
+                    <button
+                      key={cp.id}
+                      type="button"
+                      onClick={() => setCouponInput(cp.code)}
+                      className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[11px] font-mono text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                    >
+                      {cp.code}
+                    </button>
+                  ))}
+                </div>
+              )}
               {summary.couponError && (
-                <p className="text-[11px] text-red-600 mt-1">{summary.couponError}</p>
+                <p className="text-[11px] text-red-600">{summary.couponError}</p>
               )}
               {summary.appliedCoupon && (
-                <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1">
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
                   Applied {summary.appliedCoupon.code} (-{formatCurrency(summary.discount)})
                 </p>
               )}
             </div>
 
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1 text-xs font-mono tabular-nums">
+            {/* Totals */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5 text-xs font-mono tabular-nums">
               <div className="flex justify-between text-slate-500">
                 <span>Subtotal</span>
                 <span>{formatCurrency(summary.subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-slate-500">
+                <span>Shipping</span>
+                <span className="text-emerald-600 dark:text-emerald-400">Free</span>
               </div>
               {summary.discount > 0 && (
                 <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
@@ -357,50 +579,23 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
                   <span>-{formatCurrency(summary.discount)}</span>
                 </div>
               )}
-              <div className="flex justify-between text-sm font-bold text-slate-900 dark:text-white pt-1">
+              <div className="flex justify-between text-sm font-bold text-slate-900 dark:text-white pt-1.5 border-t border-slate-100 dark:border-slate-800">
                 <span>Total</span>
                 <span>{formatCurrency(summary.total)}</span>
               </div>
             </div>
 
-            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <input
-                type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="Customer full name"
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                required={cart.length > 0}
-              />
-              <input
-                type="email"
-                value={customerEmail}
-                onChange={(e) => setCustomerEmail(e.target.value)}
-                placeholder="Receipt email"
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                required={cart.length > 0}
-              />
-              <select
-                aria-label="Payment gateway"
-                value={checkoutGateway}
-                onChange={(e) => setCheckoutGateway(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-              >
-                {enabledGateways.map((g) => (
-                  <option key={g} value={g}>
-                    Pay via {g}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                disabled={cart.length === 0}
-                className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
-              >
-                Complete Checkout ({formatCurrency(summary.total)})
-              </button>
-            </div>
-          </form>
+            <button
+              type="button"
+              disabled={cart.length === 0}
+              onClick={() => setCheckoutOpen(true)}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Proceed to Payment ({formatCurrency(summary.total)})</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </aside>
         </div>
       )}
 
@@ -422,14 +617,24 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
               required
             />
-            <input
-              type="number"
-              min={1}
-              value={prodPrice}
-              onChange={(e) => setProdPrice(Number(e.target.value))}
-              placeholder="Price USD"
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                min={1}
+                value={prodPrice}
+                onChange={(e) => setProdPrice(Number(e.target.value))}
+                placeholder="Price USD"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <input
+                type="number"
+                min={0}
+                value={prodStock}
+                onChange={(e) => setProdStock(Number(e.target.value))}
+                placeholder="Stock"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
             <input
               type="text"
               value={prodSizes}
@@ -471,6 +676,7 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
                 </div>
                 <button
                   type="button"
+                  aria-label={`Delete ${p.title}`}
                   onClick={async () => {
                     const res = await api.saveCollection('products', state.products.filter((x) => x.id !== p.id));
                     onStateChange(res.state);
@@ -548,6 +754,7 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
                 </div>
                 <button
                   type="button"
+                  aria-label={`Delete coupon ${c.code}`}
                   onClick={async () => {
                     const res = await api.saveCollection('coupons', state.coupons.filter((x) => x.id !== c.id));
                     onStateChange(res.state);
@@ -638,24 +845,65 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
       {/* ORDERS */}
       {tab === 'orders' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
-          {state.orders.map((ord) => (
-            <div key={ord.id} className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                  <span className="font-mono">{ord.id}</span> · {ord.customerName} ({ord.customerEmail})
-                </div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  {ord.gateway} · {ord.items.map((i) => `${i.title} ×${i.quantity}`).join(', ')}
-                  {ord.couponCode ? ` · Coupon ${ord.couponCode}` : ''}
-                </div>
-              </div>
-              <div className="font-mono text-sm font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                {formatCurrency(ord.total, ord.currency)} · {ord.status}
-              </div>
+          {state.orders.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              No store orders yet. Complete a checkout in the Storefront or Public Store to see orders here.
             </div>
-          ))}
+          ) : (
+            state.orders.map((ord) => (
+              <div key={ord.id} className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{ord.id}</span>
+                    <span>· {ord.customerName} ({ord.customerEmail})</span>
+                    {ord.source && (
+                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        {ord.source === 'public-store' ? 'Public Store' : 'Admin Storefront'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {ord.gateway}
+                    {ord.paymentMethodDetail && ord.paymentMethodDetail !== ord.gateway
+                      ? ` (${ord.paymentMethodDetail})`
+                      : ''}
+                    {ord.paymentReference ? ` · Ref ${ord.paymentReference}` : ''}
+                    {' · '}
+                    {ord.items.map((i) => `${i.title}${i.size ? ` [${i.size}]` : ''} ×${i.quantity}`).join(', ')}
+                    {ord.couponCode ? ` · Coupon ${ord.couponCode}` : ''}
+                  </div>
+                  {ord.shippingAddress && (
+                    <div className="text-[11px] text-slate-400">Ship to: {ord.shippingAddress}</div>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="font-mono text-sm font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatCurrency(ord.total, ord.currency)} · {ord.status}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleOrderFulfilled(ord.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  >
+                    <Package className="w-3 h-3" />
+                    <span>{ord.status === 'fulfilled' ? 'Mark Paid' : 'Mark Fulfilled'}</span>
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       )}
+
+      <CheckoutModal
+        open={checkoutOpen}
+        cart={cart}
+        couponCode={couponInput}
+        state={state}
+        onClose={() => setCheckoutOpen(false)}
+        onOrderComplete={handleOrderComplete}
+        onViewOrders={() => setTab('orders')}
+      />
     </div>
   );
 };

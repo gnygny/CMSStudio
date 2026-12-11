@@ -1,4 +1,4 @@
-import type { CmsStateBundle, PageEntry, PostEntry, UserAccount, UserGroup } from '../types/cms';
+import type { CmsStateBundle, PageEntry, PostEntry, StoreOrder, UserAccount, UserGroup } from '../types/cms';
 
 export interface AuthStatusResponse {
   requiresSetup: boolean;
@@ -517,6 +517,22 @@ export class VerselioClient {
     return this.request(`/api/collections/${encodeURIComponent(collection)}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    });
+  }
+
+  public submitStoreCheckout(payload: {
+    items: Array<{ productId: string; size?: string; option?: string; quantity: number }>;
+    couponCode?: string;
+    customerName: string;
+    customerEmail: string;
+    shippingAddress?: string;
+    gatewayId: string;
+    paymentMethodDetail?: string;
+    source?: 'admin-storefront' | 'public-store';
+  }): Promise<{ ok: boolean; order: StoreOrder; state?: CmsStateBundle }> {
+    return this.request('/api/store/checkout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 

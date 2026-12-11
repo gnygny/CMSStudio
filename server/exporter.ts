@@ -15,6 +15,7 @@ import {
   normalizePostCardDesign,
   sortPostsByOrder,
 } from '../src/utils/postCardDesign';
+import { getEnabledGatewayList } from '../src/utils/store';
 
 export function generateRssXml(state: CmsStateBundle): string {
   const { siteSettings, posts, authors } = state;
@@ -300,9 +301,68 @@ pre{padding:16px;background:#0f172a;color:#f8fafc;border-radius:var(--radius);ov
 .vsl-array-list dt{font-weight:600}
 footer.site-footer{margin-top:${sectionGap};padding:48px 0;background:#0f172a;color:#e2e8f0}
 footer a{color:#cbd5e1;text-decoration:none}
+/* Interactive Store, Cart Drawer & Payment Modal */
+.vsl-store-header{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:28px}
+.vsl-store-header h1{margin:0 0 6px}
+.vsl-cart-trigger{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border-radius:var(--radius);background:var(--ink);color:var(--canvas);border:none;font:inherit;font-size:.88rem;font-weight:600;cursor:pointer}
+.vsl-cart-trigger:hover{opacity:.92}
+.vsl-cart-badge{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-size:.76rem;font-weight:700}
+.vsl-product-card{position:relative}
+.vsl-stock-pill{position:absolute;top:10px;right:10px;padding:3px 8px;border-radius:4px;background:rgba(15,23,42,.82);color:#fff;font-size:.72rem;font-family:${monoFont}}
+.vsl-variant-label{font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;opacity:.68;margin:8px 0 4px}
+.vsl-variant-row{display:flex;flex-wrap:wrap;gap:6px}
+.vsl-variant-chip{padding:5px 10px;border-radius:calc(var(--radius) * 0.75);border:var(--border);background:var(--surface);color:var(--ink);font:inherit;font-size:.78rem;font-weight:500;cursor:pointer;transition:all .15s}
+.vsl-variant-chip.active{background:var(--ink);color:var(--canvas);border-color:var(--ink)}
+.vsl-product-actions{display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(15,23,42,.08)}
+.vsl-qty-stepper{display:inline-flex;align-items:center;border:var(--border);border-radius:var(--radius);background:var(--surface);overflow:hidden}
+.vsl-qty-stepper button{width:30px;height:36px;border:none;background:transparent;color:var(--ink);font-size:1rem;font-weight:600;cursor:pointer}
+.vsl-qty-stepper button:disabled{opacity:.35;cursor:not-allowed}
+.vsl-qty-stepper span{min-width:28px;text-align:center;font-family:${monoFont};font-size:.82rem;font-weight:600}
+.vsl-add-btn{flex:1;padding:10px 14px;border-radius:var(--radius);border:none;background:var(--accent);color:#fff;font:inherit;font-size:.84rem;font-weight:600;cursor:pointer;transition:background .15s}
+.vsl-add-btn:hover{filter:brightness(1.06)}
+.vsl-add-btn:disabled{opacity:.45;cursor:not-allowed}
+.vsl-add-btn.added{background:#059669}
+.vsl-cart-backdrop,.vsl-checkout-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);z-index:80;display:none}
+.vsl-cart-backdrop.open{display:flex;justify-content:flex-end}
+.vsl-checkout-backdrop.open{display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto}
+.vsl-cart-drawer{width:min(430px,100vw);height:100%;background:var(--canvas);color:var(--ink);border-left:var(--border);display:flex;flex-direction:column;box-shadow:-20px 0 50px rgba(15,23,42,.25)}
+.vsl-drawer-head,.vsl-modal-head{padding:18px 20px;border-bottom:var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.vsl-drawer-body{flex:1;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.vsl-drawer-foot{padding:18px 20px;border-top:var(--border);background:var(--surface);display:flex;flex-direction:column;gap:10px}
+.vsl-icon-close{width:32px;height:32px;border-radius:var(--radius);border:var(--border);background:transparent;color:var(--ink);font-size:1.1rem;cursor:pointer}
+.vsl-cart-line{padding:12px 0;border-bottom:1px solid rgba(15,23,42,.08);display:flex;flex-direction:column;gap:8px}
+.vsl-cart-line-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.vsl-cart-line-controls{display:flex;justify-content:space-between;align-items:center}
+.vsl-remove-link{border:none;background:none;color:#dc2626;font:inherit;font-size:.78rem;cursor:pointer;padding:2px 4px}
+.vsl-coupon-row{display:flex;gap:8px}
+.vsl-coupon-row input,.vsl-field input{width:100%;padding:9px 11px;border:var(--border);border-radius:var(--radius);background:var(--canvas);color:var(--ink);font:inherit;font-size:.86rem}
+.vsl-coupon-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.vsl-coupon-chip{padding:3px 8px;border-radius:4px;border:var(--border);background:var(--canvas);color:var(--ink);font-family:${monoFont};font-size:.74rem;cursor:pointer}
+.vsl-totals-row{display:flex;justify-content:space-between;font-family:${monoFont};font-size:.84rem}
+.vsl-totals-row.grand{font-size:1rem;font-weight:700;padding-top:8px;border-top:var(--border)}
+.vsl-checkout-modal{width:min(760px,100%);max-height:92vh;overflow-y:auto;background:var(--canvas);color:var(--ink);border:var(--border);border-radius:calc(var(--radius) * 1.4);box-shadow:0 28px 60px rgba(15,23,42,.35)}
+.vsl-steps{display:flex;gap:12px;flex-wrap:wrap;padding:12px 20px;background:var(--surface);border-bottom:var(--border);font-size:.8rem}
+.vsl-step{display:inline-flex;align-items:center;gap:6px;opacity:.55;font-weight:600}
+.vsl-step.active{opacity:1;color:var(--accent)}
+.vsl-step.done{opacity:1;color:#059669}
+.vsl-modal-body{padding:20px;display:grid;grid-template-columns:1.35fr 1fr;gap:22px}
+.vsl-field-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.vsl-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.vsl-field label{font-size:.78rem;font-weight:600;opacity:.85}
+.vsl-field-err{font-size:.74rem;color:#dc2626}
+.vsl-gw-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.vsl-gw-card{text-align:left;padding:10px 12px;border-radius:var(--radius);border:var(--border);background:var(--surface);color:var(--ink);cursor:pointer;font:inherit}
+.vsl-gw-card.active{border-color:var(--accent);box-shadow:0 0 0 1.5px var(--accent)}
+.vsl-gw-card strong{display:block;font-size:.84rem}
+.vsl-gw-card small{display:block;font-size:.72rem;opacity:.7;margin-top:2px}
+.vsl-gw-panel{padding:14px;border-radius:var(--radius);background:var(--surface);border:var(--border);margin-bottom:14px}
+.vsl-summary-box{padding:16px;border-radius:var(--radius);background:var(--surface);border:var(--border);display:flex;flex-direction:column;gap:10px;height:fit-content}
+.vsl-receipt-box{padding:16px;border-radius:var(--radius);background:rgba(5,150,105,.09);border:1px solid rgba(5,150,105,.32);margin-bottom:14px}
+.vsl-btn-secondary{padding:10px 14px;border-radius:var(--radius);border:var(--border);background:transparent;color:var(--ink);font:inherit;font-size:.84rem;font-weight:600;cursor:pointer}
+.vsl-modal-actions{display:flex;justify-content:space-between;gap:10px;margin-top:12px;flex-wrap:wrap}
 ${scrollCss}
 ${postCardCss}
-@media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery{grid-template-columns:1fr!important}}`;
 }
 
@@ -539,6 +599,489 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       }
     });
   });
+
+  // 6. Interactive Public Store: Variant Selection, Shopping Cart Drawer & 3-Step Payment Process
+  var storeRoot = document.querySelector('[data-vsl-store-root]');
+  if (storeRoot) {
+    var storeData = { products: [], coupons: [], gateways: [] };
+    var cart = [];
+    var couponCode = '';
+    var checkoutStep = 'shipping';
+    var selectedGateway = 'stripe';
+    var lastOrder = null;
+    var customer = { customerName: '', customerEmail: '', shippingAddress: '', city: '', postalCode: '', country: 'United States' };
+    var payFields = { cardholderName: '', cardNumber: '', cardExpiry: '', cardCvc: '', paypalEmail: '', sepaIban: '' };
+    var checkoutError = '';
+    var submitting = false;
+
+    function fmtMoney(n, cur){
+      var sym = cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : '$';
+      return sym + Number(n || 0).toFixed(2);
+    }
+
+    function luhnOk(raw){
+      var d = String(raw || '').replace(/\\D/g, '');
+      if (d.length < 13 || d.length > 19) return false;
+      var sum = 0, dbl = false;
+      for (var i = d.length - 1; i >= 0; i--) {
+        var n = Number(d[i]);
+        if (dbl) { n *= 2; if (n > 9) n -= 9; }
+        sum += n;
+        dbl = !dbl;
+      }
+      return sum % 10 === 0;
+    }
+
+    function expiryOk(raw){
+      var m = String(raw || '').trim().match(/^(\\d{2})\\/(\\d{2})$/);
+      if (!m) return false;
+      var mo = Number(m[1]), yr = 2000 + Number(m[2]);
+      if (mo < 1 || mo > 12) return false;
+      var now = new Date();
+      return yr > now.getFullYear() || (yr === now.getFullYear() && mo >= now.getMonth() + 1);
+    }
+
+    function computeSummary(){
+      var sub = 0, count = 0;
+      cart.forEach(function(item){
+        var p = storeData.products.find(function(x){ return x.id === item.productId; });
+        if (!p || item.quantity <= 0) return;
+        sub += p.price * item.quantity;
+        count += item.quantity;
+      });
+      sub = Math.round(sub * 100) / 100;
+      var code = couponCode.trim().toUpperCase();
+      var discount = 0, applied = null, err = '';
+      if (code) {
+        var found = storeData.coupons.find(function(c){ return c.code.toUpperCase() === code && c.active; });
+        if (!found) err = 'Coupon code is invalid or inactive.';
+        else if (sub < found.minSubtotal) err = 'Minimum subtotal of ' + fmtMoney(found.minSubtotal) + ' required.';
+        else {
+          applied = found;
+          var rawD = found.discountType === 'percent' ? (sub * found.value) / 100 : found.value;
+          discount = Math.min(sub, Math.round(rawD * 100) / 100);
+        }
+      }
+      return { subtotal: sub, discount: discount, total: Math.max(0, Math.round((sub - discount) * 100) / 100), itemCount: count, applied: applied, couponError: err };
+    }
+
+    function inCartQty(productId){
+      return cart.filter(function(c){ return c.productId === productId; }).reduce(function(s, c){ return s + c.quantity; }, 0);
+    }
+
+    function updateBadges(){
+      var s = computeSummary();
+      document.querySelectorAll('[data-vsl-cart-count]').forEach(function(el){ el.textContent = String(s.itemCount); });
+    }
+
+    function syncProductCardStock(){
+      document.querySelectorAll('[data-vsl-product-card]').forEach(function(card){
+        var pid = card.getAttribute('data-product-id');
+        var prod = storeData.products.find(function(p){ return p.id === pid; });
+        if (!prod) return;
+        var pill = card.querySelector('[data-vsl-stock-pill]');
+        if (pill) pill.textContent = prod.stock <= 0 ? 'Out of stock' : prod.stock + ' in stock';
+        var addBtn = card.querySelector('[data-vsl-add-to-cart]');
+        var rem = Math.max(0, prod.stock - inCartQty(prod.id));
+        if (addBtn) {
+          addBtn.disabled = prod.stock <= 0 || rem === 0;
+          if (prod.stock <= 0) addBtn.textContent = 'Out of Stock';
+          else if (rem === 0) addBtn.textContent = 'Max in Cart';
+          else if (!addBtn.classList.contains('added')) addBtn.textContent = 'Add to Cart';
+        }
+      });
+    }
+
+    var cartBackdrop = document.querySelector('[data-vsl-cart-backdrop]');
+    var cartBody = document.querySelector('[data-vsl-cart-body]');
+    var cartFoot = document.querySelector('[data-vsl-cart-foot]');
+    var checkoutBackdrop = document.querySelector('[data-vsl-checkout-backdrop]');
+    var checkoutHost = document.querySelector('[data-vsl-checkout-host]');
+
+    function renderCartDrawer(){
+      updateBadges();
+      syncProductCardStock();
+      if (!cartBody || !cartFoot) return;
+      var s = computeSummary();
+      if (!cart.length) {
+        cartBody.innerHTML = '<div style="text-align:center;padding:36px 16px;border:1px dashed rgba(15,23,42,.18);border-radius:var(--radius)"><p style="margin:0 0 6px;font-weight:600">Your cart is empty</p><p class="meta" style="margin:0">Select a format or option on any store item and click Add to Cart.</p></div>';
+      } else {
+        cartBody.innerHTML = cart.map(function(c, idx){
+          var p = storeData.products.find(function(x){ return x.id === c.productId; });
+          if (!p) return '';
+          var variant = [c.size, c.option].filter(Boolean).join(' · ') || 'Standard';
+          return '<div class="vsl-cart-line"><div class="vsl-cart-line-top"><div><strong>' + esc(p.title) + '</strong><div class="meta">' + esc(variant) + '</div></div><strong style="font-family:monospace">' + esc(fmtMoney(p.price * c.quantity, p.currency)) + '</strong></div><div class="vsl-cart-line-controls"><div class="vsl-qty-stepper"><button type="button" data-vsl-cart-dec="' + idx + '" aria-label="Decrease quantity of ' + esc(p.title) + '">−</button><span>' + c.quantity + '</span><button type="button" data-vsl-cart-inc="' + idx + '" aria-label="Increase quantity of ' + esc(p.title) + '"' + (inCartQty(p.id) >= p.stock ? ' disabled' : '') + '>+</button></div><button type="button" class="vsl-remove-link" data-vsl-cart-rm="' + idx + '" aria-label="Remove ' + esc(p.title) + ' from cart">Remove</button></div></div>';
+        }).join('');
+      }
+
+      var couponChips = storeData.coupons.filter(function(c){ return c.active; }).slice(0, 3).map(function(c){
+        return '<button type="button" class="vsl-coupon-chip" data-vsl-apply-chip="' + esc(c.code) + '">' + esc(c.code) + '</button>';
+      }).join('');
+
+      cartFoot.innerHTML =
+        '<div><label for="vsl-drawer-coupon" style="display:block;font-size:.76rem;font-weight:600;margin-bottom:4px">Promo Code</label><div class="vsl-coupon-row"><input id="vsl-drawer-coupon" type="text" value="' + esc(couponCode) + '" placeholder="VERSELIO15" data-vsl-coupon-input="true" /><button type="button" class="vsl-btn-secondary" data-vsl-coupon-apply="true">Apply</button></div>' +
+        (couponChips ? '<div class="vsl-coupon-chips"><span class="meta" style="align-self:center">Try:</span>' + couponChips + '</div>' : '') +
+        (s.couponError ? '<div class="vsl-field-err" style="margin-top:4px">' + esc(s.couponError) + '</div>' : '') +
+        (s.applied ? '<div style="font-size:.76rem;color:#059669;margin-top:4px;font-weight:600">Applied ' + esc(s.applied.code) + ' (−' + esc(fmtMoney(s.discount)) + ')</div>' : '') +
+        '</div>' +
+        '<div class="vsl-totals-row"><span>Subtotal</span><span>' + esc(fmtMoney(s.subtotal)) + '</span></div>' +
+        '<div class="vsl-totals-row"><span>Shipping</span><span style="color:#059669">Free</span></div>' +
+        (s.discount > 0 ? '<div class="vsl-totals-row" style="color:#059669"><span>Discount</span><span>−' + esc(fmtMoney(s.discount)) + '</span></div>' : '') +
+        '<div class="vsl-totals-row grand"><span>Total</span><span>' + esc(fmtMoney(s.total)) + '</span></div>' +
+        '<button type="button" class="vsl-add-btn" data-vsl-start-checkout="true"' + (!cart.length ? ' disabled' : '') + '>Proceed to Payment (' + esc(fmtMoney(s.total)) + ')</button>';
+
+      cartBody.querySelectorAll('[data-vsl-cart-dec]').forEach(function(b){
+        b.addEventListener('click', function(){
+          var idx = Number(b.getAttribute('data-vsl-cart-dec'));
+          if (cart[idx].quantity <= 1) cart.splice(idx, 1); else cart[idx].quantity -= 1;
+          renderCartDrawer();
+        });
+      });
+      cartBody.querySelectorAll('[data-vsl-cart-inc]').forEach(function(b){
+        b.addEventListener('click', function(){
+          var idx = Number(b.getAttribute('data-vsl-cart-inc'));
+          var p = storeData.products.find(function(x){ return x.id === cart[idx].productId; });
+          if (p && inCartQty(p.id) < p.stock) { cart[idx].quantity += 1; renderCartDrawer(); }
+        });
+      });
+      cartBody.querySelectorAll('[data-vsl-cart-rm]').forEach(function(b){
+        b.addEventListener('click', function(){
+          cart.splice(Number(b.getAttribute('data-vsl-cart-rm')), 1);
+          renderCartDrawer();
+        });
+      });
+      var cInput = cartFoot.querySelector('[data-vsl-coupon-input]');
+      var cBtn = cartFoot.querySelector('[data-vsl-coupon-apply]');
+      if (cBtn && cInput) {
+        cBtn.addEventListener('click', function(){ couponCode = cInput.value.trim().toUpperCase(); renderCartDrawer(); });
+        cInput.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); couponCode = cInput.value.trim().toUpperCase(); renderCartDrawer(); } });
+      }
+      cartFoot.querySelectorAll('[data-vsl-apply-chip]').forEach(function(ch){
+        ch.addEventListener('click', function(){ couponCode = ch.getAttribute('data-vsl-apply-chip') || ''; renderCartDrawer(); });
+      });
+      var startBtn = cartFoot.querySelector('[data-vsl-start-checkout]');
+      if (startBtn) {
+        startBtn.addEventListener('click', function(){
+          if (!cart.length) return;
+          if (cartBackdrop) cartBackdrop.classList.remove('open');
+          checkoutStep = 'shipping';
+          checkoutError = '';
+          if (storeData.gateways.length && !storeData.gateways.some(function(g){ return g.id === selectedGateway; })) {
+            selectedGateway = storeData.gateways[0].id;
+          }
+          if (checkoutBackdrop) checkoutBackdrop.classList.add('open');
+          renderCheckoutModal();
+        });
+      }
+    }
+
+    function renderCheckoutModal(){
+      if (!checkoutHost) return;
+      var s = computeSummary();
+      var summaryItems = (lastOrder && checkoutStep === 'confirmation' ? lastOrder.items : cart.map(function(c){
+        var p = storeData.products.find(function(x){ return x.id === c.productId; });
+        return p ? { title: p.title, size: c.size, option: c.option, quantity: c.quantity, unitPrice: p.price } : null;
+      }).filter(Boolean));
+
+      var summaryHtml = '<div class="vsl-summary-box"><strong style="font-size:.82rem;text-transform:uppercase;letter-spacing:.04em;opacity:.7">Order Summary</strong>' +
+        summaryItems.map(function(it){
+          return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:.84rem;border-bottom:1px solid rgba(15,23,42,.06);padding-bottom:6px"><div><strong>' + esc(it.title) + '</strong><div class="meta">' + esc([it.size, it.option].filter(Boolean).join(' · ') || 'Standard') + ' × ' + it.quantity + '</div></div><span style="font-family:monospace">' + esc(fmtMoney(it.unitPrice * it.quantity)) + '</span></div>';
+        }).join('') +
+        '<div class="vsl-totals-row"><span>Subtotal</span><span>' + esc(fmtMoney(lastOrder && checkoutStep === 'confirmation' ? lastOrder.subtotal : s.subtotal)) + '</span></div>' +
+        '<div class="vsl-totals-row"><span>Shipping</span><span style="color:#059669">Free</span></div>' +
+        ((lastOrder && checkoutStep === 'confirmation' ? lastOrder.discount : s.discount) > 0 ? '<div class="vsl-totals-row" style="color:#059669"><span>Discount</span><span>−' + esc(fmtMoney(lastOrder && checkoutStep === 'confirmation' ? lastOrder.discount : s.discount)) + '</span></div>' : '') +
+        '<div class="vsl-totals-row grand"><span>Total</span><span>' + esc(fmtMoney(lastOrder && checkoutStep === 'confirmation' ? lastOrder.total : s.total)) + '</span></div></div>';
+
+      var mainHtml = '';
+      if (checkoutStep === 'shipping') {
+        mainHtml = '<form data-vsl-shipping-form="true" novalidate>' +
+          '<h3 style="margin:0 0 12px">1. Contact & Shipping</h3>' +
+          '<div class="vsl-field-grid">' +
+          '<div class="vsl-field"><label for="vsl-ship-name">Full Name *</label><input id="vsl-ship-name" name="customerName" value="' + esc(customer.customerName) + '" placeholder="Claire Laurent" required /></div>' +
+          '<div class="vsl-field"><label for="vsl-ship-email">Receipt Email *</label><input id="vsl-ship-email" type="email" name="customerEmail" value="' + esc(customer.customerEmail) + '" placeholder="claire@studio.example" required /></div>' +
+          '</div>' +
+          '<div class="vsl-field"><label for="vsl-ship-addr">Street Address *</label><input id="vsl-ship-addr" name="shippingAddress" value="' + esc(customer.shippingAddress) + '" placeholder="42 Rue de Rivoli" required /></div>' +
+          '<div class="vsl-field-grid">' +
+          '<div class="vsl-field"><label for="vsl-ship-city">City *</label><input id="vsl-ship-city" name="city" value="' + esc(customer.city) + '" placeholder="Paris" required /></div>' +
+          '<div class="vsl-field"><label for="vsl-ship-zip">Postal Code *</label><input id="vsl-ship-zip" name="postalCode" value="' + esc(customer.postalCode) + '" placeholder="75001" required /></div>' +
+          '</div>' +
+          '<div class="vsl-field"><label for="vsl-ship-country">Country *</label><input id="vsl-ship-country" name="country" value="' + esc(customer.country) + '" placeholder="France" required /></div>' +
+          (checkoutError ? '<div class="vsl-field-err" style="margin:8px 0">' + esc(checkoutError) + '</div>' : '') +
+          '<div class="vsl-modal-actions"><button type="button" class="vsl-btn-secondary" data-vsl-close-checkout="true">Back to Store</button><button type="submit" class="vsl-add-btn" style="flex:0 1 auto;padding:10px 20px">Continue to Payment →</button></div>' +
+          '</form>';
+      } else if (checkoutStep === 'payment') {
+        var gwButtons = storeData.gateways.map(function(g){
+          return '<button type="button" class="vsl-gw-card' + (selectedGateway === g.id ? ' active' : '') + '" data-vsl-select-gw="' + esc(g.id) + '"><strong>' + esc(g.label) + '</strong><small>' + esc(g.subtitle) + '</small></button>';
+        }).join('');
+        var gwPanel = '';
+        if (selectedGateway === 'stripe') {
+          gwPanel = '<div class="vsl-gw-panel"><div class="vsl-field"><label for="vsl-pay-holder">Name on Card *</label><input id="vsl-pay-holder" name="cardholderName" value="' + esc(payFields.cardholderName || customer.customerName) + '" placeholder="Claire Laurent" /></div><div class="vsl-field"><label for="vsl-pay-num">Card Number *</label><input id="vsl-pay-num" name="cardNumber" inputmode="numeric" value="' + esc(payFields.cardNumber) + '" placeholder="4242 4242 4242 4242" /></div><div class="vsl-field-grid"><div class="vsl-field"><label for="vsl-pay-exp">Expiry (MM/YY) *</label><input id="vsl-pay-exp" name="cardExpiry" inputmode="numeric" value="' + esc(payFields.cardExpiry) + '" placeholder="12/29" /></div><div class="vsl-field"><label for="vsl-pay-cvc">CVC *</label><input id="vsl-pay-cvc" name="cardCvc" type="password" inputmode="numeric" maxlength="4" value="' + esc(payFields.cardCvc) + '" placeholder="424" /></div></div></div>';
+        } else if (selectedGateway === 'paypal') {
+          gwPanel = '<div class="vsl-gw-panel"><div class="vsl-field"><label for="vsl-pay-pp">PayPal Account Email *</label><input id="vsl-pay-pp" name="paypalEmail" type="email" value="' + esc(payFields.paypalEmail || customer.customerEmail) + '" placeholder="buyer@paypal.example" /></div></div>';
+        } else if (selectedGateway === 'sepaBank') {
+          gwPanel = '<div class="vsl-gw-panel"><div class="vsl-field"><label for="vsl-pay-iban">SEPA IBAN *</label><input id="vsl-pay-iban" name="sepaIban" value="' + esc(payFields.sepaIban) + '" placeholder="DE89 3704 0044 0532 0130 00" /></div></div>';
+        } else {
+          gwPanel = '<div class="vsl-gw-panel"><p style="margin:0;font-size:.84rem">Authorize <strong>' + esc(fmtMoney(s.total)) + '</strong> instantly for ' + esc(customer.customerEmail) + '.</p></div>';
+        }
+        mainHtml = '<form data-vsl-payment-form="true" novalidate>' +
+          '<h3 style="margin:0 0 12px">2. Payment Method</h3>' +
+          '<div class="vsl-gw-grid">' + gwButtons + '</div>' +
+          gwPanel +
+          (checkoutError ? '<div class="vsl-field-err" style="margin:8px 0">' + esc(checkoutError) + '</div>' : '') +
+          '<p class="meta" style="margin:0 0 10px">Raw card numbers and CVCs are validated locally and never stored on the server.</p>' +
+          '<div class="vsl-modal-actions"><button type="button" class="vsl-btn-secondary" data-vsl-back-shipping="true">← Edit Shipping</button><button type="submit" class="vsl-add-btn" style="flex:0 1 auto;padding:10px 20px;background:#059669"' + (submitting ? ' disabled' : '') + '>' + (submitting ? 'Authorizing...' : 'Pay ' + esc(fmtMoney(s.total)) + ' Now') + '</button></div>' +
+          '</form>';
+      } else if (checkoutStep === 'confirmation' && lastOrder) {
+        mainHtml = '<div><div class="vsl-receipt-box"><h3 style="margin:0 0 6px;color:#059669">Payment Confirmed ✓</h3><p style="margin:0;font-size:.88rem">Order <strong>' + esc(lastOrder.id) + '</strong> has been paid via <strong>' + esc(lastOrder.gateway) + '</strong>.</p></div>' +
+          '<p style="font-size:.86rem;margin:0 0 6px"><strong>Payment Reference:</strong> <code>' + esc(lastOrder.paymentReference || lastOrder.id) + '</code></p>' +
+          '<p style="font-size:.86rem;margin:0 0 6px"><strong>Receipt sent to:</strong> ' + esc(lastOrder.customerName) + ' (' + esc(lastOrder.customerEmail) + ')</p>' +
+          (lastOrder.shippingAddress ? '<p style="font-size:.86rem;margin:0 0 14px"><strong>Shipping to:</strong> ' + esc(lastOrder.shippingAddress) + '</p>' : '') +
+          '<button type="button" class="vsl-add-btn" data-vsl-close-checkout="true">Continue Shopping</button></div>';
+      }
+
+      checkoutHost.innerHTML =
+        '<div class="vsl-modal-head"><strong>Secure Store Checkout</strong><button type="button" class="vsl-icon-close" data-vsl-close-checkout="true" aria-label="Close checkout">×</button></div>' +
+        '<div class="vsl-steps">' +
+        '<span class="vsl-step ' + (checkoutStep === 'shipping' ? 'active' : 'done') + '">1. Shipping</span>' +
+        '<span class="vsl-step ' + (checkoutStep === 'payment' ? 'active' : checkoutStep === 'confirmation' ? 'done' : '') + '">2. Payment</span>' +
+        '<span class="vsl-step ' + (checkoutStep === 'confirmation' ? 'active' : '') + '">3. Receipt</span>' +
+        '</div>' +
+        '<div class="vsl-modal-body"><div>' + mainHtml + '</div>' + summaryHtml + '</div>';
+
+      checkoutHost.querySelectorAll('[data-vsl-close-checkout]').forEach(function(b){
+        b.addEventListener('click', function(){
+          if (checkoutBackdrop) checkoutBackdrop.classList.remove('open');
+        });
+      });
+
+      var shipForm = checkoutHost.querySelector('[data-vsl-shipping-form]');
+      if (shipForm) {
+        shipForm.addEventListener('submit', function(e){
+          e.preventDefault();
+          var fd = new FormData(shipForm);
+          customer.customerName = String(fd.get('customerName') || '').trim();
+          customer.customerEmail = String(fd.get('customerEmail') || '').trim();
+          customer.shippingAddress = String(fd.get('shippingAddress') || '').trim();
+          customer.city = String(fd.get('city') || '').trim();
+          customer.postalCode = String(fd.get('postalCode') || '').trim();
+          customer.country = String(fd.get('country') || '').trim();
+          if (customer.customerName.length < 2) { checkoutError = 'Please enter your full name.'; renderCheckoutModal(); return; }
+          if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(customer.customerEmail)) { checkoutError = 'Please enter a valid receipt email address.'; renderCheckoutModal(); return; }
+          if (customer.shippingAddress.length < 4 || !customer.city || !customer.postalCode || !customer.country) { checkoutError = 'Please complete all shipping address fields.'; renderCheckoutModal(); return; }
+          checkoutError = '';
+          checkoutStep = 'payment';
+          renderCheckoutModal();
+        });
+      }
+
+      checkoutHost.querySelectorAll('[data-vsl-select-gw]').forEach(function(b){
+        b.addEventListener('click', function(){
+          selectedGateway = b.getAttribute('data-vsl-select-gw') || 'stripe';
+          checkoutError = '';
+          renderCheckoutModal();
+        });
+      });
+
+      var backBtn = checkoutHost.querySelector('[data-vsl-back-shipping]');
+      if (backBtn) {
+        backBtn.addEventListener('click', function(){ checkoutStep = 'shipping'; checkoutError = ''; renderCheckoutModal(); });
+      }
+
+      var cardNumInput = checkoutHost.querySelector('#vsl-pay-num');
+      if (cardNumInput) {
+        cardNumInput.addEventListener('input', function(){
+          var d = cardNumInput.value.replace(/\\D/g, '').slice(0, 19);
+          cardNumInput.value = d.replace(/(\\d{4})(?=\\d)/g, '$1 ');
+        });
+      }
+      var expInput = checkoutHost.querySelector('#vsl-pay-exp');
+      if (expInput) {
+        expInput.addEventListener('input', function(){
+          var d = expInput.value.replace(/\\D/g, '').slice(0, 4);
+          expInput.value = d.length <= 2 ? d : d.slice(0, 2) + '/' + d.slice(2);
+        });
+      }
+
+      var payForm = checkoutHost.querySelector('[data-vsl-payment-form]');
+      if (payForm) {
+        payForm.addEventListener('submit', function(e){
+          e.preventDefault();
+          var fd = new FormData(payForm);
+          payFields.cardholderName = String(fd.get('cardholderName') || '').trim();
+          payFields.cardNumber = String(fd.get('cardNumber') || '').trim();
+          payFields.cardExpiry = String(fd.get('cardExpiry') || '').trim();
+          payFields.cardCvc = String(fd.get('cardCvc') || '').trim();
+          payFields.paypalEmail = String(fd.get('paypalEmail') || '').trim();
+          payFields.sepaIban = String(fd.get('sepaIban') || '').trim().toUpperCase();
+
+          var methodDetail = selectedGateway;
+          if (selectedGateway === 'stripe') {
+            if (!payFields.cardholderName) { checkoutError = 'Cardholder name is required.'; renderCheckoutModal(); return; }
+            if (!luhnOk(payFields.cardNumber)) { checkoutError = 'Enter a valid card number.'; renderCheckoutModal(); return; }
+            if (!expiryOk(payFields.cardExpiry)) { checkoutError = 'Enter a valid future expiry (MM/YY).'; renderCheckoutModal(); return; }
+            if (!/^\\d{3,4}$/.test(payFields.cardCvc)) { checkoutError = 'Enter a 3 or 4 digit CVC.'; renderCheckoutModal(); return; }
+            var digits = payFields.cardNumber.replace(/\\D/g, '');
+            methodDetail = (digits[0] === '4' ? 'Visa' : 'Card') + ' •••• ' + digits.slice(-4);
+          } else if (selectedGateway === 'paypal') {
+            if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payFields.paypalEmail)) { checkoutError = 'Enter a valid PayPal email.'; renderCheckoutModal(); return; }
+            methodDetail = 'PayPal (' + payFields.paypalEmail + ')';
+          } else if (selectedGateway === 'sepaBank') {
+            var iban = payFields.sepaIban.replace(/\\s+/g, '');
+            if (!/^[A-Z]{2}\\d{2}[A-Z0-9]{10,28}$/.test(iban)) { checkoutError = 'Enter a valid IBAN.'; renderCheckoutModal(); return; }
+            methodDetail = 'SEPA ' + iban.slice(0, 4) + ' •••• ' + iban.slice(-4);
+          } else {
+            var gwObj = storeData.gateways.find(function(g){ return g.id === selectedGateway; });
+            methodDetail = gwObj ? gwObj.label : selectedGateway;
+          }
+
+          submitting = true;
+          checkoutError = '';
+          renderCheckoutModal();
+
+          var addr = [customer.shippingAddress, customer.city, customer.postalCode, customer.country].filter(Boolean).join(', ');
+          var payload = {
+            items: cart.map(function(c){ return { productId: c.productId, size: c.size, option: c.option, quantity: c.quantity }; }),
+            couponCode: s.applied ? s.applied.code : '',
+            customerName: customer.customerName,
+            customerEmail: customer.customerEmail,
+            shippingAddress: addr,
+            gatewayId: selectedGateway,
+            paymentMethodDetail: methodDetail,
+            source: 'public-store'
+          };
+
+          function finishOrder(ord){
+            lastOrder = ord;
+            cart.forEach(function(item){
+              var pr = storeData.products.find(function(x){ return x.id === item.productId; });
+              if (pr) pr.stock = Math.max(0, pr.stock - item.quantity);
+            });
+            cart = [];
+            couponCode = '';
+            submitting = false;
+            checkoutStep = 'confirmation';
+            renderCartDrawer();
+            renderCheckoutModal();
+          }
+
+          fetch('/api/store/checkout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(payload)
+          }).then(function(r){
+            return r.json().then(function(d){ return { ok: r.ok, status: r.status, data: d }; });
+          }).then(function(res){
+            if (res.ok && res.data && res.data.order) {
+              finishOrder(res.data.order);
+            } else if (res.status >= 400 && res.status < 500 && res.data && res.data.error) {
+              submitting = false;
+              checkoutError = res.data.error;
+              renderCheckoutModal();
+            } else {
+              throw new Error('offline');
+            }
+          }).catch(function(){
+            // Graceful offline static export fallback when hosted without Node server
+            var gwObj = storeData.gateways.find(function(g){ return g.id === selectedGateway; });
+            finishOrder({
+              id: 'VSL-' + Date.now().toString(36).toUpperCase().slice(-5),
+              paymentReference: 'PAY-' + selectedGateway.slice(0, 3).toUpperCase() + '-' + Math.floor(100000 + Math.random() * 899999),
+              customerName: customer.customerName,
+              customerEmail: customer.customerEmail,
+              shippingAddress: addr,
+              gateway: gwObj ? gwObj.label : selectedGateway,
+              subtotal: s.subtotal,
+              discount: s.discount,
+              total: s.total,
+              items: cart.map(function(c){
+                var p = storeData.products.find(function(x){ return x.id === c.productId; });
+                return { productId: c.productId, title: p ? p.title : c.productId, size: c.size, option: c.option, quantity: c.quantity, unitPrice: p ? p.price : 0 };
+              })
+            });
+          });
+        });
+      }
+    }
+
+    function wireProductCards(){
+      document.querySelectorAll('[data-vsl-product-card]').forEach(function(card){
+        var pid = card.getAttribute('data-product-id');
+        var qtyEl = card.querySelector('[data-vsl-card-qty]');
+        var getQty = function(){ return Math.max(1, Number(qtyEl ? qtyEl.textContent : 1) || 1); };
+        var setQty = function(v){ if (qtyEl) qtyEl.textContent = String(Math.max(1, v)); };
+
+        card.querySelectorAll('[data-vsl-size-btn]').forEach(function(btn){
+          btn.addEventListener('click', function(){
+            card.querySelectorAll('[data-vsl-size-btn]').forEach(function(b){ b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
+            btn.classList.add('active');
+            btn.setAttribute('aria-pressed', 'true');
+            card.setAttribute('data-selected-size', btn.getAttribute('data-vsl-size-btn') || '');
+          });
+        });
+
+        card.querySelectorAll('[data-vsl-option-btn]').forEach(function(btn){
+          btn.addEventListener('click', function(){
+            card.querySelectorAll('[data-vsl-option-btn]').forEach(function(b){ b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
+            btn.classList.add('active');
+            btn.setAttribute('aria-pressed', 'true');
+            card.setAttribute('data-selected-option', btn.getAttribute('data-vsl-option-btn') || '');
+          });
+        });
+
+        var decBtn = card.querySelector('[data-vsl-card-qty-dec]');
+        var incBtn = card.querySelector('[data-vsl-card-qty-inc]');
+        if (decBtn) decBtn.addEventListener('click', function(){ setQty(getQty() - 1); });
+        if (incBtn) incBtn.addEventListener('click', function(){
+          var prod = storeData.products.find(function(p){ return p.id === pid; });
+          var max = prod ? Math.max(1, prod.stock - inCartQty(prod.id)) : 10;
+          setQty(Math.min(max, getQty() + 1));
+        });
+
+        var addBtn = card.querySelector('[data-vsl-add-to-cart]');
+        if (addBtn) {
+          addBtn.addEventListener('click', function(){
+            var prod = storeData.products.find(function(p){ return p.id === pid; });
+            if (!prod || prod.stock <= 0) return;
+            var avail = Math.max(0, prod.stock - inCartQty(prod.id));
+            if (avail <= 0) return;
+            var size = card.getAttribute('data-selected-size') || (prod.sizes && prod.sizes[0]) || '';
+            var opt = card.getAttribute('data-selected-option') || (prod.options && prod.options[0]) || '';
+            var qty = Math.min(avail, getQty());
+            var existing = cart.find(function(c){ return c.productId === prod.id && c.size === size && c.option === opt; });
+            if (existing) existing.quantity += qty;
+            else cart.push({ productId: prod.id, size: size, option: opt, quantity: qty });
+            setQty(1);
+            addBtn.classList.add('added');
+            addBtn.textContent = 'Added to Cart ✓';
+            setTimeout(function(){ addBtn.classList.remove('added'); syncProductCardStock(); }, 1200);
+            renderCartDrawer();
+          });
+        }
+      });
+
+      document.querySelectorAll('[data-vsl-open-cart]').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          renderCartDrawer();
+          if (cartBackdrop) cartBackdrop.classList.add('open');
+        });
+      });
+      document.querySelectorAll('[data-vsl-close-cart]').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          if (cartBackdrop) cartBackdrop.classList.remove('open');
+        });
+      });
+      if (cartBackdrop) {
+        cartBackdrop.addEventListener('click', function(e){
+          if (e.target === cartBackdrop) cartBackdrop.classList.remove('open');
+        });
+      }
+    }
+
+    fetch(depth + 'store-data.json')
+      .then(function(r){ return r.json(); })
+      .then(function(data){ storeData = data; wireProductCards(); renderCartDrawer(); })
+      .catch(function(){ wireProductCards(); renderCartDrawer(); });
+  }
 })();`;
 }
 
@@ -862,21 +1405,94 @@ export async function buildStaticSiteZip(
     );
   }
 
-  // Static Store Page
-  const productCards = state.products
-    .filter((p) => p.active)
-    .map(
-      (prod) => `<div class="card">${prod.image ? `<img src="${escapeHtml(mapAssetUrl(prod.image))}" alt="${escapeHtml(prod.title)}" />` : ''}<div class="card-body"><span class="meta">${escapeHtml(prod.sizes.join(' / '))}</span><h3 style="margin:0">${escapeHtml(prod.title)}</h3><p style="margin:0;font-size:.9rem;opacity:.8">${escapeHtml(prod.description)}</p><div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:12px"><strong>$${prod.price.toFixed(2)} ${escapeHtml(prod.currency)}</strong><span class="meta">${prod.stock} in stock</span></div></div></div>`
-    )
+  // Interactive Store Data (safe public catalog, coupons, enabled gateway labels — zero secrets)
+  const activeProducts = state.products.filter((p) => p.active);
+  const storePublicData = {
+    products: activeProducts.map((p) => ({
+      id: p.id,
+      title: p.title,
+      slug: p.slug,
+      price: p.price,
+      currency: p.currency,
+      sizes: p.sizes,
+      options: p.options,
+      stock: p.stock,
+      image: mapAssetUrl(p.image),
+    })),
+    coupons: state.coupons
+      .filter((c) => c.active)
+      .map((c) => ({
+        id: c.id,
+        code: c.code,
+        discountType: c.discountType,
+        value: c.value,
+        minSubtotal: c.minSubtotal,
+        active: c.active,
+      })),
+    gateways: getEnabledGatewayList(state.paymentGateways),
+  };
+  addText('store-data.json', JSON.stringify(storePublicData, null, 2));
+
+  // Interactive Store Page with Variant Selection, Shopping Cart Drawer & 3-Step Payment Modal
+  const productCards = activeProducts
+    .map((prod) => {
+      const defaultSize = prod.sizes[0] || '';
+      const defaultOption = prod.options[0] || '';
+      const sizeChips = prod.sizes.length
+        ? `<div class="vsl-variant-label">Format / Size</div><div class="vsl-variant-row" role="group" aria-label="Select size for ${escapeHtml(prod.title)}">${prod.sizes
+            .map(
+              (s, i) =>
+                `<button type="button" class="vsl-variant-chip${i === 0 ? ' active' : ''}" data-vsl-size-btn="${escapeHtml(s)}" aria-pressed="${i === 0 ? 'true' : 'false'}">${escapeHtml(s)}</button>`
+            )
+            .join('')}</div>`
+        : '';
+      const optionChips = prod.options.length
+        ? `<div class="vsl-variant-label">Edition Option</div><div class="vsl-variant-row" role="group" aria-label="Select option for ${escapeHtml(prod.title)}">${prod.options
+            .map(
+              (o, i) =>
+                `<button type="button" class="vsl-variant-chip${i === 0 ? ' active' : ''}" data-vsl-option-btn="${escapeHtml(o)}" aria-pressed="${i === 0 ? 'true' : 'false'}">${escapeHtml(o)}</button>`
+            )
+            .join('')}</div>`
+        : '';
+
+      return `<article class="card vsl-product-card" data-vsl-product-card="true" data-product-id="${escapeHtml(prod.id)}" data-selected-size="${escapeHtml(defaultSize)}" data-selected-option="${escapeHtml(defaultOption)}">${prod.image ? `<img src="${escapeHtml(mapAssetUrl(prod.image))}" alt="${escapeHtml(prod.title)}" />` : ''}<span class="vsl-stock-pill" data-vsl-stock-pill="true">${prod.stock > 0 ? `${prod.stock} in stock` : 'Out of stock'}</span><div class="card-body"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><h3 style="margin:0">${escapeHtml(prod.title)}</h3><strong style="white-space:nowrap">$${prod.price.toFixed(2)} ${escapeHtml(prod.currency)}</strong></div><p style="margin:0;font-size:.9rem;opacity:.8">${escapeHtml(prod.description)}</p>${sizeChips}${optionChips}<div class="vsl-product-actions" style="margin-top:auto"><div class="vsl-qty-stepper"><button type="button" data-vsl-card-qty-dec="true" aria-label="Decrease quantity for ${escapeHtml(prod.title)}">−</button><span data-vsl-card-qty="true">1</span><button type="button" data-vsl-card-qty-inc="true" aria-label="Increase quantity for ${escapeHtml(prod.title)}">+</button></div><button type="button" class="vsl-add-btn" data-vsl-add-to-cart="true" aria-label="Add ${escapeHtml(prod.title)} to cart"${prod.stock <= 0 ? ' disabled' : ''}>${prod.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}</button></div></div></article>`;
+    })
     .join('');
+
+  const storeBodyHtml = `<section data-vsl-store-root="true">
+    <div class="vsl-store-header">
+      <div>
+        <h1>Studio Store</h1>
+        <p class="meta" style="margin:0">Select your preferred format and edition, add items to your cart, and check out securely.</p>
+      </div>
+      <button type="button" class="vsl-cart-trigger" data-vsl-open-cart="true" aria-label="Open shopping cart">
+        <span>Shopping Cart</span>
+        <span class="vsl-cart-badge" data-vsl-cart-count="true">0</span>
+      </button>
+    </div>
+    <div class="grid">${productCards}</div>
+    <div class="vsl-cart-backdrop" data-vsl-cart-backdrop="true" role="dialog" aria-modal="true" aria-label="Shopping Cart">
+      <aside class="vsl-cart-drawer">
+        <div class="vsl-drawer-head">
+          <strong>Shopping Cart (<span data-vsl-cart-count="true">0</span>)</strong>
+          <button type="button" class="vsl-icon-close" data-vsl-close-cart="true" aria-label="Close shopping cart">×</button>
+        </div>
+        <div class="vsl-drawer-body" data-vsl-cart-body="true"></div>
+        <div class="vsl-drawer-foot" data-vsl-cart-foot="true"></div>
+      </aside>
+    </div>
+    <div class="vsl-checkout-backdrop" data-vsl-checkout-backdrop="true" role="dialog" aria-modal="true" aria-label="Store Checkout and Payment">
+      <div class="vsl-checkout-modal" data-vsl-checkout-host="true"></div>
+    </div>
+  </section>`;
 
   addText(
     'store.html',
     buildHtmlDocument(
       state,
       `Store — ${state.siteSettings.siteName}`,
-      'Print monographs, portfolios, and editions.',
-      `<h1>Studio Store</h1><div class="grid">${productCards}</div>`
+      'Print monographs, portfolios, and editions with shopping cart and multi-gateway checkout.',
+      storeBodyHtml
     )
   );
 

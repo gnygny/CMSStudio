@@ -35,6 +35,7 @@ import type {
   PluginItem,
   PostEntry,
   StoreCoupon,
+  StoreOrder,
   StoreProduct,
   TagItem,
   ThemeConfig,
@@ -42,6 +43,12 @@ import type {
   UserGroup,
 } from './src/types/cms';
 import { slugify } from './src/utils/blueprints';
+import {
+  calculateCartSummary,
+  getEnabledGatewayList,
+  type CartItem,
+  type PaymentGatewayId,
+} from './src/utils/store';
 
 interface ActiveSession {
   token: string;
@@ -233,6 +240,162 @@ async function startServer() {
     } catch {
       res.status(400).json({ error: 'Invalid file path' });
     }
+  });
+
+  // Authoritative Store Checkout & Payment Processing (used by Admin Storefront & Public Store)
+  app.post('/api/store/checkout', async (req, res) => {
+    const body = req.body ?? {};
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const customerName = String(body.customerName || '').trim().slice(0, 120);
+    const customerEmail = String(body.customerEmail || '').trim().slice(0, 160);
+    const shippingAddress = String(body.shippingAddress || '').trim().slice(0, 260);
+    const couponCode = String(body.couponCode || '').trim().slice(0, 48);
+    const gatewayId = String(body.gatewayId || 'stripe').trim() as PaymentGatewayId;
+    const paymentMethodDetail = String(body.paymentMethodDetail || '')
+      .replace(/[^\w\s•·().@-]/g, '')
+      .trim()
+      .slice(0, 80);
+    const source: 'admin-storefront' | 'public-store' =
+      body.source === 'public-store' ? 'public-store' : 'admin-storefront';
+
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: 'Your cart is empty. Add at least one item before checking out.' });
+      return;
+    }
+    if (customerName.length < 2) {
+      res.status(400).json({ error: 'Customer full name is required.' });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+      res.status(400).json({ error: 'A valid receipt email address is required.' });
+      return;
+    }
+
+    const currentState = store.getState();
+    const enabledGateways = getEnabledGatewayList(currentState.paymentGateways);
+    const chosenGateway = enabledGateways.find((g) => g.id === gatewayId);
+    if (!chosenGateway) {
+      res.status(400).json({ error: 'Selected payment gateway is not enabled.' });
+      return;
+    }
+
+    // Validate items & stock against authoritative server product catalog
+    const requestedQtyByProduct = new Map<string, number>();
+    const normalizedCart: CartItem[] = [];
+    for (const raw of rawItems) {
+      const productId = String(raw?.productId || '');
+      const quantity = Math.floor(Number(raw?.quantity || 0));
+      const size = String(raw?.size || '').trim().slice(0, 60);
+      const option = String(raw?.option || '').trim().slice(0, 60);
+      const product = currentState.products.find((p) => p.id === productId && p.active);
+      if (!product) {
+        res.status(400).json({ error: 'One or more products in your cart are unavailable.' });
+        return;
+      }
+      if (!Number.isFinite(quantity) || quantity < 1 || quantity > 99) {
+        res.status(400).json({ error: `Invalid quantity for "${product.title}".` });
+        return;
+      }
+      const nextTotalQty = (requestedQtyByProduct.get(product.id) || 0) + quantity;
+      if (nextTotalQty > product.stock) {
+        res.status(409).json({
+          error:
+            product.stock === 0
+              ? `"${product.title}" is currently out of stock.`
+              : `Only ${product.stock} unit(s) of "${product.title}" left in stock.`,
+        });
+        return;
+      }
+      requestedQtyByProduct.set(product.id, nextTotalQty);
+      normalizedCart.push({ productId: product.id, size, option, quantity });
+    }
+
+    const summary = calculateCartSummary(
+      normalizedCart,
+      currentState.products,
+      currentState.coupons,
+      couponCode
+    );
+    if (couponCode && summary.couponError) {
+      res.status(400).json({ error: summary.couponError });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const orderId = `VSL-${Date.now().toString(36).toUpperCase().slice(-5)}-${crypto
+      .randomBytes(2)
+      .toString('hex')
+      .toUpperCase()}`;
+    const paymentReference = `PAY-${gatewayId.slice(0, 3).toUpperCase()}-${crypto
+      .randomBytes(4)
+      .toString('hex')
+      .toUpperCase()}`;
+
+    const currency =
+      currentState.products.find((p) => p.id === normalizedCart[0].productId)?.currency || 'USD';
+
+    const order: StoreOrder = {
+      id: orderId,
+      createdAt: now,
+      customerName,
+      customerEmail,
+      shippingAddress: shippingAddress || undefined,
+      items: normalizedCart.map((c) => {
+        const prod = currentState.products.find((p) => p.id === c.productId)!;
+        return {
+          productId: c.productId,
+          title: prod.title,
+          size: c.size || undefined,
+          option: c.option || undefined,
+          quantity: c.quantity,
+          unitPrice: prod.price,
+        };
+      }),
+      subtotal: summary.subtotal,
+      couponCode: summary.appliedCoupon?.code,
+      discount: summary.discount,
+      total: summary.total,
+      currency,
+      gateway: chosenGateway.label,
+      paymentMethodDetail: paymentMethodDetail || chosenGateway.label,
+      paymentReference,
+      source,
+      status: 'paid',
+    };
+
+    const nextState = store.updateState((s) => {
+      s.orders.unshift(order);
+      for (const [prodId, qty] of requestedQtyByProduct.entries()) {
+        const found = s.products.find((p) => p.id === prodId);
+        if (found) {
+          found.stock = Math.max(0, found.stock - qty);
+        }
+      }
+    });
+
+    if (fs.existsSync(store.dirs.publicBuild)) {
+      try {
+        await buildStaticSiteZip(nextState, store.dirs.publicBuild);
+      } catch {
+        // Non-fatal: order is already committed to encrypted vault
+      }
+    }
+
+    auditLog.recordEvent({
+      category: 'content',
+      severity: 'info',
+      actor: source === 'public-store' ? 'storefront-customer' : 'admin',
+      action: 'store.order_paid',
+      detail: `Order ${order.id} paid via ${order.gateway} (${order.currency} ${order.total.toFixed(2)}, ${summary.itemCount} item${summary.itemCount === 1 ? '' : 's'}).`,
+    });
+
+    const token = getBearerToken(req);
+    const hasAdminSession = Boolean(token && sessions.get(token) && !sessions.get(token)!.locked);
+    res.status(201).json({
+      ok: true,
+      order,
+      ...(hasAdminSession ? { state: nextState } : {}),
+    });
   });
 
   // Auth status (safe public info: whether first-run admin vault claim is required)
@@ -1200,10 +1363,12 @@ async function startServer() {
     const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
     const styleOutdated =
       !fs.existsSync(stylePath) ||
-      !fs.readFileSync(stylePath, 'utf8').includes('.vsl-post-card');
+      !fs.readFileSync(stylePath, 'utf8').includes('.vsl-cart-drawer');
     const needsBuild =
       !fs.existsSync(path.join(store.dirs.publicBuild, 'index.html')) ||
       !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
+      !fs.existsSync(path.join(store.dirs.publicBuild, 'store.html')) ||
+      !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
       !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'site-fx.js')) ||
       styleOutdated;
     if (needsBuild) {
