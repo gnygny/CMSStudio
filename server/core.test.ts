@@ -596,6 +596,15 @@ test('GitHub Actions cross-platform workflow avoids startup_failure expression t
     !wf.includes("cache: 'npm'"),
     'Workflow must not require package-lock.json cache when npm lockfile is absent'
   );
+  assert.ok(
+    !wf.includes('actions/upload-artifact'),
+    'Workflow must upload directly to GitHub Releases instead of Actions Artifacts to avoid storage quota failures'
+  );
+  assert.ok(wf.includes('gh release upload'));
+  assert.ok(
+    wf.includes('GH_REPO: ${{ github.repository }}'),
+    'Workflow must pass GH_REPO so gh release commands work without requiring a local git checkout'
+  );
   assert.ok(wf.includes('ubuntu-latest') && wf.includes('macos-latest') && wf.includes('windows-latest'));
   assert.ok(wf.includes('assembleDebug'));
 });
