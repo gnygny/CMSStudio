@@ -7,8 +7,9 @@
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
+    "build:exe": "node scripts/build-executable.mjs",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js release release-android",
+    "clean": "rm -rf dist server.js build-sea release release-android",
     "lint": "tsc --noEmit",
     "test": "tsx --test server/core.test.ts"
   },

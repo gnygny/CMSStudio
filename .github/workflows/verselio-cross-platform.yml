@@ -1,4 +1,4 @@
-name: Verselio Cross-Platform Build (Windows, macOS, Linux & Android)
+name: Verselio Cross-Platform Executables (Windows, macOS, Linux & Android)
 
 on:
   push:
@@ -13,6 +13,11 @@ on:
       - master
   workflow_dispatch:
     inputs:
+      release_version:
+        description: 'Optional version tag to create/publish executables for (e.g. 1.2.0 — leave blank for latest-build)'
+        required: false
+        default: ''
+        type: string
       android_server_url:
         description: 'Optional hosted Verselio backend URL for Android APK (leave blank for bundled offline web shell)'
         required: false
@@ -28,47 +33,83 @@ concurrency:
 
 jobs:
   prepare-release:
-    name: Prepare Cross-Platform Release Target
+    name: Prepare Versioned Release Target
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.meta.outputs.publish }}
       tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
 
     steps:
-      - name: Determine release target (GitHub Releases — zero Actions artifact quota)
+      - name: Checkout repository (read version metadata)
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            package.json
+
+      - name: Resolve version & GitHub Release target (zero Actions artifact quota)
         id: meta
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          INPUT_RELEASE_VERSION: ${{ github.event.inputs.release_version || '' }}
         run: |
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "tag=" >> "$GITHUB_OUTPUT"
-            echo "Pull request build: verifying Windows, macOS, Linux & Android without publishing release assets."
-            exit 0
-          fi
+          PKG_VERSION=$(node -e 'const p = JSON.parse(require("fs").readFileSync("package.json", "utf8")); console.log(p.version && p.version !== "0.0.0" ? p.version : "1.0.0");')
+          CLEAN_INPUT=$(printf '%s' "${INPUT_RELEASE_VERSION}" | tr -cd '0-9A-Za-z._-' | sed 's/^[vV]//')
 
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
-            if ! gh release view "$TAG" >/dev/null 2>&1; then
-              gh release create "$TAG" --title "Verselio ${TAG}" --generate-notes
+            VERSION="${TAG#v}"
+            IS_PRERELEASE="false"
+          elif [ -n "${CLEAN_INPUT}" ]; then
+            VERSION="${CLEAN_INPUT}"
+            TAG="v${VERSION}"
+            IS_PRERELEASE="false"
+          else
+            VERSION="${PKG_VERSION}-build.${GITHUB_RUN_NUMBER}"
+            TAG="latest-build"
+            IS_PRERELEASE="true"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "Pull request build (v${VERSION}): verifying native executables for Windows, macOS, Linux & Android without publishing."
+            exit 0
+          fi
+
+          NOTES=$(printf '%s\n' \
+            "Verselio Flat-File CMS **v${VERSION}** standalone cross-platform executables (commit \`${GITHUB_SHA::7}\`)." \
+            "" \
+            "### Included Native Executables (No Node.js Required)" \
+            "- **Windows (x64):** \`verselio-v${VERSION}-windows-x64.exe\` (direct executable) & \`verselio-v${VERSION}-windows-x64.zip\`" \
+            "- **macOS (Apple Silicon):** \`verselio-v${VERSION}-macos-arm64.dmg\` (\`Verselio.app\` bundle), \`verselio-v${VERSION}-macos-arm64.tar.gz\`, & standalone binary \`verselio-v${VERSION}-macos-arm64\`" \
+            "- **Linux (x64):** \`verselio-v${VERSION}-linux-x64\` (direct ELF binary) & \`verselio-v${VERSION}-linux-x64.tar.gz\` (includes \`.desktop\` launcher)" \
+            "- **Android:** \`verselio-v${VERSION}-android-debug.apk\` (plus signed \`verselio-v${VERSION}-android-release.apk\` when signing secrets are configured)" \
+            "- **Integrity:** SHA-256 checksum files (\`*.sha256\`) for every platform")
+
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release edit "$TAG" --title "Verselio Latest Executables (v${VERSION})" --notes "$NOTES" --prerelease
+            else
+              gh release create "$TAG" --title "Verselio Latest Executables (v${VERSION})" --notes "$NOTES" --prerelease --target "${GITHUB_SHA}"
             fi
           else
-            TAG="latest-build"
-            NOTES="Automated cross-platform build from \`${GITHUB_REF_NAME}\` (commit \`${GITHUB_SHA::7}\`). Includes Windows ZIP, macOS tar.gz, Linux tar.gz, Android APK, and SHA-256 checksums."
             if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release edit "$TAG" --title "Verselio Latest Build" --notes "$NOTES" --prerelease
+              gh release edit "$TAG" --title "Verselio ${TAG}" --notes "$NOTES"
             else
-              gh release create "$TAG" --title "Verselio Latest Build" --notes "$NOTES" --prerelease --target "${GITHUB_SHA}"
+              gh release create "$TAG" --title "Verselio ${TAG}" --notes "$NOTES" --generate-notes --target "${GITHUB_SHA}"
             fi
           fi
 
           echo "publish=true" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Publishing cross-platform packages directly to GitHub Release: ${TAG}"
+          echo "Publishing v${VERSION} executables directly to GitHub Release: ${TAG}"
 
   desktop-matrix:
-    name: Build & Package (${{ matrix.label }})
+    name: Build Native Executable (${{ matrix.label }})
     needs:
       - prepare-release
     runs-on: ${{ matrix.os }}
@@ -79,15 +120,15 @@ jobs:
           - label: Linux x64
             os: ubuntu-latest
             target: linux
-            archive_glob: release/verselio-linux-v*.tar.gz
-          - label: macOS Universal
+            arch: x64
+          - label: macOS arm64
             os: macos-latest
             target: macos
-            archive_glob: release/verselio-macos-v*.tar.gz
+            arch: arm64
           - label: Windows x64
             os: windows-latest
             target: windows
-            archive_glob: release/verselio-windows-v*.zip
+            arch: x64
 
     steps:
       - name: Checkout repository
@@ -98,6 +139,11 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+
+      - name: Setup Bun (Native Executable Compiler)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -111,19 +157,33 @@ jobs:
       - name: Build production web & PWA bundle
         run: npm run build
 
-      - name: Package portable ${{ matrix.label }} release
-        run: node scripts/package-release.mjs ${{ matrix.target }}
+      - name: Build & smoke-test standalone ${{ matrix.label }} executable
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: node scripts/build-executable.mjs ${{ matrix.target }} --smoke-test
 
-      - name: Upload ${{ matrix.label }} package to GitHub Release
+      - name: Upload ${{ matrix.label }} executable & checksums to GitHub Release
         if: needs.prepare-release.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET_PLATFORM: ${{ matrix.target }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
+          shopt -s nullglob
+          FILES=(release/verselio-v${RELEASE_VERSION}-${TARGET_PLATFORM}-${TARGET_ARCH}*)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "Error: No built executable files found matching release/verselio-v${RELEASE_VERSION}-${TARGET_PLATFORM}-${TARGET_ARCH}*"
+            ls -la release/ || true
+            exit 1
+          fi
+          echo "Uploading ${#FILES[@]} file(s) to release ${RELEASE_TAG}: ${FILES[*]}"
           for attempt in 1 2 3; do
-            if gh release upload "$RELEASE_TAG" ${{ matrix.archive_glob }} release/verselio-${{ matrix.target }}-v*.sha256 --clobber; then
+            if gh release upload "$RELEASE_TAG" "${FILES[@]}" --clobber; then
               exit 0
             fi
             echo "Upload attempt ${attempt} failed, retrying in 5s..."
@@ -139,6 +199,7 @@ jobs:
       - desktop-matrix
     env:
       ANDROID_SERVER_URL: ${{ github.event.inputs.android_server_url || '' }}
+      RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
 
     steps:
       - name: Checkout repository
@@ -186,6 +247,22 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Stamp versionName & versionCode in Android Gradle build
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const gradlePath = "android/app/build.gradle";
+            let src = fs.readFileSync(gradlePath, "utf8");
+            const verName = (process.env.RELEASE_VERSION || "1.0.0").replace(/"/g, "");
+            const verCode = Math.max(1, Number(process.env.ANDROID_VERSION_CODE) || 1);
+            src = src.replace(/versionCode\s+\d+/, `versionCode ${verCode}`);
+            src = src.replace(/versionName\s+"[^"]*"/, `versionName "${verName}"`);
+            fs.writeFileSync(gradlePath, src, "utf8");
+            console.log(`Stamped Android APK versionCode=${verCode}, versionName=${verName}`);
+          '
+
       - name: Apply Verselio launcher icons to Android project
         run: |
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
@@ -223,16 +300,16 @@ jobs:
             echo "Skipping signed release APK (ANDROID_KEYSTORE_BASE64 secret not configured)."
           fi
 
-      - name: Collect Android APK artifacts & SHA-256 checksums
+      - name: Collect versioned Android APK executables & SHA-256 checksums
         run: |
           mkdir -p release-android
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-android/verselio-android-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-android/verselio-v${RELEASE_VERSION}-android-debug.apk"
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk release-android/verselio-android-release.apk
+            cp android/app/build/outputs/apk/release/app-release.apk "release-android/verselio-v${RELEASE_VERSION}-android-release.apk"
           fi
-          (cd release-android && sha256sum *.apk > verselio-android.sha256)
+          (cd release-android && sha256sum *.apk > "verselio-v${RELEASE_VERSION}-android.sha256")
 
-      - name: Upload Android APK to GitHub Release
+      - name: Upload versioned Android APK to GitHub Release
         if: needs.prepare-release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}

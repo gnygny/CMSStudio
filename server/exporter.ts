@@ -42,9 +42,14 @@ function safeInlineJson(data: unknown): string {
 function resolveDiskMediaPath(url: string): string | null {
   if (!url) return null;
   if (url.startsWith('/src/assets/images/')) {
-    const candidate = path.resolve(process.cwd(), url.replace(/^\//, ''));
-    if (candidate.startsWith(path.resolve(process.cwd(), 'src', 'assets', 'images')) && fs.existsSync(candidate)) {
-      return candidate;
+    const rel = url.replace(/^\//, '');
+    const roots = [process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter((r): r is string => Boolean(r));
+    for (const root of roots) {
+      const base = path.resolve(root, 'src', 'assets', 'images');
+      const candidate = path.resolve(root, rel);
+      if (candidate.startsWith(base + path.sep) && fs.existsSync(candidate)) {
+        return candidate;
+      }
     }
   }
   if (url.startsWith('/api/media/file/')) {
@@ -56,15 +61,16 @@ function resolveDiskMediaPath(url: string): string | null {
     }
     const fname = path.basename(rawName);
     if (!fname || fname === '.' || fname === '..') return null;
-    const storeMediaDir = path.resolve(process.cwd(), 'verselio-store', 'data', 'media');
-    const storeCandidate = path.resolve(storeMediaDir, fname);
-    if (storeCandidate.startsWith(storeMediaDir + path.sep) && fs.existsSync(storeCandidate)) {
-      return storeCandidate;
-    }
-    const vaultMediaDir = path.resolve(process.cwd(), 'verselio-vault', 'media');
-    const vaultCandidate = path.resolve(vaultMediaDir, fname);
-    if (vaultCandidate.startsWith(vaultMediaDir + path.sep) && fs.existsSync(vaultCandidate)) {
-      return vaultCandidate;
+    const mediaDirs = [
+      process.env.VERSELIO_DATA_DIR ? path.resolve(process.env.VERSELIO_DATA_DIR, 'data', 'media') : '',
+      path.resolve(process.cwd(), 'verselio-store', 'data', 'media'),
+      path.resolve(process.cwd(), 'verselio-vault', 'media'),
+    ].filter(Boolean);
+    for (const dir of mediaDirs) {
+      const candidate = path.resolve(dir, fname);
+      if (candidate.startsWith(dir + path.sep) && fs.existsSync(candidate)) {
+        return candidate;
+      }
     }
   }
   return null;

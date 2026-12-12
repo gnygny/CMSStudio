@@ -1336,3 +1336,24 @@ test('Security PoC Verification: exported CMS code blocks XSS, CSS injection, we
   }
 });
 
+test('GitHub Actions workflow builds & smoke-tests versioned standalone executables for Windows, macOS, Linux, and Android', () => {
+  const wfPath = path.resolve(process.cwd(), '.github', 'workflows', 'verselio-cross-platform.yml');
+  const wf = fs.readFileSync(wfPath, 'utf8');
+  const builderPath = path.resolve(process.cwd(), 'scripts', 'build-executable.mjs');
+  const builder = fs.readFileSync(builderPath, 'utf8');
+
+  assert.ok(wf.includes('release_version:'), 'Workflow dispatch must allow specifying a release version');
+  assert.ok(wf.includes('outputs:\n      publish:') && wf.includes('version: ${{ steps.meta.outputs.version }}'), 'prepare-release must expose resolved version output');
+  assert.ok(wf.includes('oven-sh/setup-bun@v2'), 'Desktop matrix must configure Bun native executable compiler');
+  assert.ok(wf.includes('node scripts/build-executable.mjs ${{ matrix.target }} --smoke-test'), 'Desktop matrix must build and smoke-test native executables');
+  assert.ok(wf.includes('verselio-v${RELEASE_VERSION}-android-debug.apk'), 'Android build must emit versioned APK filename');
+  assert.ok(wf.includes('versionName'), 'Android build must stamp versionName into Gradle config');
+  assert.ok(!wf.includes('<<EOF'), 'Workflow must avoid indented heredoc EOF traps');
+
+  assert.ok(builder.includes("'--compile'"), 'Builder must invoke bun build --compile');
+  assert.ok(builder.includes('--windows-version='), 'Builder must stamp Windows PE version metadata');
+  assert.ok(builder.includes('codesign') && builder.includes('hdiutil'), 'Builder must ad-hoc sign macOS binaries and create DMG bundles');
+  assert.ok(builder.includes('web-assets.zip'), 'Builder must embed frontend assets into the standalone executable');
+});
+
+

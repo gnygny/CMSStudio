@@ -1,9 +1,11 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
+import JSZip from 'jszip';
 import {
   BruteForceGuard,
   hashPassword,
@@ -66,8 +68,108 @@ interface ActiveSession {
   locked: boolean;
 }
 
+interface SeaBuiltinModule {
+  isSea?: () => boolean;
+  getRawAsset?: (key: string) => ArrayBuffer;
+}
+
+function getSeaModule(): SeaBuiltinModule | undefined {
+  try {
+    const getBuiltin = (
+      process as unknown as { getBuiltinModule?: (id: string) => SeaBuiltinModule | undefined }
+    ).getBuiltinModule;
+    return typeof getBuiltin === 'function' ? getBuiltin('node:sea') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const seaMod = getSeaModule();
+const IS_STANDALONE_EXECUTABLE =
+  process.env.VERSELIO_STANDALONE === '1' || Boolean(seaMod?.isSea?.());
+
+function resolveVaultDir(): string {
+  if (process.env.VERSELIO_DATA_DIR) {
+    return path.resolve(process.env.VERSELIO_DATA_DIR);
+  }
+  if (!IS_STANDALONE_EXECUTABLE) {
+    return path.resolve(process.cwd(), 'verselio-store');
+  }
+  const execDir = path.dirname(process.execPath);
+  // Inside a macOS .app bundle or read-only directory, store CMS data in the user's home folder
+  const insideMacApp = execDir.includes('.app/Contents/MacOS');
+  if (!insideMacApp) {
+    try {
+      fs.accessSync(execDir, fs.constants.W_OK);
+      const localStore = path.join(execDir, 'verselio-store');
+      process.env.VERSELIO_DATA_DIR = localStore;
+      return localStore;
+    } catch {
+      // Fall through to home directory
+    }
+  }
+  const homeStore = path.join(os.homedir(), 'VerselioData', 'verselio-store');
+  process.env.VERSELIO_DATA_DIR = homeStore;
+  return homeStore;
+}
+
+async function extractEmbeddedWebAssets(): Promise<string | null> {
+  if (!IS_STANDALONE_EXECUTABLE) return null;
+  let zipBuf: Buffer | null = null;
+  const embeddedPath = process.env.VERSELIO_EMBEDDED_ASSETS_FILE;
+  if (embeddedPath && fs.existsSync(embeddedPath)) {
+    zipBuf = fs.readFileSync(embeddedPath);
+  } else if (seaMod?.getRawAsset) {
+    try {
+      zipBuf = Buffer.from(seaMod.getRawAsset('web-assets.zip'));
+    } catch {
+      zipBuf = null;
+    }
+  }
+  if (!zipBuf) return null;
+
+  const hash = crypto.createHash('sha256').update(zipBuf).digest('hex').slice(0, 12);
+  const targetRoot = path.join(os.tmpdir(), `verselio-runtime-${hash}`);
+  const markerFile = path.join(targetRoot, '.ready');
+
+  if (!fs.existsSync(markerFile)) {
+    fs.mkdirSync(targetRoot, { recursive: true });
+    const zip = await JSZip.loadAsync(zipBuf);
+    const resolvedRoot = path.resolve(targetRoot);
+    for (const [entryName, entry] of Object.entries(zip.files)) {
+      if (entry.dir) continue;
+      const destPath = path.resolve(resolvedRoot, entryName);
+      if (!destPath.startsWith(resolvedRoot + path.sep)) continue;
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      const content = await entry.async('nodebuffer');
+      fs.writeFileSync(destPath, content);
+    }
+    fs.writeFileSync(markerFile, new Date().toISOString(), 'utf8');
+  }
+
+  process.env.VERSELIO_ASSETS_ROOT = targetRoot;
+  return targetRoot;
+}
+
+function openBrowserForStandalone(url: string): void {
+  if (!IS_STANDALONE_EXECUTABLE) return;
+  if (process.env.VERSELIO_NO_BROWSER === '1' || process.env.CI === 'true') return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'darwin') {
+      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch {
+    // Non-fatal if running in a headless desktop environment
+  }
+}
+
 const PORT = Number(process.env.PORT) || 3000;
-const store = new FlatFileCmsStore();
+const vaultRootDir = resolveVaultDir();
+const store = new FlatFileCmsStore(vaultRootDir);
 const bruteForce = new BruteForceGuard();
 const sessions = new Map<string, ActiveSession>();
 const auditLog = new SystemAuditLog(120);
@@ -1586,8 +1688,8 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
 
-  // Vite dev middleware or production dist
-  if (process.env.NODE_ENV !== 'production') {
+  // Vite dev middleware or production / standalone executable dist
+  if (!IS_STANDALONE_EXECUTABLE && process.env.NODE_ENV !== 'production') {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     if (hmrDisabled) {
       // Vite 8 middlewareMode with ws:false still injects /@vite/client targeting port 24678;
@@ -1664,6 +1766,7 @@ export function injectQuery(url, queryToInject) {
       });
     });
 
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -1674,7 +1777,16 @@ export function injectQuery(url, queryToInject) {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(process.cwd(), 'dist');
+    const embeddedRoot = await extractEmbeddedWebAssets();
+    const distPath = embeddedRoot
+      ? path.join(embeddedRoot, 'dist')
+      : path.resolve(process.cwd(), 'dist');
+    const starterImagesDir = embeddedRoot
+      ? path.join(embeddedRoot, 'src', 'assets', 'images')
+      : path.resolve(process.cwd(), 'src', 'assets', 'images');
+    if (fs.existsSync(starterImagesDir)) {
+      app.use('/src/assets/images', express.static(starterImagesDir));
+    }
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
@@ -1682,7 +1794,12 @@ export function injectQuery(url, queryToInject) {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Verselio Flat-File CMS listening on http://localhost:${PORT}`);
+    const url = `http://localhost:${PORT}`;
+    console.log(`Verselio Flat-File CMS listening on ${url}`);
+    if (IS_STANDALONE_EXECUTABLE) {
+      console.log(`Post-Quantum Vault directory: ${vaultRootDir}`);
+      openBrowserForStandalone(url);
+    }
   });
 }
 
