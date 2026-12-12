@@ -1338,9 +1338,9 @@ test('Security PoC Verification: exported CMS code blocks XSS, CSS injection, we
 
 test('GitHub Actions workflow builds & smoke-tests versioned standalone executables for Windows, macOS, Linux, and Android', () => {
   const wfPath = path.resolve(process.cwd(), '.github', 'workflows', 'verselio-cross-platform.yml');
-  const wf = fs.readFileSync(wfPath, 'utf8');
+  const wf = fs.readFileSync(wfPath, 'utf8').replace(/\r\n/g, '\n');
   const builderPath = path.resolve(process.cwd(), 'scripts', 'build-executable.mjs');
-  const builder = fs.readFileSync(builderPath, 'utf8');
+  const builder = fs.readFileSync(builderPath, 'utf8').replace(/\r\n/g, '\n');
 
   assert.ok(wf.includes('release_version:'), 'Workflow dispatch must allow specifying a release version');
   assert.ok(wf.includes('outputs:\n      publish:') && wf.includes('version: ${{ steps.meta.outputs.version }}'), 'prepare-release must expose resolved version output');

@@ -165,11 +165,16 @@ async function runExecutableSmokeTest(execPath) {
     console.log(`Smoke test PASSED: /api/system/health (200 OK) & embedded web UI (200 OK).`);
   } finally {
     child.kill('SIGTERM');
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 400));
     if (child.exitCode === null) {
       child.kill('SIGKILL');
+      await new Promise((r) => setTimeout(r, 300));
     }
-    fs.rmSync(tmpVault, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpVault, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+    } catch {
+      // Ignore transient OS temp-dir lock on Windows runners
+    }
   }
 }
 
