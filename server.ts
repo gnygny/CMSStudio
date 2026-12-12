@@ -182,20 +182,22 @@ function openBrowserForStandalone(url: string): void {
   }
 }
 
-const PORT = Number(process.env.PORT) || 3000;
-const vaultRootDir = resolveVaultDir();
-const store = new FlatFileCmsStore(vaultRootDir);
-const bruteForce = new BruteForceGuard();
-const sessions = new Map<string, ActiveSession>();
-const auditLog = new SystemAuditLog(120);
-const serverStartedAt = Date.now();
-auditLog.recordEvent({
-  category: 'system',
-  severity: 'info',
-  actor: 'server',
-  action: 'vault.initialized',
-  detail: `Verselio Post-Quantum Vault ready (${store.getKeyFingerprint().slice(0, 14)}…).`,
-});
+export interface VerselioServerOptions {
+  port?: number;
+  host?: string;
+  dataDir?: string;
+  assetsRoot?: string;
+  distDir?: string;
+  isDesktopApp?: boolean;
+}
+
+export interface RunningVerselioServer {
+  server: http.Server;
+  port: number;
+  url: string;
+  vaultRootDir: string;
+  close: () => Promise<void>;
+}
 
 function generateWarmDemoWavBuffer(): Buffer {
   // Generates a tiny valid 2.4-second 16-bit PCM WAV chord so Plyr audio works offline with zero external URLs
@@ -285,43 +287,73 @@ function getBearerToken(req: Request): string | null {
   return null;
 }
 
-function requireAuth(permission?: PermissionKey) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const token = getBearerToken(req);
-    if (!token) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
-    const session = sessions.get(token);
-    if (!session) {
-      res.status(401).json({ error: 'Session expired or invalid' });
-      return;
-    }
-    const state = store.getState();
-    const lockMs = Math.max(1, state.securitySettings.inactivityLockMinutes) * 60 * 1000;
-    if (Date.now() - session.lastActivityAt > lockMs) {
-      session.locked = true;
-    }
-    if (session.locked) {
-      res.status(423).json({ error: 'Vault session locked due to inactivity', locked: true });
-      return;
-    }
+export async function startVerselioServer(
+  options: VerselioServerOptions = {}
+): Promise<RunningVerselioServer> {
+  const requestedPort =
+    options.port !== undefined
+      ? options.port
+      : process.env.PORT !== undefined && process.env.PORT !== ''
+        ? Number(process.env.PORT)
+        : 3000;
+  const host = options.host || (options.isDesktopApp ? '127.0.0.1' : '0.0.0.0');
+  if (options.dataDir) {
+    process.env.VERSELIO_DATA_DIR = path.resolve(options.dataDir);
+  }
+  if (options.assetsRoot) {
+    process.env.VERSELIO_ASSETS_ROOT = path.resolve(options.assetsRoot);
+  }
 
-    if (permission) {
-      const group = state.groups.find((g) => g.id === session.groupId);
-      if (!group || !group.permissions[permission]) {
-        res.status(403).json({ error: `Permission denied: ${permission}` });
+  const vaultRootDir = options.dataDir ? path.resolve(options.dataDir) : resolveVaultDir();
+  const store = new FlatFileCmsStore(vaultRootDir);
+  const bruteForce = new BruteForceGuard();
+  const sessions = new Map<string, ActiveSession>();
+  const auditLog = new SystemAuditLog(120);
+  const serverStartedAt = Date.now();
+  auditLog.recordEvent({
+    category: 'system',
+    severity: 'info',
+    actor: 'server',
+    action: 'vault.initialized',
+    detail: `Verselio Post-Quantum Vault ready (${store.getKeyFingerprint().slice(0, 14)}…).`,
+  });
+
+  function requireAuth(permission?: PermissionKey) {
+    return (req: Request, res: Response, next: NextFunction) => {
+      const token = getBearerToken(req);
+      if (!token) {
+        res.status(401).json({ error: 'Authentication required' });
         return;
       }
-    }
+      const session = sessions.get(token);
+      if (!session) {
+        res.status(401).json({ error: 'Session expired or invalid' });
+        return;
+      }
+      const state = store.getState();
+      const lockMs = Math.max(1, state.securitySettings.inactivityLockMinutes) * 60 * 1000;
+      if (Date.now() - session.lastActivityAt > lockMs) {
+        session.locked = true;
+      }
+      if (session.locked) {
+        res.status(423).json({ error: 'Vault session locked due to inactivity', locked: true });
+        return;
+      }
 
-    session.lastActivityAt = Date.now();
-    (req as Request & { session?: ActiveSession }).session = session;
-    next();
-  };
-}
+      if (permission) {
+        const group = state.groups.find((g) => g.id === session.groupId);
+        if (!group || !group.permissions[permission]) {
+          res.status(403).json({ error: `Permission denied: ${permission}` });
+          return;
+        }
+      }
 
-async function startServer() {
+      session.lastActivityAt = Date.now();
+      (req as Request & { session?: ActiveSession }).session = session;
+      next();
+    };
+  }
+
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '12mb' }));
@@ -1703,8 +1735,8 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
 
-  // Vite dev middleware or production / standalone executable dist
-  if (!IS_STANDALONE_EXECUTABLE && process.env.NODE_ENV !== 'production') {
+  // Vite dev middleware or production / desktop / standalone executable dist
+  if (!options.isDesktopApp && !IS_STANDALONE_EXECUTABLE && process.env.NODE_ENV !== 'production') {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     if (hmrDisabled) {
       // Vite 8 middlewareMode with ws:false still injects /@vite/client targeting port 24678;
@@ -1792,10 +1824,14 @@ export function injectQuery(url, queryToInject) {
     });
     app.use(vite.middlewares);
   } else {
-    const embeddedRoot = await extractEmbeddedWebAssets();
-    const distPath = embeddedRoot
-      ? path.join(embeddedRoot, 'dist')
-      : path.resolve(process.cwd(), 'dist');
+    const embeddedRoot = options.assetsRoot
+      ? path.resolve(options.assetsRoot)
+      : await extractEmbeddedWebAssets();
+    const distPath = options.distDir
+      ? path.resolve(options.distDir)
+      : embeddedRoot
+        ? path.join(embeddedRoot, 'dist')
+        : path.resolve(process.cwd(), 'dist');
     const starterImagesDir = embeddedRoot
       ? path.join(embeddedRoot, 'src', 'assets', 'images')
       : path.resolve(process.cwd(), 'src', 'assets', 'images');
@@ -1808,17 +1844,36 @@ export function injectQuery(url, queryToInject) {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    const url = `http://localhost:${PORT}`;
-    console.log(`Verselio Flat-File CMS listening on ${url}`);
-    if (IS_STANDALONE_EXECUTABLE) {
-      console.log(`Post-Quantum Vault directory: ${vaultRootDir}`);
-      openBrowserForStandalone(url);
-    }
+  return await new Promise<RunningVerselioServer>((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(requestedPort, host, () => {
+      httpServer.off('error', reject);
+      const addr = httpServer.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
+      const publicHost = host === '0.0.0.0' ? 'localhost' : host;
+      const url = `http://${publicHost}:${actualPort}`;
+      console.log(`Verselio Flat-File CMS listening on ${url}`);
+      if (IS_STANDALONE_EXECUTABLE && !options.isDesktopApp) {
+        console.log(`Post-Quantum Vault directory: ${vaultRootDir}`);
+        openBrowserForStandalone(url);
+      }
+      resolve({
+        server: httpServer,
+        port: actualPort,
+        url,
+        vaultRootDir,
+        close: () =>
+          new Promise<void>((resClose) => {
+            httpServer.close(() => resClose());
+          }),
+      });
+    });
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Verselio server:', err);
-  process.exit(1);
-});
+if (process.env.VERSELIO_EMBEDDED_DESKTOP !== '1') {
+  startVerselioServer().catch((err) => {
+    console.error('Failed to start Verselio server:', err);
+    process.exit(1);
+  });
+}

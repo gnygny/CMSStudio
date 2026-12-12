@@ -1,35 +1,40 @@
 #!/usr/bin/env node
 /**
- * Cross-platform Standalone Native Executable Builder for Verselio Flat-File CMS.
+ * Native Laptop Desktop Application Builder for Verselio Flat-File CMS.
  *
- * Compiles self-contained native executables with zero runtime dependencies using
- * `bun build --compile` (with embedded production frontend + starter media assets):
- *   - Windows: verselio-v<version>-windows-<arch>.exe (+ .zip)
- *   - macOS:   verselio-v<version>-macos-<arch> (+ Verselio.app inside .dmg & .tar.gz)
- *   - Linux:   verselio-v<version>-linux-<arch> (+ .tar.gz with .desktop launcher)
+ * Embeds the Express + Post-Quantum Flat-File backend directly inside an
+ * Electron GUI desktop application — zero .bat files, zero .sh/.command
+ * scripts, zero console/terminal windows, and zero external launchers:
+ *   - Windows: verselio-v<ver>-windows-<arch>-portable.exe & -setup.exe
+ *   - macOS:   verselio-v<ver>-macos-<arch>.dmg (Verselio.app GUI bundle)
+ *   - Linux:   verselio-v<ver>-linux-<arch>.AppImage
  *
  * Usage:
- *   node scripts/build-executable.mjs <windows|macos|linux> [--version=1.2.3] [--smoke-test]
+ *   node scripts/build-executable.mjs <windows|macos|linux> [--version=1.2.0] [--arch=x64|arm64] [--smoke-test]
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
-import JSZip from 'jszip';
+import { execFileSync } from 'node:child_process';
+import { build as esbuild } from 'esbuild';
 
 const VALID_TARGETS = new Set(['windows', 'macos', 'linux']);
+const VALID_ARCHS = new Set(['x64', 'arm64']);
 
 function parseArgs(argv) {
   let target = '';
   let versionArg = '';
+  let archArg = '';
   let smokeTest = false;
   for (const arg of argv.slice(2)) {
     if (arg === '--smoke-test') {
       smokeTest = true;
     } else if (arg.startsWith('--version=')) {
       versionArg = arg.slice('--version='.length).trim();
+    } else if (arg.startsWith('--arch=')) {
+      archArg = arg.slice('--arch='.length).trim().toLowerCase();
     } else if (!arg.startsWith('-') && !target) {
       target = arg.toLowerCase();
     }
@@ -37,7 +42,8 @@ function parseArgs(argv) {
   if (!target) {
     target = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
   }
-  return { target, versionArg, smokeTest };
+  const arch = archArg || (process.env.TARGET_ARCH || process.arch).toLowerCase();
+  return { target, versionArg, arch: VALID_ARCHS.has(arch) ? arch : 'x64', smokeTest };
 }
 
 function resolveReleaseVersion(versionArg, pkgJson) {
@@ -49,29 +55,17 @@ function resolveReleaseVersion(versionArg, pkgJson) {
   return cleaned || '1.0.0';
 }
 
-function toWindowsNumericVersion(version) {
-  const nums = String(version)
-    .split(/[^0-9]+/)
-    .filter(Boolean)
-    .slice(0, 4)
-    .map((n) => Math.min(65535, Number(n) || 0));
-  while (nums.length < 4) nums.push(0);
-  return nums.join('.');
-}
-
-function addDirToZip(zipFolder, dirPath) {
-  if (!fs.existsSync(dirPath)) return;
-  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-    const full = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      addDirToZip(zipFolder.folder(entry.name), full);
-    } else if (entry.isFile()) {
-      const mode = fs.statSync(full).mode;
-      zipFolder.file(entry.name, fs.readFileSync(full), {
-        unixPermissions: mode & 0o777,
-      });
-    }
-  }
+function toSemver(version) {
+  // Ensure strict semver (X.Y.Z or X.Y.Z-prerelease) required by electron-builder
+  const match = String(version).match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(.*)$/);
+  if (!match) return '1.0.0';
+  const major = match[1] || '1';
+  const minor = match[2] || '0';
+  const patch = match[3] || '0';
+  const suffix = (match[4] || '').replace(/^[^0-9A-Za-z-]+/, '');
+  if (!suffix) return `${major}.${minor}.${patch}`;
+  const cleanPre = suffix.replace(/^-+/, '').replace(/[^0-9A-Za-z.-]/g, '-');
+  return cleanPre ? `${major}.${minor}.${patch}-${cleanPre}` : `${major}.${minor}.${patch}`;
 }
 
 function sha256File(filePath) {
@@ -102,102 +96,130 @@ function httpGetText(url) {
       });
     });
     req.on('error', reject);
-    req.setTimeout(3000, () => {
+    req.setTimeout(4000, () => {
       req.destroy(new Error('HTTP timeout'));
     });
   });
 }
 
-async function runExecutableSmokeTest(execPath) {
-  const port = 43100 + Math.floor(Math.random() * 700);
-  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-exe-smoke-'));
-  console.log(`Running smoke test on ${path.basename(execPath)} (port ${port})...`);
+async function bundleElectronApp(rootDir) {
+  const outDir = path.join(rootDir, 'electron-dist');
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
 
-  const child = spawn(execPath, [], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      NODE_ENV: 'production',
-      VERSELIO_NO_BROWSER: '1',
-      VERSELIO_DATA_DIR: tmpVault,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  console.log('Bundling Electron desktop main process with embedded Express + Post-Quantum server...');
+  await esbuild({
+    entryPoints: [path.join(rootDir, 'electron', 'main.ts')],
+    outfile: path.join(outDir, 'main.cjs'),
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    minify: true,
+    external: ['electron', 'vite', 'esbuild', 'fsevents'],
   });
 
-  let logs = '';
-  child.stdout?.on('data', (d) => {
-    logs += d.toString();
-  });
-  child.stderr?.on('data', (d) => {
-    logs += d.toString();
+  await esbuild({
+    entryPoints: [path.join(rootDir, 'electron', 'preload.ts')],
+    outfile: path.join(outDir, 'preload.cjs'),
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    minify: true,
+    external: ['electron'],
   });
 
+  const mainBundle = path.join(outDir, 'main.cjs');
+  const preloadBundle = path.join(outDir, 'preload.cjs');
+  execFileSync(process.execPath, ['--check', mainBundle], { stdio: 'inherit' });
+  execFileSync(process.execPath, ['--check', preloadBundle], { stdio: 'inherit' });
+
+  return {
+    mainBundle,
+    preloadBundle,
+  };
+}
+
+async function runEmbeddedServerSmokeTest(rootDir, workDir) {
+  console.log('Running embedded desktop server bundle smoke test...');
+  const serverSmokeBundle = path.join(workDir, 'embedded-server-smoke.cjs');
+  await esbuild({
+    entryPoints: [path.join(rootDir, 'server.ts')],
+    outfile: serverSmokeBundle,
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    minify: true,
+    external: ['vite', 'esbuild', 'fsevents'],
+  });
+
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-desktop-smoke-'));
+  const prevEmbedded = process.env.VERSELIO_EMBEDDED_DESKTOP;
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.VERSELIO_EMBEDDED_DESKTOP = '1';
+  process.env.NODE_ENV = 'production';
+
+  let running = null;
   try {
-    const deadline = Date.now() + 25_000;
-    let healthOk = false;
-    while (Date.now() < deadline) {
-      if (child.exitCode !== null) {
-        throw new Error(`Executable exited prematurely with code ${child.exitCode}.\nLogs:\n${logs}`);
-      }
-      try {
-        const health = await httpGetText(`http://127.0.0.1:${port}/api/system/health`);
-        if (health.status === 200) {
-          const parsed = JSON.parse(health.body);
-          if (parsed && parsed.ok === true) {
-            healthOk = true;
-            break;
-          }
-        }
-      } catch {
-        // Server still starting
-      }
-      await new Promise((r) => setTimeout(r, 300));
+    const mod = await import(`file://${serverSmokeBundle.replace(/\\/g, '/')}`);
+    const startFn = mod.startVerselioServer || mod.default?.startVerselioServer;
+    if (typeof startFn !== 'function') {
+      throw new Error('Bundled server module does not export startVerselioServer()');
+    }
+    running = await startFn({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: tmpVault,
+      assetsRoot: rootDir,
+      distDir: path.join(rootDir, 'dist'),
+      isDesktopApp: true,
+    });
+
+    const health = await httpGetText(`${running.url}/api/system/health`);
+    if (health.status !== 200) {
+      throw new Error(`Embedded server /api/system/health returned HTTP ${health.status}`);
+    }
+    const parsed = JSON.parse(health.body);
+    if (!parsed || parsed.ok !== true) {
+      throw new Error(`Embedded server health check returned invalid payload: ${health.body}`);
     }
 
-    if (!healthOk) {
-      throw new Error(`Timed out waiting for executable health endpoint.\nLogs:\n${logs}`);
-    }
-
-    const indexResp = await httpGetText(`http://127.0.0.1:${port}/`);
+    const indexResp = await httpGetText(`${running.url}/`);
     if (indexResp.status !== 200 || !indexResp.body.toLowerCase().includes('<html')) {
-      throw new Error(`Executable did not serve embedded web UI (status=${indexResp.status}).`);
+      throw new Error(`Embedded server did not serve production UI (status=${indexResp.status})`);
     }
-    console.log(`Smoke test PASSED: /api/system/health (200 OK) & embedded web UI (200 OK).`);
+    console.log(`Embedded desktop server smoke test PASSED (${running.url} -> health 200 OK & UI 200 OK).`);
   } finally {
-    child.kill('SIGTERM');
-    await new Promise((r) => setTimeout(r, 400));
-    if (child.exitCode === null) {
-      child.kill('SIGKILL');
-      await new Promise((r) => setTimeout(r, 300));
+    if (running) {
+      await running.close();
     }
+    if (prevEmbedded === undefined) delete process.env.VERSELIO_EMBEDDED_DESKTOP;
+    else process.env.VERSELIO_EMBEDDED_DESKTOP = prevEmbedded;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
     try {
       fs.rmSync(tmpVault, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
     } catch {
-      // Ignore transient OS temp-dir lock on Windows runners
+      // Ignore transient temp dir lock on Windows runners
     }
   }
 }
 
-function tryCommand(cmd, args) {
-  try {
-    execFileSync(cmd, args, { stdio: 'inherit' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function resolveBunTarget(target, arch) {
-  const normArch = arch === 'arm64' ? 'arm64' : 'x64';
-  if (target === 'windows') return `bun-windows-${normArch}`;
-  if (target === 'macos') return `bun-darwin-${normArch}`;
-  return `bun-linux-${normArch}`;
+function resolveElectronBuilderBin(rootDir) {
+  const binName = process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder';
+  const localBin = path.join(rootDir, 'node_modules', '.bin', binName);
+  if (fs.existsSync(localBin)) return localBin;
+  return binName;
 }
 
 async function main() {
-  const { target, versionArg, smokeTest } = parseArgs(process.argv);
+  const { target, versionArg, arch, smokeTest } = parseArgs(process.argv);
   if (!VALID_TARGETS.has(target)) {
-    console.error('Usage: node scripts/build-executable.mjs <windows|macos|linux> [--version=1.0.0] [--smoke-test]');
+    console.error(
+      'Usage: node scripts/build-executable.mjs <windows|macos|linux> [--version=1.0.0] [--arch=x64|arm64] [--smoke-test]'
+    );
     process.exit(1);
   }
 
@@ -210,239 +232,168 @@ async function main() {
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   const version = resolveReleaseVersion(versionArg, pkg);
-  const arch = process.env.TARGET_ARCH || process.arch;
+  const semverVersion = toSemver(version);
 
-  const workDir = path.join(rootDir, 'build-sea');
+  const workDir = path.join(rootDir, 'build-desktop');
   const releaseDir = path.join(rootDir, 'release');
+  const stagingOutDir = path.join(workDir, 'eb-out');
   fs.rmSync(workDir, { recursive: true, force: true });
-  fs.mkdirSync(workDir, { recursive: true });
+  fs.mkdirSync(stagingOutDir, { recursive: true });
   fs.mkdirSync(releaseDir, { recursive: true });
 
-  console.log(`Building Verselio v${version} standalone executable for ${target}-${arch}...`);
+  console.log(`Building Verselio v${version} native GUI desktop application for ${target}-${arch}...`);
 
-  // 1. Pack embedded frontend bundle (dist/) + starter editorial assets (src/assets/images/)
-  const assetsZipPath = path.join(workDir, 'web-assets.zip');
-  const assetsZip = new JSZip();
-  addDirToZip(assetsZip.folder('dist'), distDir);
-  const starterImagesDir = path.join(rootDir, 'src', 'assets', 'images');
-  if (fs.existsSync(starterImagesDir)) {
-    addDirToZip(assetsZip.folder('src').folder('assets').folder('images'), starterImagesDir);
-  }
-  const assetsBuf = await assetsZip.generateAsync({
-    type: 'nodebuffer',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 9 },
-  });
-  fs.writeFileSync(assetsZipPath, assetsBuf);
-  console.log(`Packed embedded web assets (${(assetsBuf.length / 1024).toFixed(1)} KB)`);
+  // 1. Bundle Electron main + preload (with Express + Post-Quantum backend embedded in-process)
+  await bundleElectronApp(rootDir);
 
-  // 2. Write standalone bootstrap entrypoint that embeds web-assets.zip directly in the executable
-  const entryPath = path.join(workDir, 'standalone-entry.ts');
-  const entrySource = `import embeddedAssetsFile from './web-assets.zip' with { type: 'file' };
-process.env.NODE_ENV = 'production';
-process.env.VERSELIO_STANDALONE = '1';
-process.env.VERSELIO_EMBEDDED_ASSETS_FILE = embeddedAssetsFile;
-await import('../server.ts');
-`;
-  fs.writeFileSync(entryPath, entrySource, 'utf8');
-
-  // 3. Compile native standalone executable via `bun build --compile`
-  const baseName = `verselio-v${version}-${target}-${arch}`;
-  const execFileName = target === 'windows' ? `${baseName}.exe` : baseName;
-  const execPath = path.join(releaseDir, execFileName);
-  const bunBin = process.platform === 'win32' ? 'bun.exe' : 'bun';
-  const bunTarget = resolveBunTarget(target, arch);
-
-  const baseCompileArgs = [
-    'build',
-    entryPath,
-    '--compile',
-    '--minify',
-    `--target=${bunTarget}`,
-    '--external',
-    'vite',
-    '--external',
-    'esbuild',
-    '--external',
-    'fsevents',
-    '--outfile',
-    execPath,
-  ];
-
-  const windowsMetaArgs =
-    target === 'windows' && process.platform === 'win32'
-      ? [
-          '--windows-title=Verselio Flat-File CMS',
-          '--windows-publisher=Verselio',
-          `--windows-version=${toWindowsNumericVersion(version)}`,
-          '--windows-description=Post-Quantum Flat-File CMS Standalone Executable',
-        ]
-      : [];
-
-  console.log(`Compiling native executable (${bunTarget})...`);
-  if (windowsMetaArgs.length > 0) {
-    try {
-      execFileSync(bunBin, [...baseCompileArgs, ...windowsMetaArgs], { stdio: 'inherit' });
-    } catch (metaErr) {
-      console.warn(
-        `Warning: Windows PE metadata stamping failed (${metaErr?.message || metaErr}); retrying standard standalone compile...`
-      );
-      execFileSync(bunBin, baseCompileArgs, { stdio: 'inherit' });
-    }
-  } else {
-    execFileSync(bunBin, baseCompileArgs, { stdio: 'inherit' });
-  }
-
-  if (!fs.existsSync(execPath)) {
-    throw new Error(`Expected compiled executable not found at ${execPath}`);
-  }
-
-  if (target !== 'windows') {
-    fs.chmodSync(execPath, 0o755);
-  }
-
-  // Ad-hoc sign Mach-O binary on macOS so Apple Silicon executes cleanly
-  if (target === 'macos' && process.platform === 'darwin') {
-    tryCommand('codesign', ['--force', '--sign', '-', execPath]);
-  }
-
-  // 4. Optional live smoke test of the freshly compiled standalone executable
+  // 2. Optional live smoke test of the bundled embedded server
   if (smokeTest) {
-    await runExecutableSmokeTest(execPath);
+    await runEmbeddedServerSmokeTest(rootDir, workDir);
   }
 
-  // 5. Create platform-native companion installers/bundles alongside the raw executable
-  const readmeText = `Verselio Flat-File CMS v${version} (${target}-${arch})
-======================================================
-Standalone Native Executable — No Node.js installation required!
+  // 3. Prepare icon asset (512x512 PNG — electron-builder auto-converts to ICO/ICNS per OS)
+  const iconPng = path.join(rootDir, 'public', 'pwa-512x512.png');
+  const hasIcon = fs.existsSync(iconPng);
 
-Quick Start:
-- Windows: Double-click ${execFileName} (or verselio.exe inside the ZIP).
-- macOS:   Open Verselio.app from the DMG, or run ./${execFileName} in Terminal.
-- Linux:   Run ./${execFileName} (or double-click verselio.desktop).
-
-Verselio automatically starts on http://localhost:3000 and opens your browser.
-Set PORT=<port> or VERSELIO_DATA_DIR=<path> to customize port or vault storage.
-`;
-
-  const producedFiles = [execPath];
-
-  if (target === 'windows') {
-    const zipPath = path.join(releaseDir, `${baseName}.zip`);
-    const zip = new JSZip();
-    const folder = zip.folder(baseName);
-    folder.file('verselio.exe', fs.readFileSync(execPath));
-    folder.file('README.txt', readmeText.replace(/\n/g, '\r\n'));
-    const zipBuf = await zip.generateAsync({
-      type: 'nodebuffer',
-      compression: 'DEFLATE',
-      compressionOptions: { level: 6 },
-    });
-    fs.writeFileSync(zipPath, zipBuf);
-    producedFiles.push(zipPath);
-  } else if (target === 'macos') {
-    const dmgStage = path.join(workDir, 'dmg-stage');
-    const appDir = path.join(dmgStage, 'Verselio.app');
-    const macosDir = path.join(appDir, 'Contents', 'MacOS');
-    const resourcesDir = path.join(appDir, 'Contents', 'Resources');
-    fs.mkdirSync(macosDir, { recursive: true });
-    fs.mkdirSync(resourcesDir, { recursive: true });
-
-    const appBin = path.join(macosDir, 'Verselio');
-    fs.copyFileSync(execPath, appBin);
-    fs.chmodSync(appBin, 0o755);
-
-    const iconSrc = path.join(rootDir, 'public', 'pwa-512x512.png');
-    if (fs.existsSync(iconSrc)) {
-      fs.copyFileSync(iconSrc, path.join(resourcesDir, 'icon.png'));
-    }
-
-    const plist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key>
-  <string>Verselio</string>
-  <key>CFBundleDisplayName</key>
-  <string>Verselio CMS</string>
-  <key>CFBundleIdentifier</key>
-  <string>com.verselio.cms</string>
-  <key>CFBundleVersion</key>
-  <string>${version}</string>
-  <key>CFBundleShortVersionString</key>
-  <string>${version}</string>
-  <key>CFBundleExecutable</key>
-  <string>Verselio</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>LSMinimumSystemVersion</key>
-  <string>12.0</string>
-  <key>NSHighResolutionCapable</key>
-  <true/>
-</dict>
-</plist>
-`;
-    fs.writeFileSync(path.join(appDir, 'Contents', 'Info.plist'), plist, 'utf8');
-    fs.writeFileSync(path.join(dmgStage, 'README.txt'), readmeText, 'utf8');
-
-    if (process.platform === 'darwin') {
-      tryCommand('codesign', ['--deep', '--force', '--sign', '-', appDir]);
-      const dmgPath = path.join(releaseDir, `${baseName}.dmg`);
-      fs.rmSync(dmgPath, { force: true });
-      const createdDmg = tryCommand('hdiutil', [
-        'create',
-        '-volname',
-        `Verselio v${version}`,
-        '-srcfolder',
-        dmgStage,
-        '-ov',
-        '-format',
-        'UDZO',
-        dmgPath,
-      ]);
-      if (createdDmg && fs.existsSync(dmgPath)) {
-        producedFiles.push(dmgPath);
-      }
-    }
-
-    const tgzPath = path.join(releaseDir, `${baseName}.tar.gz`);
-    execFileSync('tar', ['-czf', tgzPath, '-C', dmgStage, 'Verselio.app', 'README.txt'], {
-      stdio: 'inherit',
-    });
-    producedFiles.push(tgzPath);
-  } else if (target === 'linux') {
-    const linuxStage = path.join(workDir, baseName);
-    fs.mkdirSync(linuxStage, { recursive: true });
-    const stagedBin = path.join(linuxStage, 'verselio');
-    fs.copyFileSync(execPath, stagedBin);
-    fs.chmodSync(stagedBin, 0o755);
-    fs.writeFileSync(path.join(linuxStage, 'README.txt'), readmeText, 'utf8');
-
-    const desktopEntry = `[Desktop Entry]
-Type=Application
-Name=Verselio CMS
-Comment=Post-Quantum Flat-File CMS (Standalone Executable)
-Exec=sh -c 'cd "$(dirname "%k")" && ./verselio'
-Terminal=true
-Categories=Development;WebDevelopment;
-`;
-    fs.writeFileSync(path.join(linuxStage, 'verselio.desktop'), desktopEntry, 'utf8');
-
-    const tgzPath = path.join(releaseDir, `${baseName}.tar.gz`);
-    execFileSync('tar', ['-czf', tgzPath, '-C', workDir, baseName], {
-      stdio: 'inherit',
-    });
-    producedFiles.push(tgzPath);
+  const extraResources = [
+    { from: 'dist', to: 'app-assets/dist' },
+  ];
+  if (fs.existsSync(path.join(rootDir, 'src', 'assets', 'images'))) {
+    extraResources.push({ from: 'src/assets/images', to: 'app-assets/src/assets/images' });
+  }
+  if (hasIcon) {
+    extraResources.push({ from: 'public/pwa-512x512.png', to: 'app-assets/icon.png' });
   }
 
-  // 6. Write SHA-256 checksums for all artifacts produced for this platform
+  // 4. Write deterministic electron-builder config (zero external launchers, zero .bat/.sh)
+  const ebConfig = {
+    appId: 'com.verselio.cms',
+    productName: 'Verselio',
+    copyright: 'Copyright © Verselio Flat-File CMS',
+    asar: true,
+    npmRebuild: false,
+    compression: 'normal',
+    directories: {
+      output: stagingOutDir,
+    },
+    extraMetadata: {
+      name: 'verselio',
+      version: semverVersion,
+      main: 'electron-dist/main.cjs',
+    },
+    files: [
+      'electron-dist/**/*',
+      'package.json',
+      '!node_modules/**/*',
+    ],
+    extraResources,
+    win: {
+      ...(hasIcon ? { icon: iconPng } : {}),
+      target: [
+        { target: 'portable', arch: [arch] },
+        { target: 'nsis', arch: [arch] },
+      ],
+      verifyUpdateCodeSignature: false,
+    },
+    portable: {
+      artifactName: `verselio-v${version}-windows-${arch}-portable.\${ext}`,
+    },
+    nsis: {
+      artifactName: `verselio-v${version}-windows-${arch}-setup.\${ext}`,
+      oneClick: false,
+      allowToChangeInstallationDirectory: true,
+      createDesktopShortcut: true,
+      createStartMenuShortcut: true,
+      shortcutName: 'Verselio',
+    },
+    mac: {
+      ...(hasIcon ? { icon: iconPng } : {}),
+      category: 'public.app-category.developer-tools',
+      hardenedRuntime: false,
+      gatekeeperAssess: false,
+      identity: null,
+      target: [{ target: 'dmg', arch: [arch] }],
+      artifactName: `verselio-v${version}-macos-${arch}.\${ext}`,
+    },
+    dmg: {
+      title: `Verselio v${version}`,
+    },
+    linux: {
+      ...(hasIcon ? { icon: iconPng } : {}),
+      category: 'Development',
+      maintainer: 'Verselio <support@verselio.app>',
+      target: [{ target: 'AppImage', arch: [arch] }],
+      artifactName: `verselio-v${version}-linux-${arch}.\${ext}`,
+    },
+    publish: null,
+  };
+
+  const configPath = path.join(workDir, 'electron-builder.json');
+  fs.writeFileSync(configPath, `${JSON.stringify(ebConfig, null, 2)}\n`, 'utf8');
+
+  // 5. Run electron-builder for the requested platform + architecture
+  const ebBin = resolveElectronBuilderBin(rootDir);
+  const platformFlag = target === 'windows' ? '--win' : target === 'macos' ? '--mac' : '--linux';
+  const archFlag = arch === 'arm64' ? '--arm64' : '--x64';
+  const ebArgs = [platformFlag, archFlag, '--config', configPath, '--publish', 'never'];
+
+  const env = { ...process.env };
+  if (!env.CSC_LINK) {
+    env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+  }
+
+  console.log(`Packaging native desktop application via electron-builder (${platformFlag} ${archFlag})...`);
+  if (process.platform === 'win32' && ebBin.endsWith('.cmd')) {
+    execFileSync('cmd.exe', ['/d', '/s', '/c', ebBin, ...ebArgs], {
+      cwd: rootDir,
+      env,
+      stdio: 'inherit',
+    });
+  } else {
+    execFileSync(ebBin, ebArgs, {
+      cwd: rootDir,
+      env,
+      stdio: 'inherit',
+    });
+  }
+
+  // 6. Collect final executable deliverables into release/ and write SHA-256 checksums
+  const allowedExts =
+    target === 'windows'
+      ? ['.exe']
+      : target === 'macos'
+        ? ['.dmg']
+        : ['.AppImage'];
+
+  const producedFiles = [];
+  for (const entry of fs.readdirSync(stagingOutDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    if (!allowedExts.some((ext) => entry.name.endsWith(ext))) continue;
+    if (entry.name.endsWith('.blockmap')) continue;
+    const srcPath = path.join(stagingOutDir, entry.name);
+    const destPath = path.join(releaseDir, entry.name);
+    fs.copyFileSync(srcPath, destPath);
+    if (target === 'linux') {
+      fs.chmodSync(destPath, 0o755);
+    }
+    producedFiles.push(destPath);
+  }
+
+  if (producedFiles.length === 0) {
+    const listing = fs.readdirSync(stagingOutDir).join(', ');
+    throw new Error(
+      `electron-builder completed but produced no ${allowedExts.join('/')} deliverable in ${stagingOutDir} (found: ${listing || 'none'})`
+    );
+  }
+
   const checksumLines = producedFiles.map((filePath) => {
     const digest = sha256File(filePath);
     const sizeMb = (fs.statSync(filePath).size / (1024 * 1024)).toFixed(2);
     console.log(`Built ${path.basename(filePath)} (${sizeMb} MB)  SHA-256: ${digest}`);
     return `${digest}  ${path.basename(filePath)}`;
   });
-  const shaPath = path.join(releaseDir, `${baseName}.sha256`);
+
+  const shaPath = path.join(releaseDir, `verselio-v${version}-${target}-${arch}.sha256`);
   fs.writeFileSync(shaPath, `${checksumLines.join('\n')}\n`, 'utf8');
 
   // Cleanup temporary build workspace
@@ -450,6 +401,6 @@ Categories=Development;WebDevelopment;
 }
 
 main().catch((err) => {
-  console.error('Standalone executable build failed:', err);
+  console.error('Desktop executable build failed:', err);
   process.exit(1);
 });

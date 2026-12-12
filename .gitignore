@@ -11,4 +11,6 @@ release/
 release-android/
 android/
 build-sea/
+electron-dist/
+build-desktop/
 

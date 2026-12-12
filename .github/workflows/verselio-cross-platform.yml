@@ -1,4 +1,4 @@
-name: Verselio Cross-Platform Executables (Windows, macOS, Linux & Android)
+name: Verselio Cross-Platform Desktop Apps & Android APK
 
 on:
   push:
@@ -97,33 +97,32 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "tag=" >> "$GITHUB_OUTPUT"
-            echo "Pull request build (v${VERSION}): verifying native executables for Windows, macOS, Linux & Android without publishing."
+            echo "Pull request build (v${VERSION}): verifying native desktop applications & Android APK without publishing."
             exit 0
           fi
 
           NOTES=$(printf '%s\n' \
-            "Verselio Flat-File CMS **v${VERSION}** standalone cross-platform executables (commit \`${GITHUB_SHA::7}\`)." \
+            "Verselio Flat-File CMS **v${VERSION}** native desktop applications & Android APK (commit \`${GITHUB_SHA::7}\`)." \
             "" \
-            "### Included Native Executables (No Node.js Required)" \
-            "- **Windows (x64):** \`verselio-v${VERSION}-windows-x64.exe\` (direct executable) & \`verselio-v${VERSION}-windows-x64.zip\`" \
-            "- **macOS (Apple Silicon arm64):** \`verselio-v${VERSION}-macos-arm64.dmg\` (\`Verselio.app\` bundle), \`verselio-v${VERSION}-macos-arm64.tar.gz\`, & standalone binary \`verselio-v${VERSION}-macos-arm64\`" \
-            "- **macOS (Intel x64):** \`verselio-v${VERSION}-macos-x64.dmg\` (\`Verselio.app\` bundle), \`verselio-v${VERSION}-macos-x64.tar.gz\`, & standalone binary \`verselio-v${VERSION}-macos-x64\`" \
-            "- **Linux (x64 & arm64):** \`verselio-v${VERSION}-linux-x64\`, \`verselio-v${VERSION}-linux-arm64\`, & \`.tar.gz\` bundles (with \`.desktop\` launcher)" \
+            "### Included Native Applications (Embedded Server — Zero .bat / External Launchers)" \
+            "- **Windows (x64):** \`verselio-v${VERSION}-windows-x64-portable.exe\` (standalone double-click desktop app) & \`verselio-v${VERSION}-windows-x64-setup.exe\` (NSIS installer)" \
+            "- **macOS (Apple Silicon arm64):** \`verselio-v${VERSION}-macos-arm64.dmg\` (\`Verselio.app\` native desktop app)" \
+            "- **macOS (Intel x64):** \`verselio-v${VERSION}-macos-x64.dmg\` (\`Verselio.app\` native desktop app)" \
+            "- **Linux (x64 & arm64):** \`verselio-v${VERSION}-linux-x64.AppImage\` & \`verselio-v${VERSION}-linux-arm64.AppImage\`" \
             "- **Android:** \`verselio-v${VERSION}-android-debug.apk\` (plus signed \`verselio-v${VERSION}-android-release.apk\` when signing secrets are configured)" \
             "- **Integrity:** SHA-256 checksum files (\`*.sha256\`) for every platform")
 
           if [ "${IS_ROLLING}" = "true" ]; then
             if gh release view "$TAG" >/dev/null 2>&1; then
-              # Remove stale executables from older build numbers so only this build's files remain
               OLD_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
               for asset in $OLD_ASSETS; do
                 if [[ "$asset" == verselio-v* ]]; then
                   gh release delete-asset "$TAG" "$asset" --yes || true
                 fi
               done
-              gh release edit "$TAG" --title "Verselio Latest Executables (v${VERSION})" --notes "$NOTES" --target "${GITHUB_SHA}" --prerelease
+              gh release edit "$TAG" --title "Verselio Latest Desktop Apps (v${VERSION})" --notes "$NOTES" --target "${GITHUB_SHA}" --prerelease
             else
-              gh release create "$TAG" --title "Verselio Latest Executables (v${VERSION})" --notes "$NOTES" --prerelease --target "${GITHUB_SHA}"
+              gh release create "$TAG" --title "Verselio Latest Desktop Apps (v${VERSION})" --notes "$NOTES" --prerelease --target "${GITHUB_SHA}"
             fi
           else
             if gh release view "$TAG" >/dev/null 2>&1; then
@@ -139,10 +138,10 @@ jobs:
 
           echo "publish=true" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Publishing v${VERSION} executables directly to GitHub Release: ${TAG}"
+          echo "Publishing v${VERSION} native applications directly to GitHub Release: ${TAG}"
 
   desktop-matrix:
-    name: Build Native Executable (${{ matrix.label }})
+    name: Build Native Desktop App (${{ matrix.label }})
     needs:
       - prepare-release
     runs-on: ${{ matrix.os }}
@@ -150,17 +149,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: Linux (x64 & arm64)
+          - label: Linux (x64 & arm64 AppImage)
             os: ubuntu-latest
             target: linux
             arch: x64
             extra_arch: arm64
-          - label: macOS (Apple Silicon & Intel)
+          - label: macOS (Apple Silicon & Intel DMG)
             os: macos-latest
             target: macos
             arch: arm64
             extra_arch: x64
-          - label: Windows (x64)
+          - label: Windows (x64 Portable & Setup EXE)
             os: windows-latest
             target: windows
             arch: x64
@@ -176,11 +175,6 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      - name: Setup Bun (Native Executable Compiler)
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
@@ -193,20 +187,20 @@ jobs:
       - name: Build production web & PWA bundle
         run: npm run build
 
-      - name: Build & smoke-test primary ${{ matrix.label }} executable (${{ matrix.arch }})
+      - name: Build & smoke-test primary ${{ matrix.label }} desktop app (${{ matrix.arch }})
         env:
           RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
           TARGET_ARCH: ${{ matrix.arch }}
-        run: node scripts/build-executable.mjs ${{ matrix.target }} --smoke-test
+        run: node scripts/build-executable.mjs ${{ matrix.target }} --arch=${{ matrix.arch }} --smoke-test
 
-      - name: Build secondary ${{ matrix.target }} architecture (${{ matrix.extra_arch }})
+      - name: Build secondary ${{ matrix.target }} desktop app (${{ matrix.extra_arch }})
         if: matrix.extra_arch != ''
         env:
           RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
           TARGET_ARCH: ${{ matrix.extra_arch }}
-        run: node scripts/build-executable.mjs ${{ matrix.target }}
+        run: node scripts/build-executable.mjs ${{ matrix.target }} --arch=${{ matrix.extra_arch }}
 
-      - name: Upload ${{ matrix.label }} executables & checksums to GitHub Release
+      - name: Upload ${{ matrix.label }} desktop applications & checksums to GitHub Release
         if: needs.prepare-release.outputs.publish == 'true'
         shell: bash
         env:
@@ -219,7 +213,7 @@ jobs:
           shopt -s nullglob
           FILES=(release/verselio-v${RELEASE_VERSION}-${TARGET_PLATFORM}-*)
           if [ "${#FILES[@]}" -eq 0 ]; then
-            echo "Error: No built executable files found matching release/verselio-v${RELEASE_VERSION}-${TARGET_PLATFORM}-*"
+            echo "Error: No built desktop application files found matching release/verselio-v${RELEASE_VERSION}-${TARGET_PLATFORM}-*"
             ls -la release/ || true
             exit 1
           fi
@@ -385,7 +379,7 @@ jobs:
           done
 
   release-summary:
-    name: Verify & Publish Native Executable Download Links
+    name: Verify & Publish Native Application Download Links
     runs-on: ubuntu-latest
     needs:
       - prepare-release
@@ -406,12 +400,12 @@ jobs:
         run: |
           if [ "${PUBLISH_ENABLED}" != "true" ]; then
             {
-              echo "## Verselio v${RELEASE_VERSION} — Native Executable Verification"
+              echo "## Verselio v${RELEASE_VERSION} — Native Desktop Application Verification"
               echo ""
-              echo "- Desktop matrix (Windows, macOS, Linux): **${DESKTOP_RESULT}**"
+              echo "- Desktop apps (Windows Portable/Setup EXE, macOS DMG, Linux AppImage): **${DESKTOP_RESULT}**"
               echo "- Android APK build: **${ANDROID_RESULT}**"
               echo ""
-              echo "_Pull request builds verify compilation and smoke tests without modifying GitHub Releases._"
+              echo "_Pull request builds verify packaging and embedded server smoke tests without modifying GitHub Releases._"
             } >> "$GITHUB_STEP_SUMMARY"
             if [ "${DESKTOP_RESULT}" != "success" ] || [ "${ANDROID_RESULT}" != "success" ]; then
               exit 1
@@ -426,7 +420,7 @@ jobs:
             const ver = process.env.RELEASE_VERSION || "";
             const assets = Array.isArray(data.assets) ? data.assets : [];
             const lines = [
-              `## Verselio v${ver} — Native Executables Ready`,
+              `## Verselio v${ver} — Native Desktop Applications & Android APK Ready`,
               ``,
               `**GitHub Release:** [${data.tagName || process.env.RELEASE_TAG}](${data.url || ""})`,
               ``,
@@ -439,11 +433,12 @@ jobs:
               lines.push(`| \`${a.name}\` | ${mb} MB | [Download](${dlUrl}) |`);
             }
             const required = [
-              `verselio-v${ver}-windows-x64.exe`,
-              `verselio-v${ver}-macos-arm64`,
-              `verselio-v${ver}-macos-x64`,
-              `verselio-v${ver}-linux-x64`,
-              `verselio-v${ver}-linux-arm64`,
+              `verselio-v${ver}-windows-x64-portable.exe`,
+              `verselio-v${ver}-windows-x64-setup.exe`,
+              `verselio-v${ver}-macos-arm64.dmg`,
+              `verselio-v${ver}-macos-x64.dmg`,
+              `verselio-v${ver}-linux-x64.AppImage`,
+              `verselio-v${ver}-linux-arm64.AppImage`,
               `verselio-v${ver}-android-debug.apk`,
             ];
             const names = new Set(assets.map((a) => a.name));
@@ -452,7 +447,7 @@ jobs:
             if (missing.length > 0) {
               lines.push(`> **Warning:** Missing expected native executable(s): ${missing.map((m) => "`" + m + "`").join(", ")}`);
             } else {
-              lines.push(`All 6 platform executables (Windows x64, macOS arm64, macOS x64, Linux x64, Linux arm64, Android APK) verified on release \`${data.tagName}\`.`);
+              lines.push(`All 7 native applications (Windows Portable & Setup EXE, macOS arm64 & x64 DMG, Linux x64 & arm64 AppImage, Android APK) verified on release \`${data.tagName}\`.`);
             }
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n", "utf8");
             if (missing.length > 0) {

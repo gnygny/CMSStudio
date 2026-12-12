@@ -1336,11 +1336,31 @@ test('Security PoC Verification: exported CMS code blocks XSS, CSS injection, we
   }
 });
 
-test('GitHub Actions workflow builds & smoke-tests versioned standalone executables for Windows, macOS, Linux, and Android', () => {
+test('Native Laptop Desktop App embeds Express server inside Electron GUI with zero .bat or external launchers', () => {
   const wfPath = path.resolve(process.cwd(), '.github', 'workflows', 'verselio-cross-platform.yml');
   const wf = fs.readFileSync(wfPath, 'utf8').replace(/\r\n/g, '\n');
   const builderPath = path.resolve(process.cwd(), 'scripts', 'build-executable.mjs');
   const builder = fs.readFileSync(builderPath, 'utf8').replace(/\r\n/g, '\n');
+  const electronMainPath = path.resolve(process.cwd(), 'electron', 'main.ts');
+  const electronMain = fs.readFileSync(electronMainPath, 'utf8').replace(/\r\n/g, '\n');
+  const legacyLauncherPath = path.resolve(process.cwd(), 'scripts', 'package-release.mjs');
+
+  assert.equal(fs.existsSync(legacyLauncherPath), false, 'Legacy .bat/.command launcher script must be removed');
+  assert.ok(
+    !builder.includes('start-verselio.bat') &&
+      !builder.includes('Start-Verselio.command') &&
+      !builder.includes('[Desktop Entry]'),
+    'Desktop builder must never emit .bat, .command, or .desktop external launchers'
+  );
+
+  assert.ok(electronMain.includes('startVerselioServer'), 'Electron main process must embed startVerselioServer in-process');
+  assert.ok(electronMain.includes("host: '127.0.0.1'") && electronMain.includes('port: 0'), 'Embedded server must bind safely to an ephemeral loopback port');
+  assert.ok(electronMain.includes('new BrowserWindow') && electronMain.includes('contextIsolation: true') && electronMain.includes('nodeIntegration: false'), 'Electron GUI must use hardened BrowserWindow');
+  assert.ok(electronMain.includes('requestSingleInstanceLock'), 'Desktop app must enforce single-instance focus');
+
+  assert.ok(builder.includes('electron-builder'), 'Builder must package real GUI executables via electron-builder');
+  assert.ok(builder.includes("target: 'portable'") && builder.includes("target: 'nsis'"), 'Builder must produce Windows Portable .exe and NSIS Setup .exe');
+  assert.ok(builder.includes("target: 'dmg'") && builder.includes("target: 'AppImage'"), 'Builder must produce macOS .dmg and Linux .AppImage desktop apps');
 
   assert.ok(!wf.includes('\t'), 'Workflow YAML must not contain tabs');
   assert.ok(!wf.includes('actions/upload-artifact'), 'Workflow must not use actions/upload-artifact (quota exhausted)');
@@ -1349,21 +1369,18 @@ test('GitHub Actions workflow builds & smoke-tests versioned standalone executab
   assert.ok(wf.includes('release:\n    types:\n      - published'), 'Workflow must trigger on published GitHub Releases');
   assert.ok(wf.includes('release_version:'), 'Workflow dispatch must allow specifying a release version');
   assert.ok(wf.includes('outputs:\n      publish:') && wf.includes('version: ${{ steps.meta.outputs.version }}'), 'prepare-release must expose resolved version output');
-  assert.ok(wf.includes('oven-sh/setup-bun@v2'), 'Desktop matrix must configure Bun native executable compiler');
-  assert.ok(wf.includes('node scripts/build-executable.mjs ${{ matrix.target }} --smoke-test'), 'Desktop matrix must build and smoke-test native executables');
+  assert.ok(wf.includes('node scripts/build-executable.mjs ${{ matrix.target }} --arch=${{ matrix.arch }} --smoke-test'), 'Desktop matrix must build and smoke-test native desktop apps');
   assert.ok(wf.includes('extra_arch: x64') && wf.includes('extra_arch: arm64'), 'Desktop matrix must build both arm64 and x64 for macOS and Linux');
+  assert.ok(wf.includes('verselio-v${ver}-windows-x64-portable.exe') && wf.includes('verselio-v${ver}-windows-x64-setup.exe'), 'Release summary must verify Windows Portable and Setup EXEs');
+  assert.ok(wf.includes('verselio-v${ver}-macos-arm64.dmg') && wf.includes('verselio-v${ver}-macos-x64.dmg'), 'Release summary must verify macOS arm64 and x64 DMGs');
+  assert.ok(wf.includes('verselio-v${ver}-linux-x64.AppImage') && wf.includes('verselio-v${ver}-linux-arm64.AppImage'), 'Release summary must verify Linux x64 and arm64 AppImages');
   assert.ok(wf.includes('verselio-v${RELEASE_VERSION}-android-debug.apk'), 'Android build must emit versioned APK filename');
   assert.ok(wf.includes('versionName'), 'Android build must stamp versionName into Gradle config');
   assert.ok(!wf.includes('android-build:\n    name: Build Android APK\n    runs-on: ubuntu-latest\n    needs:\n      - prepare-release\n      - desktop-matrix'), 'Android build must not be blocked by desktop-matrix');
   assert.ok(wf.includes('release-summary:') && wf.includes('GITHUB_STEP_SUMMARY'), 'Workflow must verify uploaded executables and publish download links in step summary');
   assert.ok(wf.includes('browserDownloadUrl'), 'Release summary must link direct browser download URLs');
-
-  assert.ok(builder.includes("'--compile'"), 'Builder must invoke bun build --compile');
-  assert.ok(builder.includes('--windows-version='), 'Builder must stamp Windows PE version metadata');
-  assert.ok(builder.includes("process.platform === 'win32'"), 'Builder must guard Windows PE metadata flags to win32 hosts');
-  assert.ok(builder.includes('codesign') && builder.includes('hdiutil'), 'Builder must ad-hoc sign macOS binaries and create DMG bundles');
-  assert.ok(builder.includes('web-assets.zip'), 'Builder must embed frontend assets into the standalone executable');
 });
+
 
 
 
