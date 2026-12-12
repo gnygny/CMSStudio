@@ -253,7 +253,7 @@ await import('../server.ts');
   const bunBin = process.platform === 'win32' ? 'bun.exe' : 'bun';
   const bunTarget = resolveBunTarget(target, arch);
 
-  const compileArgs = [
+  const baseCompileArgs = [
     'build',
     entryPath,
     '--compile',
@@ -269,17 +269,29 @@ await import('../server.ts');
     execPath,
   ];
 
-  if (target === 'windows') {
-    compileArgs.push(
-      '--windows-title=Verselio Flat-File CMS',
-      '--windows-publisher=Verselio',
-      `--windows-version=${toWindowsNumericVersion(version)}`,
-      '--windows-description=Post-Quantum Flat-File CMS Standalone Executable'
-    );
-  }
+  const windowsMetaArgs =
+    target === 'windows' && process.platform === 'win32'
+      ? [
+          '--windows-title=Verselio Flat-File CMS',
+          '--windows-publisher=Verselio',
+          `--windows-version=${toWindowsNumericVersion(version)}`,
+          '--windows-description=Post-Quantum Flat-File CMS Standalone Executable',
+        ]
+      : [];
 
   console.log(`Compiling native executable (${bunTarget})...`);
-  execFileSync(bunBin, compileArgs, { stdio: 'inherit' });
+  if (windowsMetaArgs.length > 0) {
+    try {
+      execFileSync(bunBin, [...baseCompileArgs, ...windowsMetaArgs], { stdio: 'inherit' });
+    } catch (metaErr) {
+      console.warn(
+        `Warning: Windows PE metadata stamping failed (${metaErr?.message || metaErr}); retrying standard standalone compile...`
+      );
+      execFileSync(bunBin, baseCompileArgs, { stdio: 'inherit' });
+    }
+  } else {
+    execFileSync(bunBin, baseCompileArgs, { stdio: 'inherit' });
+  }
 
   if (!fs.existsSync(execPath)) {
     throw new Error(`Expected compiled executable not found at ${execPath}`);

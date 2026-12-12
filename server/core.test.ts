@@ -1342,18 +1342,28 @@ test('GitHub Actions workflow builds & smoke-tests versioned standalone executab
   const builderPath = path.resolve(process.cwd(), 'scripts', 'build-executable.mjs');
   const builder = fs.readFileSync(builderPath, 'utf8').replace(/\r\n/g, '\n');
 
+  assert.ok(!wf.includes('\t'), 'Workflow YAML must not contain tabs');
+  assert.ok(!wf.includes('actions/upload-artifact'), 'Workflow must not use actions/upload-artifact (quota exhausted)');
+  assert.ok(!wf.includes("cache: 'npm'"), 'Workflow must not use npm cache');
+  assert.ok(!wf.includes('<<EOF'), 'Workflow must avoid indented heredoc EOF traps');
+  assert.ok(wf.includes('release:\n    types:\n      - published'), 'Workflow must trigger on published GitHub Releases');
   assert.ok(wf.includes('release_version:'), 'Workflow dispatch must allow specifying a release version');
   assert.ok(wf.includes('outputs:\n      publish:') && wf.includes('version: ${{ steps.meta.outputs.version }}'), 'prepare-release must expose resolved version output');
   assert.ok(wf.includes('oven-sh/setup-bun@v2'), 'Desktop matrix must configure Bun native executable compiler');
   assert.ok(wf.includes('node scripts/build-executable.mjs ${{ matrix.target }} --smoke-test'), 'Desktop matrix must build and smoke-test native executables');
+  assert.ok(wf.includes('extra_arch: x64') && wf.includes('extra_arch: arm64'), 'Desktop matrix must build both arm64 and x64 for macOS and Linux');
   assert.ok(wf.includes('verselio-v${RELEASE_VERSION}-android-debug.apk'), 'Android build must emit versioned APK filename');
   assert.ok(wf.includes('versionName'), 'Android build must stamp versionName into Gradle config');
-  assert.ok(!wf.includes('<<EOF'), 'Workflow must avoid indented heredoc EOF traps');
+  assert.ok(!wf.includes('android-build:\n    name: Build Android APK\n    runs-on: ubuntu-latest\n    needs:\n      - prepare-release\n      - desktop-matrix'), 'Android build must not be blocked by desktop-matrix');
+  assert.ok(wf.includes('release-summary:') && wf.includes('GITHUB_STEP_SUMMARY'), 'Workflow must verify uploaded executables and publish download links in step summary');
+  assert.ok(wf.includes('browserDownloadUrl'), 'Release summary must link direct browser download URLs');
 
   assert.ok(builder.includes("'--compile'"), 'Builder must invoke bun build --compile');
   assert.ok(builder.includes('--windows-version='), 'Builder must stamp Windows PE version metadata');
+  assert.ok(builder.includes("process.platform === 'win32'"), 'Builder must guard Windows PE metadata flags to win32 hosts');
   assert.ok(builder.includes('codesign') && builder.includes('hdiutil'), 'Builder must ad-hoc sign macOS binaries and create DMG bundles');
   assert.ok(builder.includes('web-assets.zip'), 'Builder must embed frontend assets into the standalone executable');
 });
+
 
 

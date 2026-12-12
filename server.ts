@@ -117,9 +117,24 @@ async function extractEmbeddedWebAssets(): Promise<string | null> {
   if (!IS_STANDALONE_EXECUTABLE) return null;
   let zipBuf: Buffer | null = null;
   const embeddedPath = process.env.VERSELIO_EMBEDDED_ASSETS_FILE;
-  if (embeddedPath && fs.existsSync(embeddedPath)) {
-    zipBuf = fs.readFileSync(embeddedPath);
-  } else if (seaMod?.getRawAsset) {
+  if (embeddedPath) {
+    const bunGlobal = (
+      globalThis as unknown as {
+        Bun?: { file?: (p: string) => { arrayBuffer: () => Promise<ArrayBuffer> } };
+      }
+    ).Bun;
+    if (bunGlobal?.file) {
+      try {
+        zipBuf = Buffer.from(await bunGlobal.file(embeddedPath).arrayBuffer());
+      } catch {
+        zipBuf = null;
+      }
+    }
+    if (!zipBuf && fs.existsSync(embeddedPath)) {
+      zipBuf = fs.readFileSync(embeddedPath);
+    }
+  }
+  if (!zipBuf && seaMod?.getRawAsset) {
     try {
       zipBuf = Buffer.from(seaMod.getRawAsset('web-assets.zip'));
     } catch {
