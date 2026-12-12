@@ -2,9 +2,9 @@
 /**
  * Native Laptop Desktop Application Builder for Verselio Flat-File CMS.
  *
- * Embeds the Express + Post-Quantum Flat-File backend directly inside an
- * Electron GUI desktop application — zero .bat files, zero .sh/.command
- * scripts, zero console/terminal windows, and zero external launchers:
+ * Embeds the built-in Express + Post-Quantum Flat-File webserver directly
+ * inside an Electron GUI desktop application — zero Node/npx requirement,
+ * zero external launchers, and zero terminal windows:
  *   - Windows: verselio-v<ver>-windows-<arch>-portable.exe & -setup.exe
  *   - macOS:   verselio-v<ver>-macos-<arch>.dmg (Verselio.app GUI bundle)
  *   - Linux:   verselio-v<ver>-linux-<arch>.AppImage
@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { build as esbuild } from 'esbuild';
 
 const VALID_TARGETS = new Set(['windows', 'macos', 'linux']);
@@ -56,7 +56,6 @@ function resolveReleaseVersion(versionArg, pkgJson) {
 }
 
 function toSemver(version) {
-  // Ensure strict semver (X.Y.Z or X.Y.Z-prerelease) required by electron-builder
   const match = String(version).match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(.*)$/);
   if (!match) return '1.0.0';
   const major = match[1] || '1';
@@ -96,7 +95,7 @@ function httpGetText(url) {
       });
     });
     req.on('error', reject);
-    req.setTimeout(4000, () => {
+    req.setTimeout(5000, () => {
       req.destroy(new Error('HTTP timeout'));
     });
   });
@@ -107,7 +106,7 @@ async function bundleElectronApp(rootDir) {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
-  console.log('Bundling Electron desktop main process with embedded Express + Post-Quantum server...');
+  console.log('Bundling Electron desktop main process with built-in Express + Post-Quantum webserver...');
   await esbuild({
     entryPoints: [path.join(rootDir, 'electron', 'main.ts')],
     outfile: path.join(outDir, 'main.cjs'),
@@ -116,7 +115,7 @@ async function bundleElectronApp(rootDir) {
     target: 'node22',
     format: 'cjs',
     minify: true,
-    external: ['electron', 'vite', 'esbuild', 'fsevents'],
+    external: ['electron'],
   });
 
   await esbuild({
@@ -135,6 +134,15 @@ async function bundleElectronApp(rootDir) {
   execFileSync(process.execPath, ['--check', mainBundle], { stdio: 'inherit' });
   execFileSync(process.execPath, ['--check', preloadBundle], { stdio: 'inherit' });
 
+  // Guard against accidental dev/CLI dependencies leaking into the desktop executable
+  const bundledMainText = fs.readFileSync(mainBundle, 'utf8');
+  if (bundledMainText.includes('require("vite")') || bundledMainText.includes("require('vite')")) {
+    throw new Error('Bundled electron-dist/main.cjs must never depend on vite at runtime.');
+  }
+  if (bundledMainText.includes('require("node:child_process")') || bundledMainText.includes('require("child_process")')) {
+    throw new Error('Bundled electron-dist/main.cjs must never spawn external shells/npx at runtime.');
+  }
+
   return {
     mainBundle,
     preloadBundle,
@@ -142,34 +150,29 @@ async function bundleElectronApp(rootDir) {
 }
 
 async function runEmbeddedServerSmokeTest(rootDir, workDir) {
-  console.log('Running embedded desktop server bundle smoke test...');
+  console.log('Running built-in desktop webserver bundle smoke test (port 3000 + fallback)...');
   const serverSmokeBundle = path.join(workDir, 'embedded-server-smoke.cjs');
   await esbuild({
-    entryPoints: [path.join(rootDir, 'server.ts')],
+    entryPoints: [path.join(rootDir, 'server', 'verselioServer.ts')],
     outfile: serverSmokeBundle,
     bundle: true,
     platform: 'node',
     target: 'node22',
     format: 'cjs',
     minify: true,
-    external: ['vite', 'esbuild', 'fsevents'],
   });
 
   const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-desktop-smoke-'));
-  const prevEmbedded = process.env.VERSELIO_EMBEDDED_DESKTOP;
-  const prevNodeEnv = process.env.NODE_ENV;
-  process.env.VERSELIO_EMBEDDED_DESKTOP = '1';
-  process.env.NODE_ENV = 'production';
-
   let running = null;
   try {
     const mod = await import(`file://${serverSmokeBundle.replace(/\\/g, '/')}`);
     const startFn = mod.startVerselioServer || mod.default?.startVerselioServer;
     if (typeof startFn !== 'function') {
-      throw new Error('Bundled server module does not export startVerselioServer()');
+      throw new Error('Bundled verselioServer module does not export startVerselioServer()');
     }
     running = await startFn({
-      port: 0,
+      port: 3000,
+      fallbackToRandomPort: true,
       host: '127.0.0.1',
       dataDir: tmpVault,
       assetsRoot: rootDir,
@@ -179,30 +182,112 @@ async function runEmbeddedServerSmokeTest(rootDir, workDir) {
 
     const health = await httpGetText(`${running.url}/api/system/health`);
     if (health.status !== 200) {
-      throw new Error(`Embedded server /api/system/health returned HTTP ${health.status}`);
+      throw new Error(`Built-in server /api/system/health returned HTTP ${health.status}`);
     }
     const parsed = JSON.parse(health.body);
     if (!parsed || parsed.ok !== true) {
-      throw new Error(`Embedded server health check returned invalid payload: ${health.body}`);
+      throw new Error(`Built-in server health check returned invalid payload: ${health.body}`);
     }
 
     const indexResp = await httpGetText(`${running.url}/`);
     if (indexResp.status !== 200 || !indexResp.body.toLowerCase().includes('<html')) {
-      throw new Error(`Embedded server did not serve production UI (status=${indexResp.status})`);
+      throw new Error(`Built-in server did not serve production UI (status=${indexResp.status})`);
     }
-    console.log(`Embedded desktop server smoke test PASSED (${running.url} -> health 200 OK & UI 200 OK).`);
+
+    const previewResp = await httpGetText(`${running.url}/site-preview/`);
+    if (previewResp.status !== 200 || !previewResp.body.toLowerCase().includes('<html')) {
+      throw new Error(`Built-in server did not serve /site-preview/ (status=${previewResp.status})`);
+    }
+
+    console.log(
+      `Built-in webserver smoke test PASSED (${running.url} -> health 200 OK, UI 200 OK, preview 200 OK).`
+    );
   } finally {
     if (running) {
       await running.close();
     }
-    if (prevEmbedded === undefined) delete process.env.VERSELIO_EMBEDDED_DESKTOP;
-    else process.env.VERSELIO_EMBEDDED_DESKTOP = prevEmbedded;
-    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = prevNodeEnv;
     try {
       fs.rmSync(tmpVault, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
     } catch {
       // Ignore transient temp dir lock on Windows runners
+    }
+  }
+}
+
+function findPackagedExecutable(stagingOutDir, target) {
+  if (target === 'windows') {
+    const winExe = path.join(stagingOutDir, 'win-unpacked', 'Verselio.exe');
+    return fs.existsSync(winExe) ? winExe : null;
+  }
+  if (target === 'macos') {
+    for (const sub of ['mac-arm64', 'mac', 'mac-x64']) {
+      const macBin = path.join(stagingOutDir, sub, 'Verselio.app', 'Contents', 'MacOS', 'Verselio');
+      if (fs.existsSync(macBin)) return macBin;
+    }
+    return null;
+  }
+  for (const sub of ['linux-unpacked', 'linux-arm64-unpacked']) {
+    const linBin = path.join(stagingOutDir, sub, 'verselio');
+    if (fs.existsSync(linBin)) return linBin;
+  }
+  return null;
+}
+
+function runPackagedElectronBinarySmokeTest(stagingOutDir, target, arch) {
+  // Only execute binary matching the host OS & CPU architecture
+  const hostTarget =
+    process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
+  if (target !== hostTarget || arch !== process.arch) {
+    return;
+  }
+
+  const execBin = findPackagedExecutable(stagingOutDir, target);
+  if (!execBin) {
+    throw new Error(`Packaged Electron executable not found inside ${stagingOutDir} for ${target}-${arch}`);
+  }
+
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-packaged-smoke-'));
+  const smokeEnv = {
+    ...process.env,
+    VERSELIO_DESKTOP_SMOKE_TEST: '1',
+    VERSELIO_DATA_DIR: tmpVault,
+  };
+
+  try {
+    if (target === 'linux') {
+      const hasDisplay = Boolean(process.env.DISPLAY);
+      const hasXvfb = spawnSync('which', ['xvfb-run'], { stdio: 'ignore' }).status === 0;
+      if (!hasDisplay && !hasXvfb) {
+        console.log('Skipping real GUI binary launch on headless Linux without xvfb-run (built-in server bundle smoke test already passed).');
+        return;
+      }
+      console.log(`Launching real packaged Electron binary smoke test: ${execBin}`);
+      if (hasDisplay) {
+        execFileSync(execBin, ['--no-sandbox', '--smoke-test'], {
+          env: smokeEnv,
+          stdio: 'inherit',
+          timeout: 30_000,
+        });
+      } else {
+        execFileSync('xvfb-run', ['-a', execBin, '--no-sandbox', '--smoke-test'], {
+          env: smokeEnv,
+          stdio: 'inherit',
+          timeout: 30_000,
+        });
+      }
+    } else {
+      console.log(`Launching real packaged Electron binary smoke test: ${execBin}`);
+      execFileSync(execBin, ['--smoke-test'], {
+        env: smokeEnv,
+        stdio: 'inherit',
+        timeout: 30_000,
+      });
+    }
+  } finally {
+    try {
+      fs.rmSync(tmpVault, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+    } catch {
+      // Ignore transient Windows temp lock
     }
   }
 }
@@ -243,21 +328,19 @@ async function main() {
 
   console.log(`Building Verselio v${version} native GUI desktop application for ${target}-${arch}...`);
 
-  // 1. Bundle Electron main + preload (with Express + Post-Quantum backend embedded in-process)
+  // 1. Bundle Electron main + preload with built-in Express + Post-Quantum webserver
   await bundleElectronApp(rootDir);
 
-  // 2. Optional live smoke test of the bundled embedded server
+  // 2. Smoke test the bundled built-in webserver before packaging
   if (smokeTest) {
     await runEmbeddedServerSmokeTest(rootDir, workDir);
   }
 
-  // 3. Prepare icon asset (512x512 PNG — electron-builder auto-converts to ICO/ICNS per OS)
+  // 3. Prepare icon and static web resources
   const iconPng = path.join(rootDir, 'public', 'pwa-512x512.png');
   const hasIcon = fs.existsSync(iconPng);
 
-  const extraResources = [
-    { from: 'dist', to: 'app-assets/dist' },
-  ];
+  const extraResources = [{ from: 'dist', to: 'app-assets/dist' }];
   if (fs.existsSync(path.join(rootDir, 'src', 'assets', 'images'))) {
     extraResources.push({ from: 'src/assets/images', to: 'app-assets/src/assets/images' });
   }
@@ -265,7 +348,7 @@ async function main() {
     extraResources.push({ from: 'public/pwa-512x512.png', to: 'app-assets/icon.png' });
   }
 
-  // 4. Write deterministic electron-builder config (zero external launchers, zero .bat/.sh)
+  // 4. Write deterministic electron-builder config (pure self-contained GUI executable)
   const ebConfig = {
     appId: 'com.verselio.cms',
     productName: 'Verselio',
@@ -281,11 +364,7 @@ async function main() {
       version: semverVersion,
       main: 'electron-dist/main.cjs',
     },
-    files: [
-      'electron-dist/**/*',
-      'package.json',
-      '!node_modules/**/*',
-    ],
+    files: ['electron-dist/**/*', 'package.json', '!node_modules/**/*'],
     extraResources,
     win: {
       ...(hasIcon ? { icon: iconPng } : {}),
@@ -331,7 +410,7 @@ async function main() {
   const configPath = path.join(workDir, 'electron-builder.json');
   fs.writeFileSync(configPath, `${JSON.stringify(ebConfig, null, 2)}\n`, 'utf8');
 
-  // 5. Run electron-builder for the requested platform + architecture
+  // 5. Package real native GUI executable via electron-builder
   const ebBin = resolveElectronBuilderBin(rootDir);
   const platformFlag = target === 'windows' ? '--win' : target === 'macos' ? '--mac' : '--linux';
   const archFlag = arch === 'arm64' ? '--arm64' : '--x64';
@@ -357,13 +436,14 @@ async function main() {
     });
   }
 
-  // 6. Collect final executable deliverables into release/ and write SHA-256 checksums
+  // 6. Execute the REAL packaged Electron binary (Verselio.exe / Verselio.app / verselio) to prove it boots cleanly
+  if (smokeTest) {
+    runPackagedElectronBinarySmokeTest(stagingOutDir, target, arch);
+  }
+
+  // 7. Collect final executable deliverables into release/ and write SHA-256 checksums
   const allowedExts =
-    target === 'windows'
-      ? ['.exe']
-      : target === 'macos'
-        ? ['.dmg']
-        : ['.AppImage'];
+    target === 'windows' ? ['.exe'] : target === 'macos' ? ['.dmg'] : ['.AppImage'];
 
   const producedFiles = [];
   for (const entry of fs.readdirSync(stagingOutDir, { withFileTypes: true })) {

@@ -1336,13 +1336,15 @@ test('Security PoC Verification: exported CMS code blocks XSS, CSS injection, we
   }
 });
 
-test('Native Laptop Desktop App embeds Express server inside Electron GUI with zero .bat or external launchers', () => {
+test('Native Laptop Desktop App embeds pure built-in webserver inside Electron GUI with zero .bat, npx, or Vite dependencies', () => {
   const wfPath = path.resolve(process.cwd(), '.github', 'workflows', 'verselio-cross-platform.yml');
   const wf = fs.readFileSync(wfPath, 'utf8').replace(/\r\n/g, '\n');
   const builderPath = path.resolve(process.cwd(), 'scripts', 'build-executable.mjs');
   const builder = fs.readFileSync(builderPath, 'utf8').replace(/\r\n/g, '\n');
   const electronMainPath = path.resolve(process.cwd(), 'electron', 'main.ts');
   const electronMain = fs.readFileSync(electronMainPath, 'utf8').replace(/\r\n/g, '\n');
+  const embeddedServerPath = path.resolve(process.cwd(), 'server', 'verselioServer.ts');
+  const embeddedServer = fs.readFileSync(embeddedServerPath, 'utf8').replace(/\r\n/g, '\n');
   const legacyLauncherPath = path.resolve(process.cwd(), 'scripts', 'package-release.mjs');
 
   assert.equal(fs.existsSync(legacyLauncherPath), false, 'Legacy .bat/.command launcher script must be removed');
@@ -1353,12 +1355,18 @@ test('Native Laptop Desktop App embeds Express server inside Electron GUI with z
     'Desktop builder must never emit .bat, .command, or .desktop external launchers'
   );
 
-  assert.ok(electronMain.includes('startVerselioServer'), 'Electron main process must embed startVerselioServer in-process');
-  assert.ok(electronMain.includes("host: '127.0.0.1'") && electronMain.includes('port: 0'), 'Embedded server must bind safely to an ephemeral loopback port');
+  // Critical: electron/main.ts must import pure server/verselioServer (never auto-starting server.ts)
+  assert.ok(electronMain.includes("../server/verselioServer"), 'Electron main process must import pure server/verselioServer without top-level auto-start');
+  assert.ok(electronMain.includes("host: '127.0.0.1'") && electronMain.includes('fallbackToRandomPort: true'), 'Built-in webserver must bind 127.0.0.1:3000 with automatic free-port fallback');
   assert.ok(electronMain.includes('new BrowserWindow') && electronMain.includes('contextIsolation: true') && electronMain.includes('nodeIntegration: false'), 'Electron GUI must use hardened BrowserWindow');
   assert.ok(electronMain.includes('requestSingleInstanceLock'), 'Desktop app must enforce single-instance focus');
+  assert.ok(electronMain.includes('runPackagedSmokeTest'), 'Electron main must support real packaged binary --smoke-test verification');
+
+  // Critical: built-in webserver module must never reference vite, child_process, or npx
+  assert.ok(!embeddedServer.includes("import('vite')") && !embeddedServer.includes('child_process') && !embeddedServer.includes('npx'), 'Built-in desktop webserver must have zero Vite, child_process, or npx dependencies');
 
   assert.ok(builder.includes('electron-builder'), 'Builder must package real GUI executables via electron-builder');
+  assert.ok(builder.includes('runPackagedElectronBinarySmokeTest'), 'Builder must execute real packaged Electron binary smoke test');
   assert.ok(builder.includes("target: 'portable'") && builder.includes("target: 'nsis'"), 'Builder must produce Windows Portable .exe and NSIS Setup .exe');
   assert.ok(builder.includes("target: 'dmg'") && builder.includes("target: 'AppImage'"), 'Builder must produce macOS .dmg and Linux .AppImage desktop apps');
 
@@ -1380,6 +1388,47 @@ test('Native Laptop Desktop App embeds Express server inside Electron GUI with z
   assert.ok(wf.includes('release-summary:') && wf.includes('GITHUB_STEP_SUMMARY'), 'Workflow must verify uploaded executables and publish download links in step summary');
   assert.ok(wf.includes('browserDownloadUrl'), 'Release summary must link direct browser download URLs');
 });
+
+test('Built-in desktop webserver starts cleanly on loopback, serves health API, and falls back automatically when port is busy', async () => {
+  const { startVerselioServer } = await import('./verselioServer');
+  const tmpVault1 = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-builtin-srv-1-'));
+  const tmpVault2 = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-builtin-srv-2-'));
+  let srv1: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+  let srv2: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+
+  try {
+    srv1 = await startVerselioServer({
+      port: 0,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      dataDir: tmpVault1,
+      isDesktopApp: true,
+    });
+    assert.ok(srv1.port > 0, 'First built-in webserver must bind a valid port');
+    const healthResp = await fetch(`${srv1.url}/api/system/health`);
+    assert.equal(healthResp.status, 200);
+    const healthJson = (await healthResp.json()) as { ok?: boolean };
+    assert.equal(healthJson.ok, true, 'Health endpoint must return ok: true');
+
+    // Attempt to bind the exact same occupied port with fallbackToRandomPort: true
+    srv2 = await startVerselioServer({
+      port: srv1.port,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      dataDir: tmpVault2,
+      isDesktopApp: true,
+    });
+    assert.notEqual(srv2.port, srv1.port, 'Built-in webserver must automatically fall back to a free port when preferred port is busy');
+    const healthResp2 = await fetch(`${srv2.url}/api/system/health`);
+    assert.equal(healthResp2.status, 200);
+  } finally {
+    if (srv2) await srv2.close();
+    if (srv1) await srv1.close();
+    fs.rmSync(tmpVault1, { recursive: true, force: true });
+    fs.rmSync(tmpVault2, { recursive: true, force: true });
+  }
+});
+
 
 
 

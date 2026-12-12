@@ -1,18 +1,18 @@
 /**
  * Verselio Flat-File CMS — Native Desktop Application Main Process (Electron).
  *
- * Embeds the Express + Post-Quantum Flat-File backend directly in-process on a
- * dedicated local loopback port (127.0.0.1:0) and presents a native desktop
- * BrowserWindow with zero .bat/.sh launchers, zero terminal windows, and zero
- * external runtime dependencies.
+ * Embeds the built-in Express + Post-Quantum Flat-File webserver directly
+ * in-process (binding 127.0.0.1:3000 with automatic fallback to a free port
+ * if 3000 is busy) and renders Verselio in a native OS BrowserWindow.
+ * Zero Node.js/npm/npx installation, zero .bat/.sh launchers, zero terminal windows.
  */
-process.env.VERSELIO_EMBEDDED_DESKTOP = '1';
-process.env.NODE_ENV = 'production';
-
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, Menu, shell, type MenuItemConstructorOptions } from 'electron';
-import { startVerselioServer, type RunningVerselioServer } from '../server';
+import { startVerselioServer, type RunningVerselioServer } from '../server/verselioServer';
+
+process.env.NODE_ENV = 'production';
 
 let mainWindow: BrowserWindow | null = null;
 let embeddedServer: RunningVerselioServer | null = null;
@@ -35,6 +35,25 @@ function resolvePackagedPaths(): {
   ];
   const iconPath = iconCandidates.find((p) => fs.existsSync(p));
   return { assetsRoot, distDir, iconPath };
+}
+
+function httpGetText(url: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode || 0,
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(5000, () => {
+      req.destroy(new Error(`HTTP timeout requesting ${url}`));
+    });
+  });
 }
 
 function buildNativeMenu(serverUrl: string, vaultDir: string, iconPath?: string): Menu {
@@ -82,6 +101,12 @@ function buildNativeMenu(serverUrl: string, vaultDir: string, iconPath?: string)
           },
         },
         {
+          label: `Open Built-in Webserver in Browser (${serverUrl})`,
+          click: () => {
+            void shell.openExternal(serverUrl);
+          },
+        },
+        {
           label: 'Open Post-Quantum Vault Folder',
           click: () => {
             void shell.openPath(vaultDir);
@@ -118,20 +143,36 @@ function buildNativeMenu(serverUrl: string, vaultDir: string, iconPath?: string)
     },
     {
       label: 'Window',
-      submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(isMac ? [{ role: 'front' as const }] : [{ role: 'close' as const }])],
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        ...(isMac ? [{ role: 'front' as const }] : [{ role: 'close' as const }]),
+      ],
     },
   ];
   return Menu.buildFromTemplate(template);
 }
 
-async function createDesktopWindow(): Promise<void> {
+async function ensureEmbeddedServer(): Promise<{
+  server: RunningVerselioServer;
+  iconPath: string | undefined;
+}> {
   const { assetsRoot, distDir, iconPath } = resolvePackagedPaths();
+  if (!fs.existsSync(path.join(distDir, 'index.html'))) {
+    throw new Error(`Bundled web assets not found at ${distDir}`);
+  }
+
   const dataDir =
     process.env.VERSELIO_DATA_DIR || path.join(app.getPath('userData'), 'verselio-store');
+  const preferredPort =
+    process.env.VERSELIO_DESKTOP_SMOKE_TEST === '1'
+      ? 0
+      : Number(process.env.PORT) || 3000;
 
   if (!embeddedServer) {
     embeddedServer = await startVerselioServer({
-      port: 0,
+      port: preferredPort,
+      fallbackToRandomPort: true,
       host: '127.0.0.1',
       dataDir,
       assetsRoot,
@@ -140,8 +181,42 @@ async function createDesktopWindow(): Promise<void> {
     });
   }
 
-  const serverUrl = embeddedServer.url;
-  Menu.setApplicationMenu(buildNativeMenu(serverUrl, embeddedServer.vaultRootDir, iconPath));
+  return { server: embeddedServer, iconPath };
+}
+
+async function runPackagedSmokeTest(): Promise<void> {
+  const { server } = await ensureEmbeddedServer();
+  const health = await httpGetText(`${server.url}/api/system/health`);
+  if (health.status !== 200) {
+    throw new Error(`Built-in webserver /api/system/health returned HTTP ${health.status}`);
+  }
+  const parsed = JSON.parse(health.body) as { ok?: boolean };
+  if (!parsed || parsed.ok !== true) {
+    throw new Error(`Unexpected health payload: ${health.body}`);
+  }
+
+  const ui = await httpGetText(`${server.url}/`);
+  if (ui.status !== 200 || !ui.body.toLowerCase().includes('<html')) {
+    throw new Error(`Built-in webserver did not serve CMS UI (status=${ui.status})`);
+  }
+
+  const preview = await httpGetText(`${server.url}/site-preview/`);
+  if (preview.status !== 200 || !preview.body.toLowerCase().includes('<html')) {
+    throw new Error(`Built-in webserver did not serve static /site-preview/ (status=${preview.status})`);
+  }
+
+  console.log(
+    `PACKAGED ELECTRON SMOKE TEST PASSED: ${server.url} (health=200, ui=200, preview=200)`
+  );
+  await server.close();
+  embeddedServer = null;
+  app.exit(0);
+}
+
+async function createDesktopWindow(): Promise<void> {
+  const { server, iconPath } = await ensureEmbeddedServer();
+  const serverUrl = server.url;
+  Menu.setApplicationMenu(buildNativeMenu(serverUrl, server.vaultRootDir, iconPath));
 
   const preloadPath = path.join(__dirname, 'preload.cjs');
   mainWindow = new BrowserWindow({
@@ -165,7 +240,6 @@ async function createDesktopWindow(): Promise<void> {
     mainWindow?.show();
   });
 
-  // Open local preview popups inside native windows; route external URLs to default OS browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith(serverUrl)) {
       return {
@@ -197,49 +271,69 @@ async function createDesktopWindow(): Promise<void> {
   await mainWindow.loadURL(serverUrl);
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+const isSmokeMode =
+  process.env.VERSELIO_DESKTOP_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 
+if (isSmokeMode) {
   app.whenReady().then(async () => {
     try {
-      await createDesktopWindow();
+      await runPackagedSmokeTest();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error('Verselio Desktop startup error:', err);
-      dialog.showErrorBox('Verselio Startup Error', `Failed to start embedded CMS engine:\n${message}`);
-      app.quit();
+      console.error('Packaged Electron smoke test FAILED:', err);
+      if (embeddedServer) {
+        await embeddedServer.close().catch(() => {});
+      }
+      app.exit(1);
     }
   });
+} else {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock();
+  if (!gotSingleInstanceLock) {
+    app.quit();
+  } else {
+    app.on('second-instance', () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      void createDesktopWindow();
-    }
-  });
-
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      app.quit();
-    }
-  });
-
-  app.on('before-quit', (event) => {
-    if (embeddedServer && !isShuttingDown) {
-      isShuttingDown = true;
-      event.preventDefault();
-      const srv = embeddedServer;
-      embeddedServer = null;
-      void srv.close().finally(() => {
+    app.whenReady().then(async () => {
+      try {
+        await createDesktopWindow();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('Verselio Desktop startup error:', err);
+        dialog.showErrorBox(
+          'Verselio Startup Error',
+          `Failed to start built-in CMS webserver:\n${message}`
+        );
         app.quit();
-      });
-    }
-  });
+      }
+    });
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        void createDesktopWindow();
+      }
+    });
+
+    app.on('window-all-closed', () => {
+      if (process.platform !== 'darwin') {
+        app.quit();
+      }
+    });
+
+    app.on('before-quit', (event) => {
+      if (embeddedServer && !isShuttingDown) {
+        isShuttingDown = true;
+        event.preventDefault();
+        const srv = embeddedServer;
+        embeddedServer = null;
+        void srv.close().finally(() => {
+          app.quit();
+        });
+      }
+    });
+  }
 }
