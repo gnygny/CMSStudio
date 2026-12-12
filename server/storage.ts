@@ -1263,68 +1263,7 @@ export class FlatFileCmsStore {
       },
     ];
 
-    const plugins: PluginItem[] = [
-      {
-        id: 'plg-static-search',
-        name: 'Fast Static Search Indexer',
-        version: '2.4.0',
-        author: 'Verselio Core',
-        category: 'search',
-        description: 'Builds a compressed JSON inverted index exported inside the static ZIP for millisecond client search.',
-        enabled: true,
-        config: { minQueryLength: 2, maxResults: 12, includeTags: true },
-      },
-      {
-        id: 'plg-plyr-engine',
-        name: 'Plyr HTML5 Media Engine',
-        version: '3.7.8',
-        author: 'Verselio Core',
-        category: 'media',
-        description: 'Updatable accessible HTML5 audio & video player with playback speed, captions, and keyboard controls.',
-        enabled: true,
-        config: { defaultSpeed: 1, captionsEnabled: true, seekStepSeconds: 10 },
-      },
-      {
-        id: 'plg-core-lightbox',
-        name: 'Core Lightbox Gallery',
-        version: '1.9.2',
-        author: 'Verselio Core',
-        category: 'media',
-        description: 'Zero-dependency HTML5 image gallery lightbox with zoom, captions, slideshow, and touch swipe.',
-        enabled: true,
-        config: { enableZoom: true, slideshowMs: 4000, showThumbnails: true },
-      },
-      {
-        id: 'plg-rss-resizer',
-        name: 'RSS 2.0 Resized Media Feed',
-        version: '1.5.0',
-        author: 'Verselio Core',
-        category: 'seo',
-        description: 'Generates standards-compliant rss.xml with title, description, and resized hero image enclosures.',
-        enabled: true,
-        config: { width: 800, height: 450, itemLimit: 20 },
-      },
-      {
-        id: 'plg-paypal-paywall',
-        name: 'PayPal Content Paywall',
-        version: '1.3.1',
-        author: 'Verselio Commerce',
-        category: 'commerce',
-        description: 'Gates premium posts behind a one-time PayPal unlock while keeping teaser excerpts crawlable.',
-        enabled: true,
-        config: { currency: 'USD', previewParagraphs: 1 },
-      },
-      {
-        id: 'plg-gdpr-shield',
-        name: 'Zero-Cookie GDPR / CCPA / PECR Shield',
-        version: '3.0.0',
-        author: 'Verselio Security',
-        category: 'security',
-        description: 'Strips third-party beacons, enforces zero cookies & zero localStorage, and injects strict CSP headers.',
-        enabled: true,
-        config: { strictCsp: true, stripReferrers: true },
-      },
-    ];
+    const plugins: PluginItem[] = this.createBuiltInPlugins();
 
     const groups: UserGroup[] = [
       {
@@ -1829,7 +1768,14 @@ export class FlatFileCmsStore {
       }
     }
 
-    const plugins = this.readEncryptedFile<PluginItem[]>(safeResolve(this.dirs.plugins, 'registry.vsl.pq')) ?? [];
+    const storedPlugins =
+      this.readEncryptedFile<PluginItem[]>(safeResolve(this.dirs.plugins, 'registry.vsl.pq')) ?? [];
+    const builtInPlugins = this.createBuiltInPlugins();
+    const existingPluginIds = new Set(storedPlugins.map((p) => p.id));
+    const plugins: PluginItem[] = [
+      ...storedPlugins,
+      ...builtInPlugins.filter((p) => !existingPluginIds.has(p.id)),
+    ];
     const collections = this.readEncryptedFile<{
       aliases: UrlAlias[];
       media: MediaItem[];
@@ -1902,6 +1848,121 @@ export class FlatFileCmsStore {
 
     this.stateCache = bundle;
     return bundle;
+  }
+
+  private createBuiltInPlugins(): PluginItem[] {
+    return [
+      {
+        id: 'plg-static-search',
+        name: 'Fast Static Search Indexer',
+        version: '2.4.0',
+        author: 'Verselio Core',
+        category: 'search',
+        description: 'Builds a compressed JSON inverted index exported inside the static ZIP for millisecond client search.',
+        enabled: true,
+        config: { minQueryLength: 2, maxResults: 12, includeTags: true },
+      },
+      {
+        id: 'plg-plyr-engine',
+        name: 'Plyr HTML5 Media Engine',
+        version: '3.7.8',
+        author: 'Verselio Core',
+        category: 'media',
+        description: 'Updatable accessible HTML5 audio & video player with playback speed, captions, and keyboard controls.',
+        enabled: true,
+        config: { defaultSpeed: 1, captionsEnabled: true, seekStepSeconds: 10 },
+      },
+      {
+        id: 'plg-core-lightbox',
+        name: 'Core Lightbox Gallery',
+        version: '1.9.2',
+        author: 'Verselio Core',
+        category: 'media',
+        description: 'Zero-dependency HTML5 image gallery lightbox with zoom, captions, slideshow, and touch swipe.',
+        enabled: true,
+        config: { enableZoom: true, slideshowMs: 4000, showThumbnails: true },
+      },
+      {
+        id: 'plg-flex-gallery',
+        name: 'Flex Gallery Accordion',
+        version: '1.0.0',
+        author: 'Verselio Media',
+        category: 'media',
+        description: 'Interactive expanding flex-panel showcase block with smooth CSS transitions, hover/click expand, and vertical label strips.',
+        enabled: true,
+        config: { defaultHeightPx: 440, expandOnHover: true, showNumbers: true },
+      },
+      {
+        id: 'plg-grid-mosaic',
+        name: 'CSS Grid Mosaic Gallery',
+        version: '1.0.0',
+        author: 'Verselio Media',
+        category: 'media',
+        description: 'Responsive CSS Grid mosaic block supporting custom column counts, tile column/row spans, and caption overlays.',
+        enabled: true,
+        config: { defaultColumns: 4, defaultRowHeightPx: 170, defaultGapPx: 12 },
+      },
+      {
+        id: 'plg-timeline',
+        name: 'Scrollable Timeline Block',
+        version: '1.0.0',
+        author: 'Verselio Editorial',
+        category: 'content',
+        description: 'Customizable chronological timeline block supporting vertical or horizontal layouts and optional scroll containers.',
+        enabled: true,
+        config: { defaultOrientation: 'vertical', scrollableByDefault: true, defaultMaxHeightPx: 420 },
+      },
+      {
+        id: 'plg-osm-map',
+        name: 'OpenStreetMap Embed Block',
+        version: '1.0.0',
+        author: 'Verselio Geo',
+        category: 'content',
+        description: 'Zero-API-key OpenStreetMap interactive embed block with latitude/longitude marker, zoom, and custom height.',
+        enabled: true,
+        config: { defaultZoom: 13, defaultHeightPx: 380, showMarker: true },
+      },
+      {
+        id: 'plg-charts',
+        name: 'Interactive Chart.js Block',
+        version: '4.5.0',
+        author: 'Verselio Data',
+        category: 'content',
+        description: 'Interactive statistics & data visualizations powered by Chart.js: area, bar, bubble, doughnut, pie, line, mixed, polar area, radar, and scatter charts.',
+        enabled: true,
+        config: { defaultHeightPx: 340, showLegend: true, showGrid: true },
+      },
+      {
+        id: 'plg-rss-resizer',
+        name: 'RSS 2.0 Resized Media Feed',
+        version: '1.5.0',
+        author: 'Verselio Core',
+        category: 'seo',
+        description: 'Generates standards-compliant rss.xml with title, description, and resized hero image enclosures.',
+        enabled: true,
+        config: { width: 800, height: 450, itemLimit: 20 },
+      },
+      {
+        id: 'plg-paypal-paywall',
+        name: 'PayPal Content Paywall',
+        version: '1.3.1',
+        author: 'Verselio Commerce',
+        category: 'commerce',
+        description: 'Gates premium posts behind a one-time PayPal unlock while keeping teaser excerpts crawlable.',
+        enabled: true,
+        config: { currency: 'USD', previewParagraphs: 1 },
+      },
+      {
+        id: 'plg-gdpr-shield',
+        name: 'Zero-Cookie GDPR / CCPA / PECR Shield',
+        version: '3.0.0',
+        author: 'Verselio Security',
+        category: 'security',
+        description: 'Strips third-party beacons, enforces zero cookies & zero localStorage, and injects strict CSP headers.',
+        enabled: true,
+        config: { strictCsp: true, stripReferrers: true },
+      },
+    ];
   }
 
   public updateState(mutator: (state: CmsStateBundle) => void, triggerSaveBackup = false): CmsStateBundle {

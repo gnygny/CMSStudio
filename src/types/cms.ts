@@ -6,6 +6,11 @@ export type ContentBlockType =
   | 'paragraph'
   | 'image'
   | 'gallery'
+  | 'flex_gallery'
+  | 'grid_mosaic'
+  | 'timeline'
+  | 'map'
+  | 'charts'
   | 'media'
   | 'quote'
   | 'code'
@@ -13,6 +18,67 @@ export type ContentBlockType =
   | 'array_list'
   | 'animation'
   | 'custom_file';
+
+export interface FlexGallerySlide {
+  id: string;
+  title: string;
+  subtitle?: string;
+  url: string;
+  alt: string;
+  accentColor?: string;
+}
+
+export interface TimelineItem {
+  id: string;
+  date: string;
+  title: string;
+  subtitle?: string;
+  description: string;
+  imageUrl?: string;
+  badge?: string;
+}
+
+export interface MosaicTile {
+  id: string;
+  url: string;
+  alt: string;
+  caption?: string;
+  colSpan?: 1 | 2 | 3;
+  rowSpan?: 1 | 2;
+}
+
+export type ChartBlockType =
+  | 'area'
+  | 'bar'
+  | 'bubble'
+  | 'doughnut'
+  | 'pie'
+  | 'line'
+  | 'mixed'
+  | 'polarArea'
+  | 'radar'
+  | 'scatter';
+
+export interface ChartDatasetConfig {
+  id: string;
+  label: string;
+  color: string;
+  data: number[];
+  points?: Array<{ x: number; y: number; r?: number }>;
+  seriesType?: 'bar' | 'line';
+}
+
+export interface ChartBlockConfig {
+  chartType: ChartBlockType;
+  title: string;
+  subtitle?: string;
+  labels: string[];
+  datasets: ChartDatasetConfig[];
+  legendPosition: 'top' | 'bottom' | 'left' | 'right' | 'none';
+  showGrid: boolean;
+  smoothTension: number;
+  heightPx: number;
+}
 
 export interface ContentBlock {
   id: string;
@@ -35,6 +101,27 @@ export interface ContentBlock {
     animationId?: string;
     fileName?: string;
     fileUrl?: string;
+    // Flex Gallery block
+    flexSlides?: FlexGallerySlide[];
+    flexHeightPx?: number;
+    // Timeline block
+    timelineItems?: TimelineItem[];
+    timelineOrientation?: 'vertical' | 'horizontal';
+    timelineScrollable?: boolean;
+    timelineMaxHeightPx?: number;
+    // CSS Grid Mosaic Gallery block
+    mosaicTiles?: MosaicTile[];
+    mosaicColumns?: 2 | 3 | 4;
+    mosaicGapPx?: number;
+    mosaicRowHeightPx?: number;
+    // OpenStreetMap block
+    mapLat?: number;
+    mapLng?: number;
+    mapZoom?: number;
+    mapLabel?: string;
+    mapHeightPx?: number;
+    // Interactive Charts block
+    chartConfig?: ChartBlockConfig;
   };
 }
 
@@ -112,6 +199,9 @@ export interface PostEntry extends BaseEntry {
   featured: boolean;
   ratingAvg?: number;
   ratingCount?: number;
+  starVotes?: Record<string, number>;
+  likesCount?: number;
+  likeVoters?: string[];
   paywall: PaywallConfig;
 }
 
@@ -145,7 +235,21 @@ export type ImageEffectPreset =
   | 'sepia'
   | 'duotone';
 
-export type ImageHoverEffect = 'none' | 'zoom' | 'lift' | 'color-reveal' | 'ken-burns' | 'tilt';
+export type ImageHoverEffect =
+  | 'none'
+  | 'zoom'
+  | 'lift'
+  | 'color-reveal'
+  | 'ken-burns'
+  | 'tilt'
+  | 'blur'
+  | 'color-shift'
+  | 'opacity'
+  | 'rotate'
+  | 'parallax'
+  | 'shape-morph'
+  | 'glow'
+  | 'glassmorphic';
 export type ImageFrameStyle = 'none' | 'rounded' | 'editorial-border' | 'polaroid' | 'circle';
 
 export interface ImageEffectsConfig {
@@ -408,11 +512,20 @@ export type ThemeStylePresetId =
   | 'brutalist-press'
   | 'warm-monograph'
   | 'botanical-craft'
-  | 'monospace-lab';
+  | 'monospace-lab'
+  | 'midnight-aurora'
+  | 'terracotta-atelier'
+  | 'cyber-slate'
+  | 'kyoto-paper'
+  | 'oceanic-folio'
+  | 'espresso-journal'
+  | 'bauhaus-primary'
+  | 'pastel-atelier';
 
 export type PostCardPresetId =
   | 'swiss-editorial'
   | 'studio-3d'
+  | 'parallax-depth-card'
   | 'brutalist-offset'
   | 'glass-horizon'
   | 'gallery-frame'
@@ -429,7 +542,13 @@ export type PostCardLayout =
 export type PostCardBorderRadius = 'square' | 'subtle' | 'rounded' | 'soft' | 'pill-top';
 export type PostCardBorderWidth = 'none' | 'thin' | 'medium' | 'thick';
 export type PostCardSurfaceStyle = 'paper' | 'tinted' | 'glass' | 'dark-contrast' | 'outlined';
-export type PostCard3DEffect = 'none' | 'tilt-subtle' | 'tilt-deep' | 'isometric-lift' | 'parallax-float';
+export type PostCard3DEffect =
+  | 'none'
+  | 'tilt-subtle'
+  | 'tilt-deep'
+  | 'isometric-lift'
+  | 'parallax-float'
+  | 'parallax-depth';
 export type PostCardShadowDepth = 'none' | 'soft' | 'medium' | 'deep' | 'hard-offset';
 export type PostCardShadowOrientation =
   | 'bottom'
@@ -463,6 +582,7 @@ export interface PostCardDesignConfig {
   separatorStyle: PostCardSeparatorStyle;
   accentOrnament: 'none' | 'top-bar' | 'bottom-bar' | 'corner-index';
   showStarVoting: boolean;
+  showHeartLike: boolean;
   showCopyLink: boolean;
   showAuthor: boolean;
   showDate: boolean;
@@ -661,6 +781,37 @@ export interface AnalyticsSnapshot {
     monthlyFolders: Array<{ month: string; files: number; bytes: number }>;
     estimatedMemoryMb: number;
   };
+}
+
+export type EpubPageSize = '6x9' | '5.5x8.5' | 'a5' | 'a4' | 'kindle' | 'tablet';
+export type EpubPageLayout = 'classic-book' | 'modern-editorial' | 'magazine-split' | 'illustrated-folio';
+export type EpubImageShape = 'none' | 'rounded' | 'circle' | 'arch' | 'squircle' | 'diamond' | 'editorial-frame';
+
+export interface EpubExportOptions {
+  selectedPostIds: string[];
+  selectedPageIds: string[];
+  includedBlockTypes: ContentBlockType[];
+  pageSize: EpubPageSize;
+  layout: EpubPageLayout;
+  imageShape: EpubImageShape;
+  fontFamily: 'serif' | 'sans' | 'editorial-mix';
+  fontSizePx: number;
+  lineHeight: number;
+  marginMm: number;
+  includeCover: boolean;
+  includeToc: boolean;
+  includeDropCaps: boolean;
+  includeRunningHeader: boolean;
+  bookTitle: string;
+  bookSubtitle: string;
+  bookAuthor: string;
+  publisher: string;
+  isbn: string;
+  language: string;
+  editionNote: string;
+  dedication: string;
+  coverAccentColor: string;
+  coverImageUrl: string;
 }
 
 export interface CmsStateBundle {

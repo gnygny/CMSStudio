@@ -43,9 +43,16 @@ import {
 } from '../utils/blueprints';
 import { markdownToSafeHtml } from '../utils/content';
 import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
+import { ChartBlockEditor, createDefaultChartConfig } from './ChartBlockEditor';
 import { EmojiPickerButton } from './EmojiPicker';
 import { ImageEffectsModal } from './ImageEffectsModal';
 import { PlyrMediaPlayer } from './PlyrMediaPlayer';
+import {
+  FlexGalleryBlockEditor,
+  GridMosaicBlockEditor,
+  OsmMapBlockEditor,
+  TimelineBlockEditor,
+} from './RichBlockEditors';
 
 interface EntryEditorProps {
   kind: 'post' | 'page';
@@ -57,11 +64,16 @@ interface EntryEditorProps {
   onCancel: () => void;
 }
 
-const BLOCK_OPTIONS: Array<{ type: ContentBlockType; label: string }> = [
+const BLOCK_OPTIONS: Array<{ type: ContentBlockType; label: string; pluginId?: string }> = [
   { type: 'heading', label: 'Heading' },
   { type: 'paragraph', label: 'Paragraph' },
   { type: 'image', label: 'Image' },
   { type: 'gallery', label: 'Lightbox Gallery' },
+  { type: 'flex_gallery', label: 'Flex Gallery', pluginId: 'plg-flex-gallery' },
+  { type: 'grid_mosaic', label: 'Grid Mosaic', pluginId: 'plg-grid-mosaic' },
+  { type: 'timeline', label: 'Timeline', pluginId: 'plg-timeline' },
+  { type: 'map', label: 'OpenStreetMap', pluginId: 'plg-osm-map' },
+  { type: 'charts', label: 'Charts (Chart.js)', pluginId: 'plg-charts' },
   { type: 'media', label: 'Plyr Audio/Video' },
   { type: 'quote', label: 'Quote' },
   { type: 'code', label: 'Code' },
@@ -117,6 +129,9 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
   };
 
   const addBlock = (type: ContentBlockType) => {
+    const visualMedia = state.media.filter(
+      (m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'
+    );
     const newBlock: ContentBlock = {
       id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type,
@@ -126,7 +141,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
           : type === 'paragraph'
             ? { text: '' }
             : type === 'image'
-              ? { url: state.media.find((m) => m.kind === 'image')?.url || '', alt: '', caption: '' }
+              ? { url: visualMedia[0]?.url || '', alt: '', caption: '' }
               : type === 'gallery'
                 ? (state.galleries && state.galleries.length > 0
                     ? {
@@ -136,24 +151,82 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       }
                     : {
                         columns: 3,
-                        images: state.media
-                          .filter((m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated')
+                        images: visualMedia
                           .slice(0, 2)
                           .map((m) => ({ url: m.url, alt: m.alt, caption: m.caption })),
                       })
-                : type === 'media'
-                  ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
-                  : type === 'quote'
-                    ? { text: '', author: '' }
-                    : type === 'code'
-                      ? { language: 'html', text: '' }
-                      : type === 'callout'
-                        ? { text: '' }
-                        : type === 'array_list'
-                          ? { items: [{ label: 'Key', value: 'Value' }] }
-                          : type === 'animation'
-                            ? { animationId: state.animations[0]?.id || '' }
-                            : { fileName: 'specification.pdf', fileUrl: '' },
+                : type === 'flex_gallery'
+                  ? {
+                      flexHeightPx: 420,
+                      flexSlides: visualMedia.slice(0, 3).map((m, idx) => ({
+                        id: `fg-${Date.now()}-${idx}`,
+                        title: m.title,
+                        subtitle: m.caption || 'Click or hover to expand panel',
+                        url: m.url,
+                        alt: m.alt || m.title,
+                      })),
+                    }
+                  : type === 'grid_mosaic'
+                    ? {
+                        mosaicColumns: 4,
+                        mosaicGapPx: 14,
+                        mosaicRowHeightPx: 170,
+                        mosaicTiles: visualMedia.slice(0, 4).map((m, idx) => ({
+                          id: `mt-${Date.now()}-${idx}`,
+                          url: m.url,
+                          alt: m.alt || m.title,
+                          caption: m.title,
+                          colSpan: idx === 0 ? 2 : 1,
+                          rowSpan: idx === 0 ? 2 : 1,
+                        })),
+                      }
+                    : type === 'timeline'
+                      ? {
+                          timelineOrientation: 'vertical',
+                          timelineScrollable: true,
+                          timelineMaxHeightPx: 420,
+                          timelineItems: [
+                            {
+                              id: `tl-${Date.now()}-1`,
+                              date: '2025 Q1',
+                              title: 'Concept & Material Studies',
+                              subtitle: 'Initial architectural sketches',
+                              description: 'Explored timber joinery, thermal envelope, and north-light apertures.',
+                              badge: 'Phase 1',
+                            },
+                            {
+                              id: `tl-${Date.now()}-2`,
+                              date: '2025 Q4',
+                              title: 'Fabrication & Completion',
+                              subtitle: 'On-site assembly',
+                              description: 'Completed cantilevered oak framing and published the companion monograph.',
+                              badge: 'Launch',
+                            },
+                          ],
+                        }
+                      : type === 'map'
+                        ? {
+                            mapLat: state.globals.map?.lat ?? 47.3724,
+                            mapLng: state.globals.map?.lng ?? 8.5423,
+                            mapZoom: state.globals.map?.zoom ?? 14,
+                            mapLabel: state.globals.map?.label || 'Verselio Studio — Zurich',
+                            mapHeightPx: 360,
+                          }
+                        : type === 'charts'
+                          ? { chartConfig: createDefaultChartConfig('bar') }
+                          : type === 'media'
+                            ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
+                            : type === 'quote'
+                              ? { text: '', author: '' }
+                              : type === 'code'
+                                ? { language: 'html', text: '' }
+                                : type === 'callout'
+                                  ? { text: '' }
+                                  : type === 'array_list'
+                                    ? { items: [{ label: 'Key', value: 'Value' }] }
+                                    : type === 'animation'
+                                      ? { animationId: state.animations[0]?.id || '' }
+                                      : { fileName: 'specification.pdf', fileUrl: '' },
     };
     setDraft((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock] }));
   };
@@ -884,6 +957,44 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       </select>
                     )}
 
+                    {block.type === 'flex_gallery' && (
+                      <FlexGalleryBlockEditor
+                        data={block.data}
+                        media={state.media}
+                        onChange={(patch) => updateBlock(block.id, patch)}
+                      />
+                    )}
+
+                    {block.type === 'grid_mosaic' && (
+                      <GridMosaicBlockEditor
+                        data={block.data}
+                        media={state.media}
+                        onChange={(patch) => updateBlock(block.id, patch)}
+                      />
+                    )}
+
+                    {block.type === 'timeline' && (
+                      <TimelineBlockEditor
+                        data={block.data}
+                        media={state.media}
+                        onChange={(patch) => updateBlock(block.id, patch)}
+                      />
+                    )}
+
+                    {block.type === 'map' && (
+                      <OsmMapBlockEditor
+                        data={block.data}
+                        onChange={(patch) => updateBlock(block.id, patch)}
+                      />
+                    )}
+
+                    {block.type === 'charts' && (
+                      <ChartBlockEditor
+                        config={block.data.chartConfig || createDefaultChartConfig('bar')}
+                        onChange={(chartConfig) => updateBlock(block.id, { chartConfig })}
+                      />
+                    )}
+
                     {block.type === 'custom_file' && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
@@ -910,7 +1021,11 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                     Insert Content Block
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {BLOCK_OPTIONS.map((opt) => (
+                    {BLOCK_OPTIONS.filter((opt) => {
+                      if (!opt.pluginId) return true;
+                      const plugin = state.plugins.find((p) => p.id === opt.pluginId);
+                      return !plugin || plugin.enabled;
+                    }).map((opt) => (
                       <button
                         key={opt.type}
                         type="button"

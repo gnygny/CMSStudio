@@ -718,9 +718,266 @@ test('Store cart operations, Luhn/expiry/payment validation, safe masking, and i
   }
 });
 
+test('Android workflow fixes sdkmanager tools error with explicit modern SDK packages', () => {
+  const wfPath = path.resolve(process.cwd(), '.github', 'workflows', 'verselio-cross-platform.yml');
+  const wf = fs.readFileSync(wfPath, 'utf8');
+  assert.ok(wf.includes('android-actions/setup-android@v4'), 'Android job must use setup-android@v4');
+  assert.ok(
+    wf.includes('platforms;android-35') && wf.includes('build-tools;35.0.0') && wf.includes('platform-tools'),
+    'Android job must explicitly specify valid SDK packages instead of legacy tools'
+  );
+  assert.ok(!/packages:\s*['"]?tools\b/.test(wf), 'Workflow must never request removed legacy tools package');
+});
 
+test('Gallery relative asset URLs resolve to bundled images (never broken links) and inline store/search bootstrap + magnifier export cleanly', async () => {
+  assert.equal(sanitizeMediaUrl('assets/media/hero.jpg'), 'assets/media/hero.jpg');
+  assert.equal(sanitizeMediaUrl('../assets/media/gallery-1.jpg'), '../assets/media/gallery-1.jpg');
+  assert.equal(sanitizeMediaUrl('javascript:alert(1)'), '#');
 
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-gallery-fix-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const state = cms.getState();
 
+    // Ensure all 5 new block plugins exist in store
+    const pluginIds = new Set(state.plugins.map((p) => p.id));
+    for (const id of ['plg-flex-gallery', 'plg-grid-mosaic', 'plg-timeline', 'plg-osm-map', 'plg-charts']) {
+      assert.ok(pluginIds.has(id), `Expected built-in plugin ${id}`);
+    }
 
+    const { zipBuffer } = await buildStaticSiteZip(state);
+    const zip = await JSZip.loadAsync(zipBuffer);
 
+    const postHtml = (await zip.file('posts/timber-concrete-morning-mist.html')?.async('string')) || '';
+    assert.ok(postHtml.includes('vsl-gallery'), 'Post must include gallery markup');
+    assert.ok(postHtml.includes('src="../assets/media/'), 'Gallery images must resolve to bundled ../assets/media/ paths');
+    assert.ok(!postHtml.includes('src="#"'), 'Gallery must never fall back to broken src="#" links');
+    assert.ok(!postHtml.includes('src="/src/assets/images/'), 'Gallery must not leave raw /src/assets/images/ links in exported HTML');
 
+    const indexHtml = (await zip.file('index.html')?.async('string')) || '';
+    const searchHtml = (await zip.file('search.html')?.async('string')) || '';
+    const storeHtml = (await zip.file('store.html')?.async('string')) || '';
+    assert.ok(indexHtml.includes('data-vsl-search-submit="true"'), 'Header must render magnifying glass search launch button');
+    assert.ok(indexHtml.includes('id="vsl-search-bootstrap"'), 'HTML pages must embed inline search index bootstrap');
+    assert.ok(searchHtml.includes('data-vsl-page-search-submit="true"'), 'search.html must include magnifying glass submit button');
+    assert.ok(storeHtml.includes('id="vsl-store-bootstrap"'), 'store.html must embed inline store catalog bootstrap');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Theme presets (16), image hover motion effects (14), unique per-user star & heart voting, and 3D Depth Parallax Cards work accurately', async () => {
+  const {
+    THEME_STYLE_PRESETS,
+    IMAGE_HOVER_EFFECT_OPTIONS,
+    buildScrollEffectsCss,
+    DEFAULT_SCROLL_EFFECTS,
+  } = await import('../src/utils/effects');
+  const {
+    applyUniqueStarVote,
+    toggleUniqueHeartLike,
+    buildPostCardCss,
+    DEFAULT_POST_CARD_DESIGN,
+  } = await import('../src/utils/postCardDesign');
+
+  assert.ok(THEME_STYLE_PRESETS.length >= 16, `Expected >= 16 Theme Designer presets, got ${THEME_STYLE_PRESETS.length}`);
+  assert.ok(IMAGE_HOVER_EFFECT_OPTIONS.length >= 14, `Expected >= 14 Image Hover Motion effects, got ${IMAGE_HOVER_EFFECT_OPTIONS.length}`);
+
+  const hoverCss = buildScrollEffectsCss(DEFAULT_SCROLL_EFFECTS);
+  for (const cls of [
+    '.vsl-fx-hover-blur',
+    '.vsl-fx-hover-colorshift',
+    '.vsl-fx-hover-opacity',
+    '.vsl-fx-hover-rotate',
+    '.vsl-fx-hover-parallax',
+    '.vsl-fx-hover-shapemorph',
+    '.vsl-fx-hover-glow',
+    '.vsl-fx-hover-glassmorphic',
+  ]) {
+    assert.ok(hoverCss.includes(cls), `Missing hover motion CSS class ${cls}`);
+  }
+
+  // Unique star voting: same user voting twice updates their vote without inflating ratingCount
+  const basePost = { ratingAvg: 4.0, ratingCount: 2, starVotes: {} as Record<string, number>, likesCount: 5, likeVoters: [] as string[] };
+  const v1 = applyUniqueStarVote(basePost, 'user-alice', 5);
+  assert.equal(v1.ratingCount, 3);
+  assert.equal(v1.userVote, 5);
+  assert.equal(v1.starVotes['user-alice'], 5);
+
+  const v2 = applyUniqueStarVote({ ...basePost, ...v1 }, 'user-alice', 2);
+  assert.equal(v2.ratingCount, 3, 'Repeat vote by same user must not inflate vote count');
+  assert.equal(v2.userVote, 2);
+  assert.equal(v2.starVotes['user-alice'], 2);
+
+  // Unique heart likes: toggling adds once and removes cleanly on second click
+  const l1 = toggleUniqueHeartLike(basePost, 'user-alice');
+  assert.equal(l1.liked, true);
+  assert.equal(l1.likesCount, 6);
+  const l2 = toggleUniqueHeartLike({ ...basePost, ...l1 }, 'user-alice');
+  assert.equal(l2.liked, false);
+  assert.equal(l2.likesCount, 5);
+
+  // 3D Depth Parallax & Heart CSS generation
+  const cardCss = buildPostCardCss({
+    id: 't1',
+    name: 'Test',
+    description: '',
+    canvasColor: '#fff',
+    surfaceColor: '#f8fafc',
+    inkColor: '#0f172a',
+    accentColor: '#2563eb',
+    borderRadius: '6px',
+    containerMaxWidth: '1140px',
+    blocks: [],
+    updatedAt: '',
+    postCardDesign: {
+      ...DEFAULT_POST_CARD_DESIGN,
+      effect3d: 'parallax-depth',
+      showHeartLike: true,
+    },
+  });
+  assert.ok(cardCss.includes('.vsl-3d-parallax-depth'), 'Card CSS must include 3D Depth Parallax rules');
+  assert.ok(cardCss.includes('.vsl-heart-btn'), 'Card CSS must include Heart Like button rules');
+});
+
+test('New rich blocks (Flex Gallery, Grid Mosaic, Scrollable Timeline, OpenStreetMap, and all 10 Chart types) render valid HTML5/SVG', async () => {
+  const { renderChartBlockToStaticSvg } = await import('../src/utils/content');
+  const chartTypes = ['area', 'bar', 'bubble', 'doughnut', 'pie', 'line', 'mixed', 'polarArea', 'radar', 'scatter'] as const;
+
+  for (const chartType of chartTypes) {
+    const svg = renderChartBlockToStaticSvg({
+      chartType,
+      title: `Demo ${chartType}`,
+      labels: ['Q1', 'Q2', 'Q3', 'Q4'],
+      datasets: [
+        {
+          id: 'ds-1',
+          label: 'Series A',
+          data: [12, 24, 18, 32],
+          color: '#2563eb',
+          points: [
+            { x: 10, y: 20, r: 8 },
+            { x: 25, y: 40, r: 12 },
+          ],
+        },
+      ],
+      showGrid: true,
+      legendPosition: 'top',
+      smoothTension: 0.35,
+      heightPx: 320,
+    });
+    assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'), `Chart type ${chartType} must render valid SVG`);
+  }
+
+  const html = renderBlocksToStaticHtml([
+    {
+      id: 'b-flex',
+      type: 'flex_gallery',
+      data: {
+        flexHeightPx: 460,
+        flexSlides: [
+          { id: 's1', url: 'assets/media/a.jpg', title: 'Slide One', subtitle: 'First panel', alt: 'A' },
+          { id: 's2', url: 'assets/media/b.jpg', title: 'Slide Two', subtitle: 'Second panel', alt: 'B' },
+        ],
+      },
+    },
+    {
+      id: 'b-mosaic',
+      type: 'grid_mosaic',
+      data: {
+        mosaicColumns: 4,
+        mosaicGapPx: 14,
+        mosaicRowHeightPx: 180,
+        mosaicTiles: [
+          { id: 'm1', url: 'assets/media/a.jpg', alt: 'Tile A', caption: 'Hero Tile', colSpan: 2, rowSpan: 2 },
+        ],
+      },
+    },
+    {
+      id: 'b-time',
+      type: 'timeline',
+      data: {
+        timelineOrientation: 'vertical',
+        timelineScrollable: true,
+        timelineMaxHeightPx: 360,
+        timelineItems: [
+          { id: 't1', date: '2026', title: 'Launch', subtitle: 'Milestone', description: 'Released v1.', badge: 'Release' },
+        ],
+      },
+    },
+    {
+      id: 'b-map',
+      type: 'map',
+      data: { mapLat: 47.3724, mapLng: 8.5423, mapZoom: 14, mapHeightPx: 360, mapLabel: 'Zurich Studio' },
+    },
+    {
+      id: 'b-chart',
+      type: 'charts',
+      data: {
+        chartConfig: {
+          chartType: 'mixed',
+          title: 'Revenue vs Visits',
+          labels: ['Jan', 'Feb', 'Mar'],
+          datasets: [
+            { id: 'd1', label: 'Revenue', data: [40, 55, 70], color: '#2563eb', seriesType: 'bar' },
+            { id: 'd2', label: 'Visits', data: [30, 50, 65], color: '#10b981', seriesType: 'line' },
+          ],
+          legendPosition: 'top',
+          showGrid: true,
+          smoothTension: 0.35,
+          heightPx: 320,
+        },
+      },
+    },
+  ]);
+
+  assert.ok(html.includes('data-vsl-flex-gallery="true"'));
+  assert.ok(html.includes('vsl-mosaic-grid'));
+  assert.ok(html.includes('vsl-timeline-scrollable'));
+  assert.ok(html.includes('https://www.openstreetmap.org/export/embed.html'));
+  assert.ok(html.includes('data-vsl-chart-type="mixed"'));
+});
+
+test('EPUB 3.0 Studio compiles custom cover, TOC nav.xhtml, page size, image shape mask, entry order, and block selection filter', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-epub-studio-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const state = cms.getState();
+    const published = state.posts.filter((p) => p.status === 'published');
+    assert.ok(published.length >= 2);
+    const customOrder = [published[1].id, published[0].id];
+
+    const epubBuf = await generateEpubBuffer(state, {
+      selectedPostIds: customOrder,
+      selectedPageIds: [],
+      includedBlockTypes: ['heading', 'paragraph', 'quote'], // intentionally omit gallery & image
+      pageSize: 'a5',
+      layout: 'classic-book',
+      imageShape: 'arch',
+      includeCover: true,
+      includeToc: true,
+      includeDropCaps: true,
+      bookTitle: 'Architectural Monograph Edition',
+      bookAuthor: 'Claire Laurent',
+      publisher: 'Verselio Editions',
+      isbn: '978-0-123456-78-9',
+    });
+
+    const zip = await JSZip.loadAsync(epubBuf);
+    const css = (await zip.file('OEBPS/styles.css')?.async('string')) || '';
+    const cover = (await zip.file('OEBPS/cover.xhtml')?.async('string')) || '';
+    const nav = (await zip.file('OEBPS/nav.xhtml')?.async('string')) || '';
+    const opf = (await zip.file('OEBPS/content.opf')?.async('string')) || '';
+    const ch1 = (await zip.file('OEBPS/ch1.xhtml')?.async('string')) || '';
+
+    assert.ok(css.includes('@page{size:A5'), 'EPUB stylesheet must include chosen trim size');
+    assert.ok(css.includes('border-radius:48% 48% 6px 6px'), 'EPUB stylesheet must include chosen arch image mask');
+    assert.ok(cover.includes('Architectural Monograph Edition'), 'Cover XHTML must include custom book title');
+    assert.ok(nav.includes('epub:type="toc"') && nav.includes(published[1].title), 'nav.xhtml must include EPUB 3.0 TOC');
+    assert.ok(opf.includes('urn:isbn:978-0-123456-78-9'), 'OPF metadata must include ISBN');
+    assert.ok(ch1.includes(published[1].title), 'Chapter 1 must honor custom chapter ordering');
+    assert.ok(!ch1.includes('vsl-gallery'), 'Block selection filter must exclude deselected gallery blocks');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1,15 +1,30 @@
-import React, { useState } from 'react';
-import { Anchor, Check, Lock, Star } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Anchor, Check, Heart, Lock, Star } from 'lucide-react';
 import type { AuthorItem, MediaItem, PostCardDesignConfig, PostEntry, ThemeConfig } from '../types/cms';
 import { buildImageFilterCss } from '../utils/effects';
 import {
+  applyUniqueStarVote,
   estimateReadingMinutes,
   getCardBorderWidthPx,
   getCardRadiusCss,
   getCardShadowCss,
   getImageAspectCss,
   normalizePostCardDesign,
+  toggleUniqueHeartLike,
 } from '../utils/postCardDesign';
+
+function getOrCreateVoterId(): string {
+  try {
+    const key = 'verselio_voter_id';
+    const existing = window.localStorage.getItem(key);
+    if (existing && existing.length >= 6) return existing;
+    const generated = `vsl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(key, generated);
+    return generated;
+  } catch {
+    return 'vsl-session-voter';
+  }
+}
 
 interface PostCardPreviewProps {
   post: PostEntry;
@@ -39,16 +54,81 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
   const surface = theme?.surfaceColor || '#f8fafc';
 
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50, hovered: false });
-  const [userVote, setUserVote] = useState<number | null>(null);
+  const [voterId] = useState<string>(() => getOrCreateVoterId());
+  const [userVote, setUserVote] = useState<number | null>(
+    () => post.starVotes?.[voterId] ?? null
+  );
+  const [ratingAvg, setRatingAvg] = useState<number>(() => post.ratingAvg ?? 4.7);
+  const [ratingCount, setRatingCount] = useState<number>(() => post.ratingCount ?? 12);
+  const [userLiked, setUserLiked] = useState<boolean>(() =>
+    Boolean(post.likeVoters?.includes(voterId))
+  );
+  const [likesCount, setLikesCount] = useState<number>(() => post.likesCount ?? 0);
   const [hoverStar, setHoverStar] = useState<number>(0);
   const [copied, setCopied] = useState(false);
 
-  const baseCount = post.ratingCount ?? 12;
-  const baseAvg = post.ratingAvg ?? 4.7;
-  const displayCount = userVote ? baseCount + 1 : baseCount;
-  const displayAvg = userVote
-    ? (baseAvg * baseCount + userVote) / displayCount
-    : baseAvg;
+  useEffect(() => {
+    setUserVote(post.starVotes?.[voterId] ?? null);
+    setRatingAvg(post.ratingAvg ?? 4.7);
+    setRatingCount(post.ratingCount ?? 12);
+    setUserLiked(Boolean(post.likeVoters?.includes(voterId)));
+    setLikesCount(post.likesCount ?? 0);
+  }, [post.id, post.ratingAvg, post.ratingCount, post.likesCount, post.starVotes, post.likeVoters, voterId]);
+
+  const handleStarVote = async (star: number) => {
+    const simulated = applyUniqueStarVote(
+      { ratingAvg, ratingCount, starVotes: userVote ? { [voterId]: userVote } : post.starVotes },
+      voterId,
+      star
+    );
+    setUserVote(star);
+    setRatingAvg(simulated.ratingAvg);
+    setRatingCount(simulated.ratingCount);
+    try {
+      const res = await fetch(`/api/posts/${encodeURIComponent(post.id)}/vote`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voterId, rating: star }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.ratingAvg === 'number') setRatingAvg(data.ratingAvg);
+        if (typeof data.ratingCount === 'number') setRatingCount(data.ratingCount);
+      }
+    } catch {
+      // keep optimistic unique vote locally
+    }
+  };
+
+  const handleHeartLike = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const simulated = toggleUniqueHeartLike(
+      { likesCount, likeVoters: userLiked ? [voterId] : [] },
+      voterId
+    );
+    setUserLiked(simulated.liked);
+    setLikesCount(simulated.likesCount);
+    try {
+      const res = await fetch(`/api/posts/${encodeURIComponent(post.id)}/like`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voterId }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.likesCount === 'number') setLikesCount(data.likesCount);
+        if (typeof data.liked === 'boolean') setUserLiked(data.liked);
+      }
+    } catch {
+      // keep optimistic unique like locally
+    }
+  };
+
+  const displayCount = ratingCount;
+  const displayAvg = ratingAvg;
+  const isParallaxDepth = cfg.effect3d === 'parallax-depth';
 
   const isHorizontal = cfg.layout === 'horizontal-left' || cfg.layout === 'horizontal-right';
   const isOverlay = cfg.layout === 'overlay';
@@ -81,8 +161,12 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
     const mx = Math.round(px * 100);
     const my = Math.round(py * 100);
 
-    if (cfg.effect3d === 'tilt-subtle' || cfg.effect3d === 'tilt-deep') {
-      const maxAngle = cfg.effect3d === 'tilt-deep' ? 11 : 5;
+    if (
+      cfg.effect3d === 'tilt-subtle' ||
+      cfg.effect3d === 'tilt-deep' ||
+      cfg.effect3d === 'parallax-depth'
+    ) {
+      const maxAngle = cfg.effect3d === 'tilt-deep' || cfg.effect3d === 'parallax-depth' ? 12 : 5;
       const ry = (px - 0.5) * maxAngle * 2;
       const rx = (0.5 - py) * maxAngle * 2;
       setTilt({ rx, ry, mx, my, hovered: true });
@@ -97,8 +181,12 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
 
   let transform = 'none';
   if (tilt.hovered) {
-    if (cfg.effect3d === 'tilt-subtle' || cfg.effect3d === 'tilt-deep') {
-      transform = `perspective(950px) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg) translateZ(4px)`;
+    if (
+      cfg.effect3d === 'tilt-subtle' ||
+      cfg.effect3d === 'tilt-deep' ||
+      cfg.effect3d === 'parallax-depth'
+    ) {
+      transform = `perspective(950px) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg) translateZ(${cfg.effect3d === 'parallax-depth' ? '10px' : '4px'})`;
     } else if (cfg.effect3d === 'isometric-lift') {
       transform = 'translate3d(-3px, -6px, 0) scale(1.01)';
     } else if (cfg.effect3d === 'parallax-float') {
@@ -229,10 +317,11 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
         color: cardColor,
         boxShadow: shadow,
         transform,
+        transformStyle: isParallaxDepth ? 'preserve-3d' : undefined,
         backdropFilter: cfg.surfaceStyle === 'glass' ? 'blur(14px)' : undefined,
         transition: 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 220ms ease',
       }}
-      className={`relative overflow-hidden flex ${
+      className={`relative ${isParallaxDepth ? 'overflow-visible' : 'overflow-hidden'} flex ${
         cfg.layout === 'horizontal-left'
           ? 'flex-col sm:flex-row'
           : cfg.layout === 'horizontal-right'
@@ -247,7 +336,10 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
 
       {/* Corner Index Number */}
       {cfg.accentOrnament === 'corner-index' && (
-        <span className="absolute top-3 left-3 z-10 px-2 py-0.5 rounded font-mono text-[11px] font-bold tabular-nums bg-slate-900/85 text-white">
+        <span
+          className="absolute top-3 left-3 z-10 px-2 py-0.5 rounded font-mono text-[11px] font-bold tabular-nums bg-slate-900/85 text-white"
+          style={isParallaxDepth && tilt.hovered ? { transform: 'translateZ(42px)' } : undefined}
+        >
           {String(index + 1).padStart(2, '0')}
         </span>
       )}
@@ -267,6 +359,14 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
       {/* Featured Image Slot */}
       {post.heroImage ? (
         <div
+          style={
+            isParallaxDepth && tilt.hovered
+              ? {
+                  transform: 'translateZ(26px)',
+                  transition: 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1)',
+                }
+              : undefined
+          }
           className={`relative overflow-hidden shrink-0 ${
             isOverlay
               ? 'absolute inset-0 z-0'
@@ -280,7 +380,7 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
           <div
             className="w-full h-full overflow-hidden"
             style={{
-              borderRadius: isFramed && cfg.borderRadius !== 'square' ? '10px' : undefined,
+              borderRadius: isFramed || isParallaxDepth ? (cfg.borderRadius !== 'square' ? '10px' : undefined) : undefined,
             }}
           >
             <img
@@ -333,7 +433,14 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
           </div>
         )}
 
-        <h3 className="font-display text-base font-bold leading-snug tracking-tight">
+        <h3
+          className="font-display text-base font-bold leading-snug tracking-tight"
+          style={
+            isParallaxDepth && tilt.hovered
+              ? { transform: 'translateZ(32px)', transition: 'transform 260ms ease' }
+              : undefined
+          }
+        >
           {onOpen ? (
             <button
               type="button"
@@ -351,11 +458,12 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
           {post.excerpt || 'Crafted in Verselio flat-file storage with pure HTML5 output.'}
         </p>
 
-        {/* Interactive Footer: Star Voting + Anchor Copy Link + Read link */}
+        {/* Interactive Footer: Star Voting + Optional Heart Like + Anchor Copy Link */}
         <div
           className="mt-auto pt-3 flex items-center justify-between gap-2 flex-wrap"
           style={{
             borderTop: `1px solid ${isOverlay || cfg.surfaceStyle === 'dark-contrast' ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.09)'}`,
+            transform: isParallaxDepth && tilt.hovered ? 'translateZ(24px)' : undefined,
           }}
         >
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -372,7 +480,7 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
                       onMouseLeave={() => setHoverStar(0)}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setUserVote(star);
+                        void handleStarVote(star);
                       }}
                       className="p-0.5 transition-transform hover:scale-110 cursor-pointer"
                     >
@@ -390,7 +498,24 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
               </div>
             )}
 
-            {!cfg.showStarVoting && (
+            {cfg.showHeartLike && (
+              <button
+                type="button"
+                onClick={handleHeartLike}
+                aria-pressed={userLiked}
+                aria-label={userLiked ? `Unlike ${post.title}` : `Like ${post.title}`}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  userLiked
+                    ? 'border-rose-500 bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                    : 'border-slate-300/60 dark:border-slate-700 opacity-80 hover:border-rose-400 hover:text-rose-500'
+                }`}
+              >
+                <Heart className={`w-3 h-3 ${userLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+                <span className="font-mono tabular-nums">{likesCount}</span>
+              </button>
+            )}
+
+            {!cfg.showStarVoting && !cfg.showHeartLike && (
               <span className="text-xs font-semibold" style={{ color: isOverlay ? '#93c5fd' : accent }}>
                 Read article →
               </span>

@@ -10,7 +10,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { CmsStateBundle } from '../types/cms';
+import type { CmsStateBundle, EpubExportOptions } from '../types/cms';
+import { EpubStudioPanel } from './EpubStudioPanel';
 
 interface ToolsAndExportViewProps {
   state: CmsStateBundle;
@@ -39,7 +40,7 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
   onStateChange,
   onOpenPreview,
 }) => {
-  const [tab, setTab] = useState<'export' | 'backups' | 'import' | 'configs'>('export');
+  const [tab, setTab] = useState<'export' | 'epub-studio' | 'backups' | 'import' | 'configs'>('export');
   const [artifacts, setArtifacts] = useState<{
     rssXml: string;
     sitemapXml: string;
@@ -71,6 +72,22 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
     try {
       await api.downloadProtectedFile(`/api/export/${format}`, filename);
       flash(`Downloaded ${filename}.`);
+    } catch (err) {
+      flash((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportCustomEpub = async (options: EpubExportOptions) => {
+    setBusy(true);
+    try {
+      const slugTitle = (options.bookTitle || 'verselio-edition')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      await api.exportCustomEpub(options, `${slugTitle || 'verselio-edition'}.epub`);
+      flash(`Compiled custom EPUB 3.0 edition "${options.bookTitle}".`);
     } catch (err) {
       flash((err as Error).message);
     } finally {
@@ -149,6 +166,7 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
       <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
         {[
           { id: 'export', label: 'Exports (ZIP, EPUB, JSON, HTML, TXT)' },
+          { id: 'epub-studio', label: 'EPUB 3.0 Book Studio' },
           { id: 'configs', label: 'Webserver Configs & RSS' },
           { id: 'backups', label: `Encrypted Backups (${state.backups.length})` },
           { id: 'import', label: 'WordPress Importer' },
@@ -236,6 +254,15 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
                   <Download className="w-3.5 h-3.5" />
                   <span>Export {item.format.toUpperCase()}</span>
                 </button>
+                {item.format === 'epub' && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('epub-studio')}
+                    className="px-3 py-2 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                  >
+                    Customize EPUB
+                  </button>
+                )}
                 {item.primary && (
                   <button
                     type="button"
@@ -249,6 +276,11 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {/* EPUB 3.0 STUDIO TAB */}
+      {tab === 'epub-studio' && (
+        <EpubStudioPanel state={state} onExportEpub={handleExportCustomEpub} />
       )}
 
       {/* WEBSERVER CONFIGS & RSS PREVIEW */}

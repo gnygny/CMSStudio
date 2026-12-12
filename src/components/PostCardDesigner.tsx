@@ -4,6 +4,7 @@ import {
   Box,
   Check,
   Compass,
+  Heart,
   LayoutGrid,
   Moon,
   RotateCcw,
@@ -282,6 +283,7 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({ state, onSav
                   { id: 'tilt-deep', label: '3D Deep Tilt' },
                   { id: 'isometric-lift', label: 'Isometric Lift' },
                   { id: 'parallax-float', label: 'Float Elevate' },
+                  { id: 'parallax-depth', label: '3D Depth Parallax' },
                 ] as Array<{ id: PostCard3DEffect; label: string }>
               ).map((item) => (
                 <button
@@ -462,12 +464,25 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({ state, onSav
               <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
                 <span className="inline-flex items-center gap-2 font-medium">
                   <Star className="w-3.5 h-3.5 text-amber-500" />
-                  Optional Star Voting Widget
+                  Optional Star Voting (Unique Per User)
                 </span>
                 <input
                   type="checkbox"
                   checked={draft.showStarVoting}
                   onChange={(e) => update('showStarVoting', e.target.checked)}
+                  className="accent-blue-600 w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <Heart className="w-3.5 h-3.5 text-rose-500" />
+                  Optional Heart Like Button (Unique Per User)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={draft.showHeartLike}
+                  onChange={(e) => update('showHeartLike', e.target.checked)}
                   className="accent-blue-600 w-4 h-4"
                 />
               </label>

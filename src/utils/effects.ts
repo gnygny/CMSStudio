@@ -102,6 +102,27 @@ export function buildImageFilterCss(effects?: Partial<ImageEffectsConfig>): stri
   return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
+export const IMAGE_HOVER_EFFECT_OPTIONS: Array<{
+  id: ImageHoverEffect;
+  label: string;
+  description: string;
+}> = [
+  { id: 'none', label: 'None', description: 'Static image with no hover motion' },
+  { id: 'zoom', label: 'Smooth Zoom', description: 'Subtle cinematic scale-in on hover' },
+  { id: 'lift', label: 'Card Lift', description: 'Elevates frame with soft ambient shadow' },
+  { id: 'color-reveal', label: 'Color Reveal', description: 'Grayscale at rest, full color on hover' },
+  { id: 'ken-burns', label: 'Ken Burns Pan', description: 'Slow ambient zoom and directional pan' },
+  { id: 'tilt', label: 'Editorial Tilt', description: 'Gentle scale with editorial rotation' },
+  { id: 'blur', label: 'Focus Blur', description: 'Soft frosted blur clearing sharply on hover' },
+  { id: 'color-shift', label: 'Chromatic Shift', description: 'Warm hue & saturation bloom on hover' },
+  { id: 'opacity', label: 'Editorial Fade', description: 'Muted translucency brightening to crisp 100%' },
+  { id: 'rotate', label: 'Kinetic Rotate', description: 'Dynamic angle turn with scale pop' },
+  { id: 'parallax', label: 'Pointer Parallax', description: 'Multi-axis pointer-tracked 3D depth shift' },
+  { id: 'shape-morph', label: 'Shape Morph', description: 'Organic border-radius & arch silhouette morph' },
+  { id: 'glow', label: 'Aura Glow', description: 'Luminous accent rim glow and gentle lift' },
+  { id: 'glassmorphic', label: 'Glassmorphic Frost', description: 'Translucent glass sheen sweep with inner border' },
+];
+
 export function getImageHoverClass(hover?: ImageHoverEffect): string {
   switch (hover) {
     case 'zoom':
@@ -114,6 +135,22 @@ export function getImageHoverClass(hover?: ImageHoverEffect): string {
       return 'vsl-fx-hover-kenburns';
     case 'tilt':
       return 'vsl-fx-hover-tilt';
+    case 'blur':
+      return 'vsl-fx-hover-blur';
+    case 'color-shift':
+      return 'vsl-fx-hover-colorshift';
+    case 'opacity':
+      return 'vsl-fx-hover-opacity';
+    case 'rotate':
+      return 'vsl-fx-hover-rotate';
+    case 'parallax':
+      return 'vsl-fx-hover-parallax';
+    case 'shape-morph':
+      return 'vsl-fx-hover-shapemorph';
+    case 'glow':
+      return 'vsl-fx-hover-glow';
+    case 'glassmorphic':
+      return 'vsl-fx-hover-glassmorphic';
     default:
       return '';
   }
@@ -185,15 +222,33 @@ html.vsl-scroll-ready [data-vsl-scroll="slide-right"]:not(.vsl-in-view){transfor
 html.vsl-scroll-ready [data-vsl-scroll="zoom-in"]:not(.vsl-in-view){transform:scale(0.93)}
 html.vsl-scroll-ready [data-vsl-scroll="blur-reveal"]:not(.vsl-in-view){transform:translate3d(0,${Math.round(d * 0.5)}px,0);filter:blur(8px)}
 html.vsl-scroll-ready [data-vsl-scroll].vsl-in-view{opacity:1;transform:none;filter:none}
-.vsl-fx-wrap{position:relative;overflow:hidden;display:block}
-.vsl-fx-wrap img{transition:transform 360ms cubic-bezier(0.16,1,0.3,1),filter 360ms ease}
-.vsl-fx-hover-zoom:hover img{transform:scale(1.06)}
-.vsl-fx-hover-lift{transition:transform 280ms cubic-bezier(0.16,1,0.3,1),box-shadow 280ms ease}
-.vsl-fx-hover-lift:hover{transform:translateY(-4px);box-shadow:0 14px 28px -12px rgba(15,23,42,.28)}
+.vsl-fx-wrap{position:relative;overflow:hidden;display:block;transition:transform 360ms cubic-bezier(0.16,1,0.3,1),box-shadow 360ms ease,border-radius 420ms cubic-bezier(0.16,1,0.3,1)}
+.vsl-fx-wrap img{transition:transform 420ms cubic-bezier(0.16,1,0.3,1),filter 380ms ease,opacity 340ms ease,border-radius 420ms cubic-bezier(0.16,1,0.3,1)}
+.vsl-fx-hover-zoom:hover img{transform:scale(1.07)}
+.vsl-fx-hover-lift:hover{transform:translateY(-5px);box-shadow:0 16px 32px -12px rgba(15,23,42,.3)}
 .vsl-fx-hover-color img{filter:grayscale(100%)}
 .vsl-fx-hover-color:hover img{filter:none}
 .vsl-fx-hover-kenburns img{animation:vslKenBurns 14s ease-in-out infinite alternate}
-.vsl-fx-hover-tilt:hover img{transform:scale(1.04) rotate(1.2deg)}
+.vsl-fx-hover-tilt:hover img{transform:scale(1.04) rotate(1.4deg)}
+.vsl-fx-hover-blur img{filter:blur(3.5px) scale(1.04)}
+.vsl-fx-hover-blur:hover img{filter:blur(0px) scale(1)}
+.vsl-fx-hover-colorshift img{filter:saturate(82%) hue-rotate(-14deg)}
+.vsl-fx-hover-colorshift:hover img{filter:saturate(148%) contrast(106%) hue-rotate(12deg);transform:scale(1.03)}
+.vsl-fx-hover-opacity img{opacity:.72}
+.vsl-fx-hover-opacity:hover img{opacity:1;transform:scale(1.02)}
+.vsl-fx-hover-rotate:hover img{transform:scale(1.1) rotate(-3.5deg)}
+.vsl-fx-hover-parallax{perspective:900px;transform-style:preserve-3d}
+.vsl-fx-hover-parallax img{transform:scale(1.07) translate3d(var(--vsl-px,0px),var(--vsl-py,0px),0)}
+.vsl-fx-hover-parallax:hover{transform:perspective(900px) rotateX(var(--vsl-rx,0deg)) rotateY(var(--vsl-ry,0deg))}
+.vsl-fx-hover-shapemorph{border-radius:10px}
+.vsl-fx-hover-shapemorph:hover{border-radius:42% 58% 36% 64% / 44% 38% 62% 56%}
+.vsl-fx-hover-shapemorph:hover img{transform:scale(1.06)}
+.vsl-fx-hover-glow:hover{transform:translateY(-3px);box-shadow:0 0 0 2px var(--accent,#2563eb),0 0 34px -4px color-mix(in srgb,var(--accent,#2563eb) 65%,transparent)}
+.vsl-fx-hover-glow:hover img{filter:brightness(106%) contrast(105%)}
+.vsl-fx-hover-glassmorphic::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(125deg,rgba(255,255,255,.34) 0%,rgba(255,255,255,.08) 44%,rgba(255,255,255,0) 64%);backdrop-filter:blur(0px);border:1px solid rgba(255,255,255,.22);opacity:0;transition:opacity 340ms ease,backdrop-filter 340ms ease}
+.vsl-fx-hover-glassmorphic:hover::after{opacity:1;backdrop-filter:blur(2.5px) saturate(140%)}
+.vsl-fx-hover-glassmorphic:hover{box-shadow:0 18px 36px -14px rgba(15,23,42,.35),inset 0 1px 0 rgba(255,255,255,.55)}
+.vsl-fx-hover-glassmorphic:hover img{transform:scale(1.04)}
 @keyframes vslKenBurns{0%{transform:scale(1)}100%{transform:scale(1.1) translate3d(-1.5%,-1.5%,0)}}
 .vsl-fx-frame-rounded{border-radius:18px}
 .vsl-fx-frame-editorial{padding:8px;background:var(--surface);border:1px solid rgba(15,23,42,.15)}
@@ -205,6 +260,7 @@ html.vsl-scroll-ready [data-vsl-scroll].vsl-in-view{opacity:1;transform:none;fil
 export interface ThemeStylePreset {
   id: ThemeStylePresetId;
   name: string;
+  category: 'Editorial' | 'Dark' | 'Modern' | 'Creative';
   tagline: string;
   tokens: Partial<ThemeConfig>;
 }
@@ -213,6 +269,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'swiss-editorial',
     name: 'Swiss Editorial',
+    category: 'Editorial',
     tagline: 'Crisp hairline grid, cool white canvas, cobalt accent',
     tokens: {
       stylePreset: 'swiss-editorial',
@@ -234,6 +291,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'nordic-dark',
     name: 'Nordic Obsidian',
+    category: 'Dark',
     tagline: 'Deep charcoal studio canvas with ice-blue precision',
     tokens: {
       stylePreset: 'nordic-dark',
@@ -255,6 +313,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'warm-monograph',
     name: 'Warm Monograph',
+    category: 'Editorial',
     tagline: 'Gallery paper warmth, editorial serif headings, quiet elegance',
     tokens: {
       stylePreset: 'warm-monograph',
@@ -276,6 +335,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'brutalist-press',
     name: 'Brutalist Press',
+    category: 'Creative',
     tagline: 'Zero radius, bold offset shadows, stark ink borders',
     tokens: {
       stylePreset: 'brutalist-press',
@@ -297,6 +357,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'glass-studio',
     name: 'Glass Studio',
+    category: 'Modern',
     tagline: 'Frosted translucent cards, soft 20px radii, airy breathing room',
     tokens: {
       stylePreset: 'glass-studio',
@@ -318,6 +379,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'botanical-craft',
     name: 'Botanical Craft',
+    category: 'Editorial',
     tagline: 'Deep forest accents on crisp mineral stone surfaces',
     tokens: {
       stylePreset: 'botanical-craft',
@@ -339,6 +401,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'architectural-minimal',
     name: 'Architectural Minimal',
+    category: 'Modern',
     tagline: 'Borderless monochrome minimalism with razor focus on imagery',
     tokens: {
       stylePreset: 'architectural-minimal',
@@ -360,6 +423,7 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
   {
     id: 'monospace-lab',
     name: 'Monospace Lab',
+    category: 'Dark',
     tagline: 'Technical publication aesthetic with monospace headers & emerald accent',
     tokens: {
       stylePreset: 'monospace-lab',
@@ -376,6 +440,182 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
       headerStyle: 'minimal',
       headingStyle: 'mono-tech',
       density: 'compact',
+    },
+  },
+  {
+    id: 'midnight-aurora',
+    name: 'Midnight Aurora',
+    category: 'Dark',
+    tagline: 'Deep indigo night canvas paired with luminous violet-cyan accents',
+    tokens: {
+      stylePreset: 'midnight-aurora',
+      canvasColor: '#070b18',
+      surfaceColor: '#111a33',
+      inkColor: '#f8fafc',
+      accentColor: '#818cf8',
+      containerMaxWidth: '1280px',
+      borderRadius: '20px',
+      shadowStyle: 'elevated',
+      borderStyle: 'hairline',
+      cardStyle: 'glass',
+      buttonStyle: 'solid',
+      headerStyle: 'glass-sticky',
+      headingStyle: 'sans',
+      density: 'airy',
+    },
+  },
+  {
+    id: 'terracotta-atelier',
+    name: 'Terracotta Atelier',
+    category: 'Creative',
+    tagline: 'Sun-baked clay warmth, generous editorial serif typography',
+    tokens: {
+      stylePreset: 'terracotta-atelier',
+      canvasColor: '#fdf8f3',
+      surfaceColor: '#f5eae0',
+      inkColor: '#2c1810',
+      accentColor: '#c2410c',
+      containerMaxWidth: '1140px',
+      borderRadius: '12px',
+      shadowStyle: 'subtle',
+      borderStyle: 'hairline',
+      cardStyle: 'tinted',
+      buttonStyle: 'solid',
+      headerStyle: 'centered',
+      headingStyle: 'editorial-serif',
+      density: 'airy',
+    },
+  },
+  {
+    id: 'cyber-slate',
+    name: 'Cyber Slate',
+    category: 'Dark',
+    tagline: 'High-contrast carbon slate with electric amber accents and crisp grid',
+    tokens: {
+      stylePreset: 'cyber-slate',
+      canvasColor: '#0d1015',
+      surfaceColor: '#161b24',
+      inkColor: '#f3f4f6',
+      accentColor: '#f59e0b',
+      containerMaxWidth: '1440px',
+      borderRadius: '6px',
+      shadowStyle: 'none',
+      borderStyle: 'solid',
+      cardStyle: 'outlined',
+      buttonStyle: 'solid',
+      headerStyle: 'classic',
+      headingStyle: 'condensed',
+      density: 'compact',
+    },
+  },
+  {
+    id: 'kyoto-paper',
+    name: 'Kyoto Washi',
+    category: 'Editorial',
+    tagline: 'Calm rice-paper canvas, sumi ink, vermilion seal accent',
+    tokens: {
+      stylePreset: 'kyoto-paper',
+      canvasColor: '#f9f6f0',
+      surfaceColor: '#f0ebe1',
+      inkColor: '#1f1d1a',
+      accentColor: '#b91c1c',
+      containerMaxWidth: '960px',
+      borderRadius: '0px',
+      shadowStyle: 'none',
+      borderStyle: 'hairline',
+      cardStyle: 'clean',
+      buttonStyle: 'outline',
+      headerStyle: 'minimal',
+      headingStyle: 'editorial-serif',
+      density: 'airy',
+    },
+  },
+  {
+    id: 'oceanic-folio',
+    name: 'Oceanic Folio',
+    category: 'Modern',
+    tagline: 'Coastal mist canvas, deep maritime teal accents, sleek cards',
+    tokens: {
+      stylePreset: 'oceanic-folio',
+      canvasColor: '#f3f8fa',
+      surfaceColor: '#e4f0f4',
+      inkColor: '#0c2330',
+      accentColor: '#0284c7',
+      containerMaxWidth: '1280px',
+      borderRadius: '12px',
+      shadowStyle: 'elevated',
+      borderStyle: 'hairline',
+      cardStyle: 'clean',
+      buttonStyle: 'solid',
+      headerStyle: 'glass-sticky',
+      headingStyle: 'sans',
+      density: 'comfortable',
+    },
+  },
+  {
+    id: 'espresso-journal',
+    name: 'Espresso Journal',
+    category: 'Dark',
+    tagline: 'Rich dark roast backdrop, warm parchment ink, antique brass accent',
+    tokens: {
+      stylePreset: 'espresso-journal',
+      canvasColor: '#181310',
+      surfaceColor: '#241c17',
+      inkColor: '#f5ece4',
+      accentColor: '#d97706',
+      containerMaxWidth: '1140px',
+      borderRadius: '6px',
+      shadowStyle: 'subtle',
+      borderStyle: 'hairline',
+      cardStyle: 'tinted',
+      buttonStyle: 'outline',
+      headerStyle: 'centered',
+      headingStyle: 'editorial-serif',
+      density: 'comfortable',
+    },
+  },
+  {
+    id: 'bauhaus-primary',
+    name: 'Bauhaus Primary',
+    category: 'Creative',
+    tagline: 'Geometric modernism with crisp offset shadows and cobalt structure',
+    tokens: {
+      stylePreset: 'bauhaus-primary',
+      canvasColor: '#f9f9f6',
+      surfaceColor: '#ffffff',
+      inkColor: '#111111',
+      accentColor: '#1d4ed8',
+      containerMaxWidth: '1140px',
+      borderRadius: '0px',
+      shadowStyle: 'crisp-offset',
+      borderStyle: 'solid',
+      cardStyle: 'outlined',
+      buttonStyle: 'solid',
+      headerStyle: 'classic',
+      headingStyle: 'condensed',
+      density: 'comfortable',
+    },
+  },
+  {
+    id: 'pastel-atelier',
+    name: 'Pastel Atelier',
+    category: 'Creative',
+    tagline: 'Soft blush-ivory studio canvas, plum ink, gentle rounded silhouettes',
+    tokens: {
+      stylePreset: 'pastel-atelier',
+      canvasColor: '#fdf7fb',
+      surfaceColor: '#f6ebf3',
+      inkColor: '#2d1b2e',
+      accentColor: '#be185d',
+      containerMaxWidth: '1280px',
+      borderRadius: '20px',
+      shadowStyle: 'subtle',
+      borderStyle: 'hairline',
+      cardStyle: 'tinted',
+      buttonStyle: 'soft',
+      headerStyle: 'centered',
+      headingStyle: 'sans',
+      density: 'airy',
     },
   },
 ];

@@ -25,6 +25,7 @@ export const DEFAULT_POST_CARD_DESIGN: PostCardDesignConfig = {
   separatorStyle: 'hairline',
   accentOrnament: 'none',
   showStarVoting: true,
+  showHeartLike: true,
   showCopyLink: true,
   showAuthor: true,
   showDate: true,
@@ -79,6 +80,32 @@ export const POST_CARD_PRESETS: PostCardPresetDefinition[] = [
       separatorStyle: 'gradient-fade',
       accentOrnament: 'top-bar',
       showStarVoting: true,
+      showHeartLike: true,
+      showCopyLink: true,
+    },
+  },
+  {
+    id: 'parallax-depth-card',
+    name: '3D Depth Parallax',
+    summary: 'Multi-layer Z-axis parallax depth, floating media & title layers, heart + star votes',
+    config: {
+      ...DEFAULT_POST_CARD_DESIGN,
+      preset: 'parallax-depth-card',
+      layout: 'vertical',
+      borderRadius: 'soft',
+      borderWidth: 'thin',
+      surfaceStyle: 'paper',
+      effect3d: 'parallax-depth',
+      specularGlare: true,
+      shadowDepth: 'deep',
+      shadowOrientation: 'bottom-right',
+      shadowTint: 'accent',
+      imageAspect: '16/9',
+      imageHover: 'zoom',
+      separatorStyle: 'gradient-fade',
+      accentOrnament: 'corner-index',
+      showStarVoting: true,
+      showHeartLike: true,
       showCopyLink: true,
     },
   },
@@ -345,7 +372,11 @@ export function buildPostCardCss(theme?: ThemeConfig): string {
       ? '.vsl-post-card:hover{transform:translate3d(-3px,-6px,0) scale(1.01)}'
       : cfg.effect3d === 'parallax-float'
         ? '.vsl-post-card:hover{transform:translate3d(0,-10px,0)}'
-        : '';
+        : cfg.effect3d === 'parallax-depth'
+          ? '.vsl-post-card.vsl-3d-parallax-depth{transform-style:preserve-3d;overflow:visible}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-media{transform:translateZ(26px);border-radius:calc(' +
+            (radius === '0px' ? '0px' : '12px') +
+            ');overflow:hidden;box-shadow:0 18px 34px -18px rgba(15,23,42,.38);transition:transform 320ms cubic-bezier(0.16,1,0.3,1)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-title{transform:translateZ(34px);transition:transform 320ms cubic-bezier(0.16,1,0.3,1)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-excerpt{transform:translateZ(18px)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-footer{transform:translateZ(28px)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-index{transform:translateZ(48px)}'
+          : '';
 
   const imgHover =
     cfg.imageHover === 'zoom'
@@ -378,7 +409,7 @@ ${tiltHover}
 .vsl-card-media{position:relative;overflow:hidden;display:block}
 .vsl-card-media img{width:100%;aspect-ratio:${aspect};object-fit:cover;display:block;transition:transform 420ms cubic-bezier(0.16,1,0.3,1),filter 420ms ease}
 ${imgHover}
-.vsl-card-glare{position:absolute;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity 240ms ease;background:radial-gradient(circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.26),transparent 62%)}
+.vsl-card-glare{position:absolute;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity 240ms ease;border-radius:inherit;background:radial-gradient(circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.26),transparent 62%)}
 .vsl-post-card:hover .vsl-card-glare{opacity:1}
 .vsl-card-ornament-top{height:4px;width:100%;background:var(--accent)}
 .vsl-card-ornament-bottom{height:4px;width:100%;background:var(--accent);margin-top:auto}
@@ -390,19 +421,101 @@ ${imgHover}
 .vsl-card-sep-double-rule{height:6px;border-top:1px solid currentColor;border-bottom:2px solid currentColor;opacity:.22}
 .vsl-card-sep-gradient-fade{height:3px;background:linear-gradient(90deg,var(--accent),transparent)}
 .vsl-card-sep-notched-wave{height:10px;background:radial-gradient(circle at 8px 0,transparent 5px,var(--accent) 5.5px,transparent 6.5px) repeat-x;background-size:16px 10px;opacity:.65}
-.vsl-card-body{padding:20px;display:flex;flex-direction:column;gap:10px;flex:1}
+.vsl-card-body{padding:20px;display:flex;flex-direction:column;gap:10px;flex:1;transform-style:preserve-3d}
 .vsl-card-title{margin:0;font-size:1.15rem;line-height:1.3}
 .vsl-card-title a{color:inherit;text-decoration:none}
 .vsl-card-title a:hover{color:var(--accent)}
 .vsl-card-excerpt{margin:0;font-size:.9rem;opacity:.82;display:-webkit-box;-webkit-line-clamp:${cfg.excerptLines};-webkit-box-orient:vertical;overflow:hidden}
 .vsl-card-footer{margin-top:auto;padding-top:10px;border-top:1px solid rgba(15,23,42,.08);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.vsl-card-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .vsl-card-stars{display:inline-flex;align-items:center;gap:2px}
 .vsl-star-btn{background:none;border:none;padding:2px;cursor:pointer;color:rgba(148,163,184,.55);font-size:1rem;line-height:1;transition:transform 120ms ease,color 120ms ease}
 .vsl-star-btn.active,.vsl-star-btn:hover{color:#f59e0b;transform:scale(1.12)}
 .vsl-star-score{font-family:monospace;font-size:.76rem;opacity:.75;margin-left:4px}
+.vsl-heart-btn{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;border:1px solid rgba(148,163,184,.35);background:transparent;color:inherit;font:inherit;font-size:.76rem;font-weight:600;cursor:pointer;transition:transform 140ms ease,border-color 150ms ease,color 150ms ease,background 150ms ease}
+.vsl-heart-btn:hover{border-color:#e11d48;color:#e11d48;transform:scale(1.04)}
+.vsl-heart-btn.liked{border-color:#e11d48;background:rgba(225,29,72,.12);color:#e11d48}
+.vsl-heart-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
+.vsl-heart-btn.liked svg{fill:#e11d48;stroke:#e11d48}
 .vsl-copy-link-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:6px;border:1px solid rgba(148,163,184,.35);background:transparent;color:inherit;font:inherit;font-size:.76rem;font-weight:500;cursor:pointer;transition:background 150ms ease,border-color 150ms ease}
 .vsl-copy-link-btn:hover{border-color:var(--accent);color:var(--accent)}
 .vsl-copy-link-btn.copied{border-color:#16a34a;color:#16a34a}
 @media(max-width:680px){.vsl-post-card.vsl-layout-horizontal-left,.vsl-post-card.vsl-layout-horizontal-right{flex-direction:column}.vsl-post-card.vsl-layout-horizontal-left .vsl-card-media,.vsl-post-card.vsl-layout-horizontal-right .vsl-card-media{width:100%}}
 @media(prefers-reduced-motion:reduce){.vsl-post-card,.vsl-card-media img{transition:none!important;transform:none!important}}`.trim();
+}
+
+export function sanitizeVoterId(raw: string): string {
+  const cleaned = String(raw || '').trim().replace(/[^a-zA-Z0-9._:-]/g, '').slice(0, 80);
+  return cleaned.length >= 4 ? cleaned : '';
+}
+
+export function applyUniqueStarVote(
+  post: Pick<PostEntry, 'ratingAvg' | 'ratingCount' | 'starVotes'>,
+  voterId: string,
+  rating: number
+): {
+  starVotes: Record<string, number>;
+  ratingAvg: number;
+  ratingCount: number;
+  userVote: number;
+  updatedExisting: boolean;
+} {
+  const cleanVoter = sanitizeVoterId(voterId);
+  if (!cleanVoter) {
+    throw new Error('Invalid voter identifier.');
+  }
+  const clamped = Math.max(1, Math.min(5, Math.round(Number(rating) || 0)));
+  const existingVotes: Record<string, number> = { ...(post.starVotes || {}) };
+  const updatedExisting = Object.prototype.hasOwnProperty.call(existingVotes, cleanVoter);
+
+  // Preserve historical seed average before voter-keyed votes existed
+  const recordedCount = Object.keys(existingVotes).length;
+  const baseCount = Math.max(0, (post.ratingCount || 0) - recordedCount);
+  const baseSum =
+    baseCount > 0 && typeof post.ratingAvg === 'number'
+      ? post.ratingAvg * (post.ratingCount || 0) -
+        Object.values(existingVotes).reduce((sum, v) => sum + v, 0)
+      : 0;
+
+  existingVotes[cleanVoter] = clamped;
+
+  const newRecordedSum = Object.values(existingVotes).reduce((sum, v) => sum + v, 0);
+  const totalCount = baseCount + Object.keys(existingVotes).length;
+  const totalSum = Math.max(0, baseSum) + newRecordedSum;
+  const ratingAvg = totalCount > 0 ? Math.round((totalSum / totalCount) * 10) / 10 : clamped;
+
+  return {
+    starVotes: existingVotes,
+    ratingAvg,
+    ratingCount: totalCount,
+    userVote: clamped,
+    updatedExisting,
+  };
+}
+
+export function toggleUniqueHeartLike(
+  post: Pick<PostEntry, 'likesCount' | 'likeVoters'>,
+  voterId: string
+): {
+  likeVoters: string[];
+  likesCount: number;
+  liked: boolean;
+} {
+  const cleanVoter = sanitizeVoterId(voterId);
+  if (!cleanVoter) {
+    throw new Error('Invalid voter identifier.');
+  }
+  const existingVoters = Array.isArray(post.likeVoters) ? [...new Set(post.likeVoters)] : [];
+  const baseCount = Math.max(0, (post.likesCount || 0) - existingVoters.length);
+  const alreadyLiked = existingVoters.includes(cleanVoter);
+
+  const nextVoters = alreadyLiked
+    ? existingVoters.filter((v) => v !== cleanVoter)
+    : [...existingVoters, cleanVoter];
+
+  return {
+    likeVoters: nextVoters,
+    likesCount: baseCount + nextVoters.length,
+    liked: !alreadyLiked,
+  };
 }

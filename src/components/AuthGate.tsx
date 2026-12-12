@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Lock, KeyRound, Eye, EyeOff, AlertTriangle, Activity } from 'lucide-react';
+import { ShieldCheck, Lock, KeyRound, Eye, EyeOff, AlertTriangle, Activity, Moon, Sun } from 'lucide-react';
 import type { AuthStatusResponse } from '../api/client';
 import { PWAInstallButton } from './CrossPlatformInstall';
 import { ConnectionDiagnosticsPanel } from './SystemAuditLogView';
@@ -8,6 +8,8 @@ interface AuthGateProps {
   mode: 'setup' | 'login' | 'locked';
   status: AuthStatusResponse | null;
   usernameHint?: string;
+  isDark?: boolean;
+  onToggleTheme?: () => void;
   onSetup: (username: string, password: string) => Promise<void>;
   onLogin: (username: string, password: string) => Promise<void>;
   onUnlock: (password: string) => Promise<void>;
@@ -29,6 +31,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   mode,
   status,
   usernameHint = 'admin',
+  isDark = false,
+  onToggleTheme,
   onSetup,
   onLogin,
   onUnlock,
@@ -91,18 +95,32 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   return (
     <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6 pt-safe pb-safe">
       <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-lg bg-slate-900 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
-            {mode === 'locked' ? <Lock className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-slate-900 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
+              {mode === 'locked' ? <Lock className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                {title}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Verselio Flat-File CMS
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-              {title}
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Verselio Flat-File CMS
-            </p>
-          </div>
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              data-vsl-theme-toggle="true"
+              aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+            >
+              {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+              <span>{isDark ? 'Light' : 'Dark'}</span>
+            </button>
+          )}
         </div>
 
         <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-6">

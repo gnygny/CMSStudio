@@ -57,22 +57,24 @@ input[type="range"].verselio-range {
   position: relative;
   overflow: hidden;
   display: block;
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s ease, border-radius 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vsl-fx-wrap img {
-  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), filter 0.45s ease;
+  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1), filter 0.42s ease, opacity 0.35s ease, border-radius 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vsl-fx-hover-zoom:hover img {
-  transform: scale(1.06);
+  transform: scale(1.07);
 }
 
 .vsl-fx-hover-lift:hover {
-  transform: translateY(-4px);
+  transform: translateY(-5px);
+  box-shadow: 0 16px 32px -12px rgba(15, 23, 42, 0.3);
 }
 
 .vsl-fx-hover-tilt:hover img {
-  transform: scale(1.04) rotate(1.2deg);
+  transform: scale(1.04) rotate(1.4deg);
 }
 
 .vsl-fx-hover-color img {
@@ -81,6 +83,94 @@ input[type="range"].verselio-range {
 
 .vsl-fx-hover-color:hover img {
   filter: none !important;
+}
+
+.vsl-fx-hover-blur img {
+  filter: blur(3.5px) scale(1.04);
+}
+
+.vsl-fx-hover-blur:hover img {
+  filter: blur(0px) scale(1) !important;
+}
+
+.vsl-fx-hover-colorshift img {
+  filter: saturate(82%) hue-rotate(-14deg);
+}
+
+.vsl-fx-hover-colorshift:hover img {
+  filter: saturate(148%) contrast(106%) hue-rotate(12deg) !important;
+  transform: scale(1.03);
+}
+
+.vsl-fx-hover-opacity img {
+  opacity: 0.72;
+}
+
+.vsl-fx-hover-opacity:hover img {
+  opacity: 1;
+  transform: scale(1.02);
+}
+
+.vsl-fx-hover-rotate:hover img {
+  transform: scale(1.1) rotate(-3.5deg);
+}
+
+.vsl-fx-hover-parallax {
+  perspective: 900px;
+  transform-style: preserve-3d;
+}
+
+.vsl-fx-hover-parallax img {
+  transform: scale(1.07) translate3d(var(--vsl-px, 0px), var(--vsl-py, 0px), 0);
+}
+
+.vsl-fx-hover-parallax:hover {
+  transform: perspective(900px) rotateX(var(--vsl-rx, 0deg)) rotateY(var(--vsl-ry, 0deg));
+}
+
+.vsl-fx-hover-shapemorph {
+  border-radius: 10px;
+}
+
+.vsl-fx-hover-shapemorph:hover {
+  border-radius: 42% 58% 36% 64% / 44% 38% 62% 56%;
+}
+
+.vsl-fx-hover-shapemorph:hover img {
+  transform: scale(1.06);
+}
+
+.vsl-fx-hover-glow:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 0 0 2px #2563eb, 0 0 32px -4px rgba(37, 99, 235, 0.55);
+}
+
+.vsl-fx-hover-glow:hover img {
+  filter: brightness(106%) contrast(105%);
+}
+
+.vsl-fx-hover-glassmorphic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 44%, rgba(255, 255, 255, 0) 64%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  opacity: 0;
+  transition: opacity 0.34s ease, backdrop-filter 0.34s ease;
+}
+
+.vsl-fx-hover-glassmorphic:hover::after {
+  opacity: 1;
+  backdrop-filter: blur(2.5px) saturate(140%);
+}
+
+.vsl-fx-hover-glassmorphic:hover {
+  box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.vsl-fx-hover-glassmorphic:hover img {
+  transform: scale(1.04);
 }
 
 .vsl-fx-hover-kenburns img {

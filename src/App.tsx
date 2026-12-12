@@ -126,10 +126,22 @@ export default function App() {
   const { platform } = usePWAInstall();
   const shortcutLabel = platform === 'macOS' ? '⌘K' : 'Ctrl+K';
 
-  // Sync Tailwind v4 dark class from server-persisted cmsSettings (zero localStorage!)
-  const isDark = cmsState?.cmsSettings.controlPanelTheme === 'dark';
+  // Full CMS Dark / Light mode swap (instant local override + synced to server cmsSettings)
+  const [localTheme, setLocalTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return window.localStorage.getItem('verselio_cms_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const isDark = (cmsState?.cmsSettings.controlPanelTheme ?? localTheme) === 'dark';
   useEffect(() => {
     document.documentElement.classList.toggle('dark', Boolean(isDark));
+    try {
+      window.localStorage.setItem('verselio_cms_theme', isDark ? 'dark' : 'light');
+    } catch {
+      // ignore restricted storage
+    }
   }, [isDark]);
 
   const loadAuthStatus = useCallback(async () => {
@@ -246,13 +258,27 @@ export default function App() {
   };
 
   const toggleDarkTheme = async () => {
+    const nextTheme: 'light' | 'dark' = isDark ? 'light' : 'dark';
+    setLocalTheme(nextTheme);
     if (!cmsState) return;
-    const nextTheme = isDark ? 'light' : 'dark';
-    const res = await api.saveCollection('cmsSettings', {
-      ...cmsState.cmsSettings,
-      controlPanelTheme: nextTheme,
-    });
-    setCmsState(res.state);
+    // Optimistically update CMS state immediately for crisp zero-latency theme swap
+    setCmsState((prev) =>
+      prev
+        ? {
+            ...prev,
+            cmsSettings: { ...prev.cmsSettings, controlPanelTheme: nextTheme },
+          }
+        : prev
+    );
+    try {
+      const res = await api.saveCollection('cmsSettings', {
+        ...cmsState.cmsSettings,
+        controlPanelTheme: nextTheme,
+      });
+      setCmsState(res.state);
+    } catch {
+      // keep local dark/light swap even if offline
+    }
   };
 
   if (loadingAuth) {
@@ -289,6 +315,8 @@ export default function App() {
       <AuthGate
         mode={authStatus?.requiresSetup ? 'setup' : 'login'}
         status={authStatus}
+        isDark={isDark}
+        onToggleTheme={() => void toggleDarkTheme()}
         onSetup={handleSetup}
         onLogin={handleLogin}
         onUnlock={handleUnlock}
@@ -302,6 +330,8 @@ export default function App() {
         mode="locked"
         status={authStatus}
         usernameHint={sessionUser.username}
+        isDark={isDark}
+        onToggleTheme={() => void toggleDarkTheme()}
         onSetup={handleSetup}
         onLogin={handleLogin}
         onUnlock={handleUnlock}
@@ -474,6 +504,18 @@ export default function App() {
               <Search className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Search</span>
               <kbd className="hidden md:inline font-mono text-[10px] text-slate-400">{shortcutLabel}</kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void toggleDarkTheme()}
+              aria-label={isDark ? 'Switch CMS to Light Mode' : 'Switch CMS to Dark Mode'}
+              title={isDark ? 'Switch CMS to Light Mode' : 'Switch CMS to Dark Mode'}
+              data-vsl-theme-toggle="true"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-600" />}
+              <span className="hidden md:inline">{isDark ? 'Light' : 'Dark'}</span>
             </button>
 
             <button

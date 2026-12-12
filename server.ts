@@ -27,6 +27,7 @@ import type {
   AuthorItem,
   Blueprint,
   CategoryItem,
+  EpubExportOptions,
   GalleryCollection,
   MediaItem,
   MenuCollection,
@@ -43,6 +44,11 @@ import type {
   UserGroup,
 } from './src/types/cms';
 import { slugify } from './src/utils/blueprints';
+import {
+  applyUniqueStarVote,
+  sanitizeVoterId,
+  toggleUniqueHeartLike,
+} from './src/utils/postCardDesign';
 import {
   calculateCartSummary,
   getEnabledGatewayList,
@@ -823,6 +829,7 @@ async function startServer() {
         p.order = idx;
       });
     }, true);
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ post, state: nextState });
   });
 
@@ -906,6 +913,7 @@ async function startServer() {
       res.status(404).json({ error: 'Post not found' });
       return;
     }
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ post: updatedPost, state: nextState });
   });
 
@@ -914,7 +922,83 @@ async function startServer() {
     const nextState = store.updateState((s) => {
       s.posts = s.posts.filter((p) => p.id !== id);
     }, true);
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ state: nextState });
+  });
+
+  // Public & Preview Post Card Unique Star Vote (1 unique vote per user, updatable)
+  app.post('/api/posts/:id/vote', (req, res) => {
+    const postId = String(req.params.id || '').trim();
+    const rawRating = Number(req.body?.rating);
+    const voterId = sanitizeVoterId(String(req.body?.voterId || ''));
+    if (!postId || !Number.isFinite(rawRating) || rawRating < 1 || rawRating > 5) {
+      res.status(400).json({ error: 'Valid post id and rating (1-5) are required.' });
+      return;
+    }
+
+    let result: { ratingAvg: number; ratingCount: number; userVote: number; starVotes: Record<string, number> } | null = null;
+    const nextState = store.updateState((s) => {
+      const idx = s.posts.findIndex((p) => p.id === postId);
+      if (idx === -1) return;
+      const post = s.posts[idx];
+      result = applyUniqueStarVote(post, voterId, Math.round(rawRating));
+      s.posts[idx] = {
+        ...post,
+        ratingAvg: result.ratingAvg,
+        ratingCount: result.ratingCount,
+        starVotes: result.starVotes,
+      };
+    });
+
+    if (!result) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    const resolved = result as { ratingAvg: number; ratingCount: number; userVote: number };
+    res.json({
+      ok: true,
+      postId,
+      ratingAvg: resolved.ratingAvg,
+      ratingCount: resolved.ratingCount,
+      userVote: resolved.userVote,
+    });
+  });
+
+  // Public & Preview Post Card Optional Unique Heart Like (1 unique like toggle per user)
+  app.post('/api/posts/:id/like', (req, res) => {
+    const postId = String(req.params.id || '').trim();
+    const voterId = sanitizeVoterId(String(req.body?.voterId || ''));
+    if (!postId) {
+      res.status(400).json({ error: 'Valid post id is required.' });
+      return;
+    }
+
+    let result: { likesCount: number; liked: boolean; likeVoters: string[] } | null = null;
+    const nextState = store.updateState((s) => {
+      const idx = s.posts.findIndex((p) => p.id === postId);
+      if (idx === -1) return;
+      const post = s.posts[idx];
+      result = toggleUniqueHeartLike(post, voterId);
+      s.posts[idx] = {
+        ...post,
+        likesCount: result.likesCount,
+        likeVoters: result.likeVoters,
+      };
+    });
+
+    if (!result) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    const resolved = result as { likesCount: number; liked: boolean };
+    res.json({
+      ok: true,
+      postId,
+      likesCount: resolved.likesCount,
+      liked: resolved.liked,
+    });
   });
 
   // Bulk or single revision management
@@ -1052,6 +1136,7 @@ async function startServer() {
       res.status(404).json({ error: 'Page not found' });
       return;
     }
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ page: updated, state: nextState });
   });
 
@@ -1060,6 +1145,7 @@ async function startServer() {
     const nextState = store.updateState((s) => {
       s.pages = s.pages.filter((p) => p.id !== id || p.is404);
     }, true);
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ state: nextState });
   });
 
@@ -1208,6 +1294,22 @@ async function startServer() {
       }
     });
 
+    const previewAffectingCollections = new Set([
+      'themes',
+      'galleries',
+      'products',
+      'coupons',
+      'paymentGateways',
+      'menus',
+      'globals',
+      'fonts',
+      'siteSettings',
+      'cmsSettings',
+    ]);
+    if (previewAffectingCollections.has(collection)) {
+      void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    }
+
     res.json({ state: nextState });
   });
 
@@ -1312,6 +1414,16 @@ async function startServer() {
     });
   });
 
+  app.post('/api/export/epub', requireAuth(), async (req, res) => {
+    const state = store.getState();
+    const rawOptions = (req.body ?? {}) as Partial<EpubExportOptions>;
+    const slugBook = slugify(rawOptions.bookTitle || state.siteSettings.siteName || 'verselio-book');
+    const epub = await generateEpubBuffer(state, rawOptions);
+    res.setHeader('Content-Type', 'application/epub+zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${slugBook}.epub"`);
+    res.send(epub);
+  });
+
   app.get('/api/export/:format', requireAuth(), async (req, res) => {
     const state = store.getState();
     const format = req.params.format.toLowerCase();
@@ -1358,24 +1470,37 @@ async function startServer() {
     res.status(400).json({ error: 'Unsupported export format' });
   });
 
-  // Serve pre-built static HTML5 site preview directly from public-build/
-  app.use('/site-preview', async (req, res, next) => {
-    const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
-    const styleOutdated =
-      !fs.existsSync(stylePath) ||
-      !fs.readFileSync(stylePath, 'utf8').includes('.vsl-cart-drawer');
-    const needsBuild =
-      !fs.existsSync(path.join(store.dirs.publicBuild, 'index.html')) ||
-      !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
-      !fs.existsSync(path.join(store.dirs.publicBuild, 'store.html')) ||
-      !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
-      !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'site-fx.js')) ||
-      styleOutdated;
-    if (needsBuild) {
-      await buildStaticSiteZip(store.getState(), store.dirs.publicBuild);
-    }
-    next();
-  }, express.static(store.dirs.publicBuild));
+  // Serve pre-built static HTML5 site preview directly from public-build/ (always fresh, no-store)
+  app.use(
+    '/site-preview',
+    async (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
+      const storePath = path.join(store.dirs.publicBuild, 'store.html');
+      const indexPath = path.join(store.dirs.publicBuild, 'index.html');
+      const styleOutdated =
+        !fs.existsSync(stylePath) ||
+        !fs.readFileSync(stylePath, 'utf8').includes('.vsl-flex-gallery');
+      const storeOutdated =
+        !fs.existsSync(storePath) ||
+        !fs.readFileSync(storePath, 'utf8').includes('vsl-store-bootstrap');
+      const indexOutdated =
+        !fs.existsSync(indexPath) ||
+        !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-search-submit');
+      const needsBuild =
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'site-fx.js')) ||
+        styleOutdated ||
+        storeOutdated ||
+        indexOutdated;
+      if (needsBuild) {
+        await buildStaticSiteZip(store.getState(), store.dirs.publicBuild);
+      }
+      next();
+    },
+    express.static(store.dirs.publicBuild, { etag: false, maxAge: 0 })
+  );
 
   // Ensure unmatched /api/* routes and API errors always return JSON (never HTML)
   app.use('/api', (req, res) => {

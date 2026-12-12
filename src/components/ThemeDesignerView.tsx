@@ -26,6 +26,7 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const [draft, setDraft] = useState<ThemeConfig>(initial);
   const [previewMode, setPreviewMode] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [presetCategory, setPresetCategory] = useState<'All' | 'Editorial' | 'Dark' | 'Modern' | 'Creative'>('All');
   const [notice, setNotice] = useState<string | null>(null);
 
   const flash = (msg: string) => {
@@ -265,20 +266,35 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
 
       {/* Curated Style Presets Strip */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-blue-600" />
             <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Design Style Presets
+              Design Style Presets ({THEME_STYLE_PRESETS.length})
             </h2>
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            One-click aesthetic systems for static HTML5 exports
-          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            {(['All', 'Editorial', 'Dark', 'Modern', 'Creative'] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setPresetCategory(cat)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                  presetCategory === cat
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-blue-600 dark:border-blue-600'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {THEME_STYLE_PRESETS.map((preset) => {
+          {THEME_STYLE_PRESETS.filter(
+            (p) => presetCategory === 'All' || p.category === presetCategory
+          ).map((preset) => {
             const selected = draft.stylePreset === preset.id;
             return (
               <button
@@ -291,7 +307,7 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
                     : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-50/50 dark:bg-slate-950/60'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                     {preset.name}
                   </span>

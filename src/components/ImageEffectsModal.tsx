@@ -9,7 +9,9 @@ import type {
 import {
   buildImageFilterCss,
   DEFAULT_IMAGE_EFFECTS,
+  getImageHoverClass,
   IMAGE_EFFECT_PRESETS,
+  IMAGE_HOVER_EFFECT_OPTIONS,
   normalizeImageEffects,
 } from '../utils/effects';
 
@@ -58,12 +60,22 @@ export const ImageEffectsModal: React.FC<ImageEffectsModalProps> = ({
             ? 'rounded-full overflow-hidden aspect-square max-w-[260px] mx-auto'
             : 'rounded-lg overflow-hidden';
 
-  const hoverPreviewClass =
-    fx.hoverEffect === 'zoom'
-      ? 'group-hover:scale-105'
-      : fx.hoverEffect === 'tilt'
-        ? 'group-hover:scale-105 group-hover:rotate-1'
-        : '';
+  const [parallaxVars, setParallaxVars] = useState<React.CSSProperties>({});
+
+  const hoverCssClass = getImageHoverClass(fx.hoverEffect);
+
+  const handlePreviewMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (fx.hoverEffect !== 'parallax') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+    const py = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
+    setParallaxVars({
+      ['--vsl-px' as string]: `${(-px * 16).toFixed(1)}px`,
+      ['--vsl-py' as string]: `${(-py * 16).toFixed(1)}px`,
+      ['--vsl-rx' as string]: `${(-py * 9).toFixed(1)}deg`,
+      ['--vsl-ry' as string]: `${(px * 9).toFixed(1)}deg`,
+    });
+  };
 
   return (
     <div
@@ -118,9 +130,10 @@ export const ImageEffectsModal: React.FC<ImageEffectsModalProps> = ({
           <div className="lg:col-span-6 space-y-4">
             <div className="bg-slate-100 dark:bg-slate-950 rounded-xl p-5 flex items-center justify-center min-h-[260px] sm:min-h-[320px] border border-slate-200 dark:border-slate-800">
               <div
-                className={`group relative w-full transition-transform duration-300 ${framePreviewClass} ${
-                  fx.hoverEffect === 'lift' ? 'hover:-translate-y-1 hover:shadow-xl' : ''
-                }`}
+                onMouseMove={handlePreviewMove}
+                onMouseLeave={() => setParallaxVars({})}
+                style={parallaxVars}
+                className={`vsl-fx-wrap group relative w-full ${framePreviewClass} ${hoverCssClass}`}
               >
                 <div className="relative overflow-hidden">
                   <img
@@ -128,7 +141,7 @@ export const ImageEffectsModal: React.FC<ImageEffectsModalProps> = ({
                     alt={title}
                     referrerPolicy="no-referrer"
                     style={{ filter: filterCss === 'none' ? undefined : filterCss }}
-                    className={`w-full max-h-72 object-cover transition-all duration-300 ${hoverPreviewClass}`}
+                    className="w-full max-h-72 object-cover"
                   />
                   {fx.vignette > 0 && (
                     <div
@@ -228,14 +241,13 @@ export const ImageEffectsModal: React.FC<ImageEffectsModalProps> = ({
                   onChange={(e) =>
                     setFx((prev) => ({ ...prev, hoverEffect: e.target.value as ImageHoverEffect }))
                   }
-                  className="mt-1 w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="mt-1 w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 >
-                  <option value="none">None</option>
-                  <option value="zoom">Smooth Zoom</option>
-                  <option value="lift">Elevation Lift</option>
-                  <option value="color-reveal">B&amp;W to Color Reveal</option>
-                  <option value="ken-burns">Slow Ken Burns Pan</option>
-                  <option value="tilt">Subtle Editorial Tilt</option>
+                  {IMAGE_HOVER_EFFECT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </label>
 
