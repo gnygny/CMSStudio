@@ -8,6 +8,9 @@ import type {
   PostEntry,
   ThemeConfig,
 } from '../types/cms';
+import { sanitizeCssColor } from './security';
+
+const MAX_VOTERS_PER_POST = 2000;
 
 export const DEFAULT_POST_CARD_DESIGN: PostCardDesignConfig = {
   preset: 'swiss-editorial',
@@ -307,7 +310,9 @@ export function getCardShadowCss(
 ): string {
   if (depth === 'none') return 'none';
 
-  const colorBase = tint === 'accent' ? accentColor : inkColor;
+  const safeAccent = sanitizeCssColor(accentColor, '#2563eb');
+  const safeInk = sanitizeCssColor(inkColor, '#0f172a');
+  const colorBase = tint === 'accent' ? safeAccent : safeInk;
 
   if (depth === 'hard-offset') {
     const vec = getShadowOffsetVector(orientation === 'ambient' ? 'bottom-right' : orientation, 8);
@@ -344,16 +349,16 @@ export function getImageAspectCss(aspect: PostCardDesignConfig['imageAspect']): 
 
 export function buildPostCardCss(theme?: ThemeConfig): string {
   const cfg = normalizePostCardDesign(theme?.postCardDesign);
-  const accent = theme?.accentColor || '#2563eb';
-  const ink = theme?.inkColor || '#0f172a';
+  const accent = sanitizeCssColor(theme?.accentColor, '#2563eb');
+  const ink = sanitizeCssColor(theme?.inkColor, '#0f172a');
   const radius = getCardRadiusCss(cfg.borderRadius);
   const bw = getCardBorderWidthPx(cfg.borderWidth);
   const borderColor =
     cfg.surfaceStyle === 'outlined' || cfg.borderWidth === 'thick'
-      ? ink
+      ? 'var(--ink)'
       : cfg.surfaceStyle === 'dark-contrast'
         ? 'rgba(255,255,255,0.14)'
-        : 'rgba(15,23,42,0.13)';
+        : 'color-mix(in srgb,var(--ink) 14%,transparent)';
   const shadow = getCardShadowCss(cfg.shadowDepth, cfg.shadowOrientation, cfg.shadowTint, accent, ink);
   const aspect = getImageAspectCss(cfg.imageAspect);
 
@@ -477,6 +482,10 @@ export function applyUniqueStarVote(
         Object.values(existingVotes).reduce((sum, v) => sum + v, 0)
       : 0;
 
+  if (!updatedExisting && Object.keys(existingVotes).length >= MAX_VOTERS_PER_POST) {
+    throw new Error('Voting capacity reached for this post.');
+  }
+
   existingVotes[cleanVoter] = clamped;
 
   const newRecordedSum = Object.values(existingVotes).reduce((sum, v) => sum + v, 0);
@@ -508,6 +517,10 @@ export function toggleUniqueHeartLike(
   const existingVoters = Array.isArray(post.likeVoters) ? [...new Set(post.likeVoters)] : [];
   const baseCount = Math.max(0, (post.likesCount || 0) - existingVoters.length);
   const alreadyLiked = existingVoters.includes(cleanVoter);
+
+  if (!alreadyLiked && existingVoters.length >= MAX_VOTERS_PER_POST) {
+    throw new Error('Like capacity reached for this post.');
+  }
 
   const nextVoters = alreadyLiked
     ? existingVoters.filter((v) => v !== cleanVoter)

@@ -117,8 +117,46 @@ function generateWarmDemoWavBuffer(): Buffer {
 
 const DEMO_AUDIO_WAV = generateWarmDemoWavBuffer();
 
+// Minimal valid 1-frame MP4 container (ftyp+moov+mdat) for offline mixed photo+video gallery testing
+const DEMO_VIDEO_MP4 = Buffer.from(
+  'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAu1tZGF0AAACrgYF//+q3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE0OCByMjY0MyA1YzY1NzA0IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlyaWdodCAyMDAzLTIwMTUgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBv' +
+    'cHRpb25zOiBjYWJhYz0xIHJlZj0zIGRlYmxvY2s9MTowOjAgYW5hbHlzZT0weDM6MHgxMTMgbWU9aGV4IHN1Ym1lPTcgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MSBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTEgOHg4ZGN0PTEgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9LTIgdGhyZWFkcz0xIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2VkX3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MyBiX3B5cmFtaWQ9MiBiX2FkYXB0PTEgYl9iaWFzPTAgZGlyZWN0PTEgd2VpZ2h0Yj0xIG9wZW5fZ29wPTAgd2VpZ2h0cD0yIGtleWludD0yNTAga2V5aW50X21pbj0yNSBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNf' +
+    'bG9va2FoZWFkPTQwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAAW5liIQAAxAA//78AAAEAAADAAAMAAAFAAAAMwAAAgAAAwAAAgAAAwAAAgAAAwAAAgAAAwAAA01vb3YAAAAGbXZoZAAAAAAAAAAAAAAAAAAAA+gAAAPoAAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAEVbXRyawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAQAAAAAAAAPoAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAQAAAAEAAAAAAAdG1kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAKAAAACgAVcQAAAAAAC1oZGxyAAAAAAAAAAB2aWRlAAAAAAAAAAAAAAAAVmlkZW9IYW5kbGVyAAAAAVNtaW5mAAAAFHZtaGQAAAABAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEVc3RibAAAAK1zdHNkAAAAAAAAAAEAAACdYXZjMQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAQABABIAAAASAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAAL2F2Y0MBZAAK/+EAF2dkAAqs2QFAeEAAAAMAEAAAAwAPFiJgAQAEaOuPIAABhHN0dHMAAAAAAAAAAQAAAAEAAAAoAAAAFHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAABRzdHN6AAAAAAAAAAAAAAABAAAAAQAAABRzdGNvAAAAAAAAAAEAAAAw',
+  'base64'
+);
+
+class PublicRateLimiter {
+  private buckets = new Map<string, number[]>();
+
+  allow(key: string, maxRequests: number, windowMs: number): boolean {
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const recent = (this.buckets.get(key) || []).filter((ts) => ts > cutoff);
+    if (recent.length >= maxRequests) {
+      this.buckets.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    this.buckets.set(key, recent);
+    if (this.buckets.size > 5000) {
+      for (const [k, list] of this.buckets.entries()) {
+        if (list.length === 0 || list[list.length - 1] <= cutoff) {
+          this.buckets.delete(k);
+        }
+      }
+    }
+    return true;
+  }
+}
+
+const publicLimiter = new PublicRateLimiter();
+
+function getClientIp(req: Request): string {
+  return req.ip || req.socket.remoteAddress || 'local';
+}
+
 function getClientKey(req: Request, username = 'admin'): string {
-  const ip = req.ip || req.socket.remoteAddress || 'local';
+  const ip = getClientIp(req);
   return `${ip}:${username.toLowerCase()}`;
 }
 
@@ -235,6 +273,12 @@ async function startServer() {
     res.send(DEMO_AUDIO_WAV);
   });
 
+  app.get('/api/media/demo-video', (_req, res) => {
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(DEMO_VIDEO_MP4);
+  });
+
   app.get('/api/media/file/:filename', (req, res) => {
     try {
       const filePath = store.resolveMediaFile(req.params.filename);
@@ -250,6 +294,10 @@ async function startServer() {
 
   // Authoritative Store Checkout & Payment Processing (used by Admin Storefront & Public Store)
   app.post('/api/store/checkout', async (req, res) => {
+    if (!publicLimiter.allow(`checkout:${getClientIp(req)}`, 25, 60_000)) {
+      res.status(429).json({ error: 'Too many checkout requests. Please wait a moment and try again.' });
+      return;
+    }
     const body = req.body ?? {};
     const rawItems = Array.isArray(body.items) ? body.items : [];
     const customerName = String(body.customerName || '').trim().slice(0, 120);
@@ -928,6 +976,10 @@ async function startServer() {
 
   // Public & Preview Post Card Unique Star Vote (1 unique vote per user, updatable)
   app.post('/api/posts/:id/vote', (req, res) => {
+    if (!publicLimiter.allow(`vote:${getClientIp(req)}`, 60, 60_000)) {
+      res.status(429).json({ error: 'Rate limit exceeded. Please try again shortly.' });
+      return;
+    }
     const postId = String(req.params.id || '').trim();
     const rawRating = Number(req.body?.rating);
     const voterId = sanitizeVoterId(String(req.body?.voterId || ''));
@@ -967,6 +1019,10 @@ async function startServer() {
 
   // Public & Preview Post Card Optional Unique Heart Like (1 unique like toggle per user)
   app.post('/api/posts/:id/like', (req, res) => {
+    if (!publicLimiter.allow(`like:${getClientIp(req)}`, 60, 60_000)) {
+      res.status(429).json({ error: 'Rate limit exceeded. Please try again shortly.' });
+      return;
+    }
     const postId = String(req.params.id || '').trim();
     const voterId = sanitizeVoterId(String(req.body?.voterId || ''));
     if (!postId) {
@@ -1480,16 +1536,18 @@ async function startServer() {
       const indexPath = path.join(store.dirs.publicBuild, 'index.html');
       const styleOutdated =
         !fs.existsSync(stylePath) ||
-        !fs.readFileSync(stylePath, 'utf8').includes('.vsl-flex-gallery');
+        !fs.readFileSync(stylePath, 'utf8').includes(':root[data-theme="dark"]') ||
+        !fs.readFileSync(stylePath, 'utf8').includes('.vsl-gallery-play-badge');
       const storeOutdated =
         !fs.existsSync(storePath) ||
         !fs.readFileSync(storePath, 'utf8').includes('vsl-store-bootstrap');
       const indexOutdated =
         !fs.existsSync(indexPath) ||
-        !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-search-submit');
+        !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-site-theme-toggle');
       const needsBuild =
         !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'theme-init.js')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'site-fx.js')) ||
         styleOutdated ||
         storeOutdated ||

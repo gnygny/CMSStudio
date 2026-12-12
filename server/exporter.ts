@@ -7,7 +7,9 @@ import {
   buildImageFilterCss,
   buildScrollEffectsCss,
   normalizeScrollEffects,
+  resolveThemeColorModes,
 } from '../src/utils/effects';
+import { buildGeometricClipPath } from '../src/utils/masks';
 import { slugify } from '../src/utils/blueprints';
 import {
   buildPostCardCss,
@@ -20,6 +22,14 @@ import {
   buildEpubStylesheet,
   normalizeEpubOptions,
 } from '../src/utils/epub';
+import {
+  safeExportSlug,
+  sanitizeAliasPath,
+  sanitizeCssColor,
+  sanitizeCssFontStack,
+  sanitizeCssLength,
+  sanitizeHtmlStrict,
+} from '../src/utils/security';
 
 function safeInlineJson(data: unknown): string {
   return JSON.stringify(data)
@@ -38,10 +48,23 @@ function resolveDiskMediaPath(url: string): string | null {
     }
   }
   if (url.startsWith('/api/media/file/')) {
-    const fname = path.basename(decodeURIComponent(url.slice('/api/media/file/'.length)));
-    const candidate = path.resolve(process.cwd(), 'verselio-vault', 'media', fname);
-    if (candidate.startsWith(path.resolve(process.cwd(), 'verselio-vault', 'media')) && fs.existsSync(candidate)) {
-      return candidate;
+    let rawName = '';
+    try {
+      rawName = decodeURIComponent(url.slice('/api/media/file/'.length));
+    } catch {
+      return null;
+    }
+    const fname = path.basename(rawName);
+    if (!fname || fname === '.' || fname === '..') return null;
+    const storeMediaDir = path.resolve(process.cwd(), 'verselio-store', 'data', 'media');
+    const storeCandidate = path.resolve(storeMediaDir, fname);
+    if (storeCandidate.startsWith(storeMediaDir + path.sep) && fs.existsSync(storeCandidate)) {
+      return storeCandidate;
+    }
+    const vaultMediaDir = path.resolve(process.cwd(), 'verselio-vault', 'media');
+    const vaultCandidate = path.resolve(vaultMediaDir, fname);
+    if (vaultCandidate.startsWith(vaultMediaDir + path.sep) && fs.existsSync(vaultCandidate)) {
+      return vaultCandidate;
     }
   }
   return null;
@@ -54,6 +77,9 @@ function guessImageMime(filename: string): string {
   if (ext === '.gif') return 'image/gif';
   if (ext === '.svg') return 'image/svg+xml';
   if (ext === '.avif') return 'image/avif';
+  if (ext === '.mp4' || ext === '.m4v') return 'video/mp4';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.ogg' || ext === '.ogv') return 'video/ogg';
   return 'image/jpeg';
 }
 
@@ -129,16 +155,33 @@ ${body}
 </urlset>`;
 }
 
+const EXPORTED_STRICT_CSP =
+  "default-src 'self'; img-src 'self' data: https:; media-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' https://www.openstreetmap.org; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+
+function escapeNginxRegex(pathStr: string): string {
+  return pathStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function generateWebServerConfigs(state: CmsStateBundle): Record<string, string> {
-  const aliasRulesApache = state.aliases
+  const safeAliases = (state.aliases || [])
+    .map((a) => ({
+      fromPath: sanitizeAliasPath(a.fromPath),
+      toPath: sanitizeAliasPath(a.toPath),
+    }))
+    .filter(
+      (a): a is { fromPath: string; toPath: string } =>
+        Boolean(a.fromPath && a.toPath)
+    );
+
+  const aliasRulesApache = safeAliases
     .map((a) => `Redirect 301 ${a.fromPath} ${a.toPath}`)
     .join('\n');
 
-  const aliasRulesNginx = state.aliases
-    .map((a) => `    rewrite ^${a.fromPath}/?$ ${a.toPath} permanent;`)
+  const aliasRulesNginx = safeAliases
+    .map((a) => `    rewrite ^${escapeNginxRegex(a.fromPath)}/?$ ${a.toPath} permanent;`)
     .join('\n');
 
-  const aliasRulesNetlify = state.aliases
+  const aliasRulesNetlify = safeAliases
     .map((a) => `${a.fromPath} ${a.toPath} 301`)
     .join('\n');
 
@@ -146,17 +189,18 @@ export function generateWebServerConfigs(state: CmsStateBundle): Record<string, 
 RewriteEngine On
 ErrorDocument 404 /404.html
 
-# Security Headers (GDPR/CCPA/PECR Zero-Cookie Mode)
+# Security Headers (Strict CSP, No Inline Scripts, Zero-Cookie Mode)
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "no-referrer"
-  Header always set Permissions-Policy "interest-cohort=()"
-  Header always set Content-Security-Policy "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; media-src 'self'; frame-src 'self' https://www.openstreetmap.org;"
+  Header always set Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
+  Header always set Content-Security-Policy "${EXPORTED_STRICT_CSP}"
 </IfModule>
 
 # Gzip & Brotli Static Compression
 <IfModule mod_deflate.c>
-  AddOutputFilterByType DEFLATE text/html text/css application/json application/xml text/plain image/svg+xml
+  AddOutputFilterByType DEFLATE text/html text/css application/json application/xml text/plain image/svg+xml application/javascript
 </IfModule>
 
 # Preserved URL Aliases
@@ -172,11 +216,13 @@ server {
 
     error_page 404 /404.html;
     gzip on;
-    gzip_types text/html text/css application/json application/xml image/svg+xml;
+    gzip_types text/html text/css application/json application/xml image/svg+xml application/javascript;
 
     add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
     add_header Referrer-Policy "no-referrer" always;
-    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-src 'self' https://www.openstreetmap.org;" always;
+    add_header Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "${EXPORTED_STRICT_CSP}" always;
 
 ${aliasRulesNginx || '    # No aliases configured'}
 
@@ -190,6 +236,13 @@ ${aliasRulesNginx || '    # No aliases configured'}
 :80 {
     root * /srv/verselio
     encode zstd gzip
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
+        Content-Security-Policy "${EXPORTED_STRICT_CSP}"
+    }
     file_server
     handle_errors {
         rewrite * /404.html
@@ -208,7 +261,10 @@ ${aliasRulesNginx || '    # No aliases configured'}
     <httpProtocol>
       <customHeaders>
         <add name="X-Content-Type-Options" value="nosniff" />
+        <add name="X-Frame-Options" value="SAMEORIGIN" />
         <add name="Referrer-Policy" value="no-referrer" />
+        <add name="Permissions-Policy" value="interest-cohort=(), camera=(), microphone=(), geolocation=()" />
+        <add name="Content-Security-Policy" value="${escapeHtml(EXPORTED_STRICT_CSP)}" />
       </customHeaders>
     </httpProtocol>
   </system.webServer>
@@ -217,8 +273,10 @@ ${aliasRulesNginx || '    # No aliases configured'}
 
   const netlifyHeaders = `/*
   X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
   Referrer-Policy: no-referrer
-  Permissions-Policy: interest-cohort=()
+  Permissions-Policy: interest-cohort=(), camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: ${EXPORTED_STRICT_CSP}
 `;
 
   return {
@@ -231,12 +289,41 @@ ${aliasRulesNginx || '    # No aliases configured'}
   };
 }
 
+function buildThemeInitScript(): string {
+  return `(function(){
+  try {
+    var root = document.documentElement;
+    var defMode = root.getAttribute('data-default-theme') || 'light';
+    var saved = null;
+    try { saved = window.localStorage.getItem('verselio_site_theme'); } catch (_e) {}
+    var mode = (saved === 'dark' || saved === 'light') ? saved : defMode;
+    if (mode === 'system') {
+      mode = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    }
+    if (mode !== 'dark' && mode !== 'light') mode = 'light';
+    root.setAttribute('data-theme', mode);
+    root.style.colorScheme = mode;
+  } catch (_err) {}
+})();`;
+}
+
 function buildStaticStylesheet(state: CmsStateBundle): string {
   const theme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
-  const displayFont = state.fonts.presets.find((f) => f.id === state.fonts.displayFontId)?.stack || 'system-ui, sans-serif';
-  const bodyFont = state.fonts.presets.find((f) => f.id === state.fonts.bodyFontId)?.stack || 'system-ui, sans-serif';
-  const monoFont = state.fonts.presets.find((f) => f.id === state.fonts.monoFontId)?.stack || 'monospace';
+  const modes = resolveThemeColorModes(theme);
+
+  const displayFont = sanitizeCssFontStack(
+    state.fonts.presets.find((f) => f.id === state.fonts.displayFontId)?.stack,
+    'system-ui, sans-serif'
+  );
+  const bodyFont = sanitizeCssFontStack(
+    state.fonts.presets.find((f) => f.id === state.fonts.bodyFontId)?.stack,
+    'system-ui, sans-serif'
+  );
+  const monoFont = sanitizeCssFontStack(
+    state.fonts.presets.find((f) => f.id === state.fonts.monoFontId)?.stack,
+    'ui-monospace, monospace'
+  );
 
   const headingFont =
     theme?.headingStyle === 'editorial-serif'
@@ -245,27 +332,51 @@ function buildStaticStylesheet(state: CmsStateBundle): string {
         ? monoFont
         : displayFont;
 
+  const radiusCss = sanitizeCssLength(theme?.borderRadius, ['0px', '6px', '12px', '20px'], '6px');
+  const maxWidthCss = sanitizeCssLength(theme?.containerMaxWidth, ['960px', '1140px', '1280px', '1440px'], '1140px');
+  const baseSizePx = Math.max(12, Math.min(24, Number(state.fonts.baseSizePx) || 16));
+  const lineHeight = Math.max(1.2, Math.min(2.2, Number(state.fonts.lineHeight) || 1.65));
+
+  const lightInk = sanitizeCssColor(modes.light.ink, '#0f172a');
+  const darkInk = sanitizeCssColor(modes.dark.ink, '#f1f5f9');
+
   const shadowCss =
     theme?.shadowStyle === 'crisp-offset'
-      ? `4px 4px 0 ${theme?.inkColor || '#0f172a'}`
+      ? `4px 4px 0 ${lightInk}`
       : theme?.shadowStyle === 'elevated'
         ? '0 16px 36px -16px rgba(15,23,42,.22)'
         : theme?.shadowStyle === 'subtle'
           ? '0 2px 10px -2px rgba(15,23,42,.08)'
           : 'none';
 
+  const darkShadowCss =
+    theme?.shadowStyle === 'crisp-offset'
+      ? `4px 4px 0 ${darkInk}`
+      : theme?.shadowStyle === 'elevated'
+        ? '0 18px 40px -16px rgba(0,0,0,.62)'
+        : theme?.shadowStyle === 'subtle'
+          ? '0 2px 12px -2px rgba(0,0,0,.45)'
+          : 'none';
+
   const borderCss =
     theme?.borderStyle === 'solid'
-      ? `2px solid ${theme?.inkColor || '#0f172a'}`
+      ? `2px solid ${lightInk}`
       : theme?.borderStyle === 'none'
         ? 'none'
         : '1px solid rgba(15,23,42,.12)';
+
+  const darkBorderCss =
+    theme?.borderStyle === 'solid'
+      ? `2px solid ${darkInk}`
+      : theme?.borderStyle === 'none'
+        ? 'none'
+        : '1px solid rgba(241,245,249,.16)';
 
   const cardBg =
     theme?.cardStyle === 'tinted'
       ? 'var(--surface)'
       : theme?.cardStyle === 'glass'
-        ? 'rgba(255,255,255,0.72)'
+        ? 'color-mix(in srgb,var(--surface) 78%,transparent)'
         : 'var(--canvas)';
 
   const btnBg =
@@ -294,13 +405,14 @@ function buildStaticStylesheet(state: CmsStateBundle): string {
   const scrollCss = buildScrollEffectsCss(theme?.scrollEffects);
   const postCardCss = buildPostCardCss(theme);
 
-  return `:root{--canvas:${theme?.canvasColor || '#fff'};--surface:${theme?.surfaceColor || '#f8fafc'};--ink:${theme?.inkColor || '#0f172a'};--accent:${theme?.accentColor || '#2563eb'};--radius:${theme?.borderRadius || '6px'};--maxw:${theme?.containerMaxWidth || '1140px'};--shadow:${shadowCss};--border:${borderCss};}
+  return `:root{color-scheme:light;--canvas:${modes.light.canvas};--surface:${modes.light.surface};--ink:${modes.light.ink};--accent:${modes.light.accent};--radius:${radiusCss};--maxw:${maxWidthCss};--shadow:${shadowCss};--border:${borderCss};--muted-line:rgba(15,23,42,.08);}
+:root[data-theme="dark"]{color-scheme:dark;--canvas:${modes.dark.canvas};--surface:${modes.dark.surface};--ink:${modes.dark.ink};--accent:${modes.dark.accent};--shadow:${darkShadowCss};--border:${darkBorderCss};--muted-line:rgba(241,245,249,.12);}
 *{box-sizing:border-box}
-body{margin:0;background:var(--canvas);color:var(--ink);font-family:${bodyFont};font-size:${state.fonts.baseSizePx || 16}px;line-height:${state.fonts.lineHeight || 1.65};overflow-x:hidden}
+body{margin:0;background:var(--canvas);color:var(--ink);font-family:${bodyFont};font-size:${baseSizePx}px;line-height:${lineHeight};overflow-x:hidden;transition:background-color .22s ease,color .22s ease}
 h1,h2,h3,h4{font-family:${headingFont};line-height:1.2;letter-spacing:${theme?.headingStyle === 'condensed' ? '-0.03em' : '-0.02em'};text-transform:${theme?.headingStyle === 'condensed' ? 'uppercase' : 'none'}}
 code,pre{font-family:${monoFont}}
 .container{max-width:var(--maxw);margin:0 auto;padding:0 clamp(16px,3vw,32px)}
-header.site-header{border-bottom:var(--border);padding:14px 0;${headerGlass}position:sticky;top:0;z-index:30}
+header.site-header{border-bottom:var(--border);padding:14px 0;${headerGlass}position:sticky;top:0;z-index:30;transition:background-color .22s ease,border-color .22s ease}
 header .row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 ${headerCentered}
 header .brand{font-family:${headingFont};font-weight:700;font-size:1.15rem;color:var(--ink);text-decoration:none;white-space:nowrap}
@@ -308,6 +420,12 @@ header nav{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
 header nav a{color:var(--ink);text-decoration:none;font-size:.92rem;opacity:.84}
 header nav a:hover{opacity:1;color:var(--accent)}
 .site-actions{display:flex;align-items:center;gap:10px;position:relative;flex-wrap:wrap}
+.vsl-theme-toggle{display:inline-flex;align-items:center;gap:6px;padding:8px 11px;border-radius:var(--radius);border:var(--border);background:var(--surface);color:var(--ink);font:inherit;font-size:.82rem;font-weight:600;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s,background-color .15s}
+.vsl-theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
+.vsl-theme-toggle .vsl-icon-sun{display:none}
+.vsl-theme-toggle .vsl-icon-moon{display:inline-flex}
+:root[data-theme="dark"] .vsl-theme-toggle .vsl-icon-sun{display:inline-flex}
+:root[data-theme="dark"] .vsl-theme-toggle .vsl-icon-moon{display:none}
 .vsl-search-box{position:relative;display:flex;align-items:center}
 .search-input{padding:8px 38px 8px 12px;border:var(--border);border-radius:var(--radius);font:inherit;font-size:.86rem;background:var(--surface);color:var(--ink);min-width:200px;max-width:100%}
 .search-input:focus{outline:2px solid var(--accent);outline-offset:1px}
@@ -319,7 +437,7 @@ header nav a:hover{opacity:1;color:var(--accent)}
 .vsl-page-search-submit:hover{filter:brightness(1.06)}
 .vsl-search-results{position:absolute;top:calc(100% + 6px);right:0;width:min(360px,90vw);max-height:380px;overflow-y:auto;background:var(--canvas);color:var(--ink);border:var(--border);border-radius:var(--radius);box-shadow:0 18px 40px -14px rgba(15,23,42,.28);z-index:50;display:none;padding:6px}
 .vsl-search-results.open{display:block}
-.vsl-search-item{display:block;padding:10px 12px;border-radius:calc(var(--radius) * 0.75);text-decoration:none;color:var(--ink);border-bottom:1px solid rgba(15,23,42,.06)}
+.vsl-search-item{display:block;padding:10px 12px;border-radius:calc(var(--radius) * 0.75);text-decoration:none;color:var(--ink);border-bottom:1px solid var(--muted-line)}
 .vsl-search-item:last-child{border-bottom:none}
 .vsl-search-item:hover{background:var(--surface)}
 .vsl-search-item strong{display:block;font-size:.88rem}
@@ -338,19 +456,24 @@ main{padding:${sectionGap} 0}
 .btn{display:inline-block;padding:10px 18px;border-radius:var(--radius);background:${btnBg};color:${btnColor};border:${btnBorder};text-decoration:none;font-weight:600;font-size:.88rem;cursor:pointer;white-space:nowrap}
 article.prose{max-width:760px;margin:0 auto}
 article.prose img{max-width:100%;border-radius:var(--radius)}
+.vsl-fx-masked{overflow:visible}
 blockquote{margin:24px 0;padding:16px 20px;background:var(--surface);border:var(--border);border-radius:var(--radius)}
 pre{padding:16px;background:#0f172a;color:#f8fafc;border-radius:var(--radius);overflow-x:auto}
+/* Unified Mixed Photo & Video Gallery */
 .vsl-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:14px;margin:24px 0}
 .vsl-gallery a{position:relative;display:block;overflow:hidden;border-radius:var(--radius);border:var(--border);background:var(--surface);text-decoration:none;color:inherit}
-.vsl-gallery img{display:block;width:100%;height:200px;object-fit:cover;border-radius:var(--radius);transition:transform .38s ease}
-.vsl-gallery a:hover img{transform:scale(1.04)}
+.vsl-gallery img,.vsl-gallery video{display:block;width:100%;height:200px;object-fit:cover;border-radius:var(--radius);transition:transform .38s ease}
+.vsl-gallery a:hover img,.vsl-gallery a:hover video{transform:scale(1.04)}
+.vsl-gallery-play-badge{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:48px;height:48px;border-radius:999px;background:rgba(15,23,42,.82);color:#fff;display:inline-flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,.85);box-shadow:0 10px 24px rgba(0,0,0,.35);transition:transform .2s ease,background-color .2s ease;pointer-events:none}
+.vsl-gallery a:hover .vsl-gallery-play-badge{transform:translate(-50%,-50%) scale(1.08);background:var(--accent)}
+.vsl-gallery-type-tag{position:absolute;top:10px;left:10px;padding:3px 7px;border-radius:4px;background:rgba(15,23,42,.82);color:#fff;font-family:${monoFont};font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;pointer-events:none}
 .vsl-gallery-cap{position:absolute;left:0;right:0;bottom:0;padding:8px 10px;background:linear-gradient(to top,rgba(15,23,42,.78),transparent);color:#fff;font-size:.76rem;font-weight:500;opacity:0;transition:opacity .25s ease}
 .vsl-gallery a:hover .vsl-gallery-cap{opacity:1}
-/* Zero-Dependency Lightbox */
+/* Zero-Dependency Mixed Photo & Video Lightbox */
 .vsl-lightbox-backdrop{position:fixed;inset:0;background:rgba(2,6,23,.88);backdrop-filter:blur(6px);z-index:120;display:none;align-items:center;justify-content:center;padding:20px}
 .vsl-lightbox-backdrop.open{display:flex}
 .vsl-lightbox-dialog{position:relative;max-width:min(1040px,94vw);max-height:90vh;display:flex;flex-direction:column;align-items:center;gap:12px}
-.vsl-lightbox-dialog img{max-width:100%;max-height:76vh;object-fit:contain;border-radius:var(--radius);box-shadow:0 24px 60px rgba(0,0,0,.5)}
+.vsl-lightbox-dialog img,.vsl-lightbox-dialog video{max-width:100%;max-height:76vh;object-fit:contain;border-radius:var(--radius);box-shadow:0 24px 60px rgba(0,0,0,.5);background:#020617}
 .vsl-lightbox-caption{color:#e2e8f0;font-size:.88rem;text-align:center}
 .vsl-lightbox-nav{display:flex;align-items:center;gap:10px}
 .vsl-lightbox-btn{padding:8px 14px;border-radius:var(--radius);border:1px solid rgba(255,255,255,.22);background:rgba(15,23,42,.78);color:#fff;font:inherit;font-size:.82rem;cursor:pointer}
@@ -484,6 +607,38 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   var depth = document.documentElement.getAttribute('data-depth') || '';
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // 0. Generated Website Light & Dark Theme Switcher
+  var themeToggleBtns = document.querySelectorAll('[data-vsl-site-theme-toggle]');
+  function syncThemeToggleUI(mode){
+    themeToggleBtns.forEach(function(btn){
+      var isDark = mode === 'dark';
+      btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+      btn.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+      btn.setAttribute('title', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+      var lbl = btn.querySelector('.vsl-theme-label');
+      if (lbl) lbl.textContent = isDark ? 'Light' : 'Dark';
+    });
+  }
+  function applySiteTheme(mode, persist){
+    var safeMode = mode === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', safeMode);
+    document.documentElement.style.colorScheme = safeMode;
+    if (persist) {
+      try { window.localStorage.setItem('verselio_site_theme', safeMode); } catch (_e) {}
+    }
+    syncThemeToggleUI(safeMode);
+  }
+  if (themeToggleBtns.length) {
+    var initTheme = document.documentElement.getAttribute('data-theme') || 'light';
+    syncThemeToggleUI(initTheme);
+    themeToggleBtns.forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        applySiteTheme(cur === 'dark' ? 'light' : 'dark', true);
+      });
+    });
+  }
+
   // 1. Scroll Animator & Reading Progress Bar
   if (cfg.enabled && !reduce) {
     document.documentElement.classList.add('vsl-scroll-ready');
@@ -556,7 +711,25 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   }
 
   function esc(str){
-    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    return String(str || '')
+      .replace(/&/g,'&amp;')
+      .replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;')
+      .replace(/'/g,'&#39;');
+  }
+
+  function safeSiteUrl(raw){
+    var s = String(raw || '').replace(/[\\u0000-\\u001f\\u007f]/g, '').trim();
+    if (!s) return '#';
+    if (/^\\/\\//.test(s)) return '#';
+    if (/^(https?:\\/\\/|\\/|\\.\\.\\/|\\.\\/|#|assets\\/|posts\\/|data:(?:image|video)\\/(?:png|jpe?g|webp|gif|avif|mp4|webm|ogg);base64,)/i.test(s)) {
+      return s;
+    }
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
+      return s;
+    }
+    return '#';
   }
 
   var headerInput = document.querySelector('[data-vsl-search-input]');
@@ -576,8 +749,8 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
         } else {
           headerDropdown.innerHTML = hits.map(function(h){
             var it = h.it;
-            return '<a class="vsl-search-item" href="' + esc(depth + it.url) + '"><strong>' + esc(it.title) + '</strong><small>' + esc(it.type) + ' · ' + esc(it.excerpt || '') + '</small></a>';
-          }).join('') + '<a class="vsl-search-item" href="' + esc(depth + 'search.html' + (q ? '?q=' + encodeURIComponent(q) : '')) + '"><strong>View all results →</strong></a>';
+            return '<a class="vsl-search-item" href="' + esc(safeSiteUrl(depth + it.url)) + '"><strong>' + esc(it.title) + '</strong><small>' + esc(it.type) + ' · ' + esc(it.excerpt || '') + '</small></a>';
+          }).join('') + '<a class="vsl-search-item" href="' + esc(safeSiteUrl(depth + 'search.html' + (q ? '?q=' + encodeURIComponent(q) : ''))) + '"><strong>View all results →</strong></a>';
         }
         headerDropdown.classList.add('open');
       });
@@ -652,7 +825,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
           return;
         }
         pageResults.innerHTML = '<div class="grid">' + filtered.map(function(it){
-          return '<article class="card"><div class="card-body"><span class="meta">' + esc(it.type) + (it.tags && it.tags.length ? ' · ' + esc(it.tags.join(', ')) : '') + '</span><h3 style="margin:0">' + esc(it.title) + '</h3><p style="margin:0;opacity:.8;font-size:.9rem">' + esc(it.excerpt || '') + '</p><a style="margin-top:auto;color:var(--accent);font-weight:600;text-decoration:none" href="' + esc(depth + it.url) + '">Open →</a></div></article>';
+          return '<article class="card"><div class="card-body"><span class="meta">' + esc(it.type) + (it.tags && it.tags.length ? ' · ' + esc(it.tags.join(', ')) : '') + '</span><h3 style="margin:0">' + esc(it.title) + '</h3><p style="margin:0;opacity:.8;font-size:.9rem">' + esc(it.excerpt || '') + '</p><a style="margin-top:auto;color:var(--accent);font-weight:600;text-decoration:none" href="' + esc(safeSiteUrl(depth + it.url)) + '">Open →</a></div></article>';
         }).join('') + '</div>';
       });
     }
@@ -860,28 +1033,59 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     });
   });
 
-  // 4c. Zero-Dependency Gallery & Mosaic Lightbox
+  // 4c. Zero-Dependency Mixed Photo & Video Gallery Lightbox
   var lbGalleries = document.querySelectorAll('[data-vsl-lightbox="true"]');
   if (lbGalleries.length) {
     var lbBackdrop = document.createElement('div');
     lbBackdrop.className = 'vsl-lightbox-backdrop';
     lbBackdrop.setAttribute('role', 'dialog');
     lbBackdrop.setAttribute('aria-modal', 'true');
-    lbBackdrop.setAttribute('aria-label', 'Image Lightbox');
-    lbBackdrop.innerHTML = '<div class="vsl-lightbox-dialog"><img src="" alt="" /><div class="vsl-lightbox-caption"></div><div class="vsl-lightbox-nav"><button type="button" class="vsl-lightbox-btn" data-lb-prev="true">← Prev</button><button type="button" class="vsl-lightbox-btn" data-lb-close="true">Close ×</button><button type="button" class="vsl-lightbox-btn" data-lb-next="true">Next →</button></div></div>';
+    lbBackdrop.setAttribute('aria-label', 'Media Lightbox');
+    lbBackdrop.innerHTML = '<div class="vsl-lightbox-dialog"><img class="vsl-lb-img" src="" alt="" /><video class="vsl-lb-video" controls playsinline style="display:none"></video><div class="vsl-lightbox-caption"></div><div class="vsl-lightbox-nav"><button type="button" class="vsl-lightbox-btn" data-lb-prev="true">← Prev</button><button type="button" class="vsl-lightbox-btn" data-lb-close="true">Close ×</button><button type="button" class="vsl-lightbox-btn" data-lb-next="true">Next →</button></div></div>';
     document.body.appendChild(lbBackdrop);
-    var lbImg = lbBackdrop.querySelector('img');
+    var lbImg = lbBackdrop.querySelector('.vsl-lb-img');
+    var lbVideo = lbBackdrop.querySelector('.vsl-lb-video');
     var lbCap = lbBackdrop.querySelector('.vsl-lightbox-caption');
     var lbItems = [];
     var lbIndex = 0;
+
+    function stopLbVideo(){
+      if (!lbVideo) return;
+      try { lbVideo.pause(); } catch (_e) {}
+      lbVideo.removeAttribute('src');
+      lbVideo.removeAttribute('poster');
+      lbVideo.load();
+    }
+
+    function closeLb(){
+      stopLbVideo();
+      lbBackdrop.classList.remove('open');
+    }
 
     function showLb(idx){
       if (!lbItems.length) return;
       lbIndex = (idx + lbItems.length) % lbItems.length;
       var cur = lbItems[lbIndex];
-      lbImg.src = cur.href;
-      lbImg.alt = cur.caption;
-      lbCap.textContent = cur.caption ? cur.caption + ' (' + (lbIndex + 1) + ' / ' + lbItems.length + ')' : (lbIndex + 1) + ' / ' + lbItems.length;
+      var safeHref = safeSiteUrl(cur.href);
+      var safePoster = cur.poster ? safeSiteUrl(cur.poster) : '';
+      if (cur.kind === 'video' && lbVideo) {
+        lbImg.style.display = 'none';
+        lbVideo.style.display = 'block';
+        if (safePoster && safePoster !== '#') lbVideo.setAttribute('poster', safePoster);
+        else lbVideo.removeAttribute('poster');
+        lbVideo.src = safeHref;
+        lbVideo.play().catch(function(){});
+      } else {
+        stopLbVideo();
+        if (lbVideo) lbVideo.style.display = 'none';
+        lbImg.style.display = 'block';
+        lbImg.src = safeHref;
+        lbImg.alt = cur.caption;
+      }
+      var tagPrefix = cur.kind === 'video' ? '[Video] ' : '';
+      lbCap.textContent = cur.caption
+        ? tagPrefix + cur.caption + ' (' + (lbIndex + 1) + ' / ' + lbItems.length + ')'
+        : tagPrefix + (lbIndex + 1) + ' / ' + lbItems.length;
       lbBackdrop.classList.add('open');
     }
 
@@ -892,7 +1096,14 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
           e.preventDefault();
           lbItems = anchors.map(function(el){
             var im = el.querySelector('img');
-            return { href: el.getAttribute('href') || (im ? im.src : ''), caption: el.getAttribute('data-caption') || (im ? im.alt : '') };
+            var vid = el.querySelector('video');
+            var kind = el.getAttribute('data-media-kind') || (vid ? 'video' : 'image');
+            return {
+              kind: kind,
+              href: el.getAttribute('href') || (vid ? vid.getAttribute('src') : '') || (im ? im.src : ''),
+              poster: el.getAttribute('data-poster') || (im && kind === 'video' ? im.src : ''),
+              caption: el.getAttribute('data-caption') || (im ? im.alt : '')
+            };
           });
           showLb(i);
         });
@@ -901,11 +1112,11 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
 
     lbBackdrop.querySelector('[data-lb-prev]').addEventListener('click', function(){ showLb(lbIndex - 1); });
     lbBackdrop.querySelector('[data-lb-next]').addEventListener('click', function(){ showLb(lbIndex + 1); });
-    lbBackdrop.querySelector('[data-lb-close]').addEventListener('click', function(){ lbBackdrop.classList.remove('open'); });
-    lbBackdrop.addEventListener('click', function(e){ if (e.target === lbBackdrop) lbBackdrop.classList.remove('open'); });
+    lbBackdrop.querySelector('[data-lb-close]').addEventListener('click', closeLb);
+    lbBackdrop.addEventListener('click', function(e){ if (e.target === lbBackdrop) closeLb(); });
     document.addEventListener('keydown', function(e){
       if (!lbBackdrop.classList.contains('open')) return;
-      if (e.key === 'Escape') lbBackdrop.classList.remove('open');
+      if (e.key === 'Escape') closeLb();
       else if (e.key === 'ArrowLeft') showLb(lbIndex - 1);
       else if (e.key === 'ArrowRight') showLb(lbIndex + 1);
     });
@@ -1456,6 +1667,7 @@ function buildHtmlDocument(
 ): string {
   const theme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
+  const modes = resolveThemeColorModes(theme);
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
   const headerMenu = state.menus.find((m) => m.position === 'header') || state.menus[0];
   const navLinks = (headerMenu?.items || [])
@@ -1484,12 +1696,17 @@ function buildHtmlDocument(
   const progressHtml = scroll.enabled && scroll.progressBar ? `<div class="vsl-scroll-progress" aria-hidden="true"></div>` : '';
   const vQuery = docOpts?.buildStamp ? `?v=${encodeURIComponent(docOpts.buildStamp)}` : '';
   const searchSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+  const sunSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`;
+  const moonSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`;
+  const themeToggleHtml = modes.allowThemeToggle
+    ? `<button type="button" class="vsl-theme-toggle" data-vsl-site-theme-toggle="true" aria-pressed="false" aria-label="Switch color theme" title="Toggle light and dark theme"><span class="vsl-icon-moon">${moonSvg}</span><span class="vsl-icon-sun">${sunSvg}</span><span class="vsl-theme-label">Dark</span></button>`
+    : '';
   const searchBootstrapTag = docOpts?.searchIndexJson
     ? `<script type="application/json" id="vsl-search-bootstrap">${docOpts.searchIndexJson}</script>`
     : '';
 
   const html = `<!doctype html>
-<html lang="${escapeHtml(state.siteSettings.language || 'en')}" data-depth="${escapeHtml(depthPrefix)}">
+<html lang="${escapeHtml(state.siteSettings.language || 'en')}" data-depth="${escapeHtml(depthPrefix)}" data-default-theme="${escapeHtml(modes.colorModeDefault)}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -1497,6 +1714,7 @@ function buildHtmlDocument(
   <meta name="description" content="${escapeHtml(description)}" />
   <meta name="generator" content="Verselio Flat-File CMS" />
   <link rel="alternate" type="application/rss+xml" title="${escapeHtml(state.siteSettings.siteName)} RSS" href="${depthPrefix}rss.xml" />
+  <script src="${depthPrefix}assets/theme-init.js${vQuery}"></script>
   <link rel="stylesheet" href="${depthPrefix}assets/style.css${vQuery}" />
 </head>
 <body>
@@ -1511,6 +1729,7 @@ function buildHtmlDocument(
           <button type="button" class="vsl-search-btn" data-vsl-search-submit="true" aria-label="Launch website search" title="Search">${searchSvg}</button>
           <div class="vsl-search-results" data-vsl-search-results="true" role="region" aria-label="Search results"></div>
         </div>
+        ${themeToggleHtml}
         <a class="btn" href="${depthPrefix}store.html">Store</a>
       </div>
     </div>
@@ -1587,6 +1806,7 @@ export async function buildStaticSiteZip(
   };
 
   const buildStamp = Date.now().toString(36);
+  addText('assets/theme-init.js', buildThemeInitScript());
   addText('assets/style.css', buildStaticStylesheet(state));
   addText('assets/site-fx.js', buildStaticRuntimeScript(state));
 
@@ -1605,7 +1825,7 @@ export async function buildStaticSiteZip(
   const searchIndex = [
     ...publishedPosts.map((p) => ({
       title: p.title,
-      url: `posts/${p.slug}.html`,
+      url: `posts/${safeExportSlug(p.slug, p.id)}.html`,
       excerpt: p.excerpt,
       tags: p.tags,
       type: 'post',
@@ -1614,7 +1834,7 @@ export async function buildStaticSiteZip(
       .filter((p) => p.status === 'published' && !p.is404)
       .map((p) => ({
         title: p.title,
-        url: p.slug === 'index' ? 'index.html' : `${p.slug}.html`,
+        url: p.slug === 'index' ? 'index.html' : `${safeExportSlug(p.slug, p.id)}.html`,
         excerpt: p.excerpt,
         tags: p.tags,
         type: 'page',
@@ -1668,9 +1888,18 @@ export async function buildStaticSiteZip(
 
   // Index Page
   const lead = publishedPosts[0];
-  const leadFilter = lead?.heroImage ? buildImageFilterCss(mediaByUrl.get(lead.heroImage)?.effects) : 'none';
+  const leadMediaFx = lead?.heroImage ? mediaByUrl.get(lead.heroImage)?.effects : undefined;
+  const leadFilter = leadMediaFx ? buildImageFilterCss(leadMediaFx) : 'none';
+  const leadClip = leadMediaFx ? buildGeometricClipPath(leadMediaFx.geometricMask) : 'none';
+  const leadStyle = [
+    leadFilter !== 'none' ? `filter:${leadFilter}` : '',
+    leadClip !== 'none' ? `clip-path:${leadClip}` : '',
+  ]
+    .filter(Boolean)
+    .join(';');
+  const leadSlug = lead ? safeExportSlug(lead.slug, lead.id) : '';
   const heroHtml = lead
-    ? `<section class="hero"${revealAttr}><div><p class="meta">Featured Essay · ${escapeHtml(lead.monthFolder)}</p><h1>${escapeHtml(lead.title)}</h1><p>${escapeHtml(lead.excerpt)}</p><a class="btn" href="posts/${escapeHtml(lead.slug)}.html">Read Essay</a></div>${lead.heroImage ? `<div class="vsl-fx-wrap"><img src="${escapeHtml(mapAssetUrl(lead.heroImage))}" alt="${escapeHtml(lead.title)}" data-vsl-parallax="true"${leadFilter !== 'none' ? ` style="filter:${escapeHtml(leadFilter)}"` : ''} /></div>` : ''}</section>`
+    ? `<section class="hero"${revealAttr}><div><p class="meta">Featured Essay · ${escapeHtml(lead.monthFolder)}</p><h1>${escapeHtml(lead.title)}</h1><p>${escapeHtml(lead.excerpt)}</p><a class="btn" href="posts/${escapeHtml(leadSlug)}.html">Read Essay</a></div>${lead.heroImage ? `<div class="vsl-fx-wrap"><img src="${escapeHtml(mapAssetUrl(lead.heroImage))}" alt="${escapeHtml(lead.title)}" data-vsl-parallax="true"${leadStyle ? ` style="${escapeHtml(leadStyle)}"` : ''} /></div>` : ''}</section>`
     : '';
 
   const isHorizontalCard = cardCfg.layout === 'horizontal-left' || cardCfg.layout === 'horizontal-right';
@@ -1687,7 +1916,16 @@ export async function buildStaticSiteZip(
 
   const postCards = publishedPosts
     .map((p, idx) => {
-      const fx = p.heroImage ? buildImageFilterCss(mediaByUrl.get(p.heroImage)?.effects) : 'none';
+      const pSlug = safeExportSlug(p.slug, p.id);
+      const mediaFx = p.heroImage ? mediaByUrl.get(p.heroImage)?.effects : undefined;
+      const fx = mediaFx ? buildImageFilterCss(mediaFx) : 'none';
+      const clip = mediaFx ? buildGeometricClipPath(mediaFx.geometricMask) : 'none';
+      const imgStyle = [
+        fx !== 'none' ? `filter:${fx}` : '',
+        clip !== 'none' ? `clip-path:${clip}` : '',
+      ]
+        .filter(Boolean)
+        .join(';');
       const delayAttr = scrollCfg.enabled ? ` data-vsl-delay="${Math.min(360, idx * scrollCfg.staggerMs)}"` : '';
       const author = authorsById.get(p.authorId);
       const metaParts: string[] = [];
@@ -1713,7 +1951,7 @@ export async function buildStaticSiteZip(
           ? `<div class="vsl-card-glare" aria-hidden="true"></div>`
           : '';
       const mediaHtml = p.heroImage
-        ? `<a class="vsl-card-media" href="posts/${escapeHtml(p.slug)}.html"><img src="${escapeHtml(mapAssetUrl(p.heroImage))}" alt="${escapeHtml(p.title)}"${fx !== 'none' ? ` style="filter:${escapeHtml(fx)}"` : ''} /></a>`
+        ? `<a class="vsl-card-media" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mapAssetUrl(p.heroImage))}" alt="${escapeHtml(p.title)}"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></a>`
         : '';
       const sepHtml =
         cardCfg.separatorStyle !== 'none' && !isOverlayCard && !isHorizontalCard && p.heroImage
@@ -1731,13 +1969,13 @@ export async function buildStaticSiteZip(
                 `<button type="button" class="vsl-star-btn${s <= Math.round(baseAvg) ? ' active' : ''}" data-star="${s}" aria-label="Vote ${s} star${s > 1 ? 's' : ''}">★</button>`
             )
             .join('')}<span class="vsl-star-score">${baseAvg.toFixed(1)} (${baseCount})</span></div>`
-        : `<a style="color:var(--accent);font-weight:600;text-decoration:none;font-size:.86rem" href="posts/${escapeHtml(p.slug)}.html">Read article →</a>`;
+        : `<a style="color:var(--accent);font-weight:600;text-decoration:none;font-size:.86rem" href="posts/${escapeHtml(pSlug)}.html">Read article →</a>`;
 
       const heartBtnHtml = cardCfg.showHeartLike
         ? `<button type="button" class="vsl-heart-btn" data-vsl-heart-btn="true" data-post-id="${escapeHtml(p.id)}" data-likes="${likesCount}" aria-pressed="false" aria-label="Like ${escapeHtml(p.title)}" title="Like this post">${heartSvg}<span class="vsl-heart-count">${likesCount}</span></button>`
         : '';
 
-      const canonicalPostUrl = `${siteBase}/posts/${encodeURIComponent(p.slug)}.html`;
+      const canonicalPostUrl = `${siteBase}/posts/${encodeURIComponent(pSlug)}.html`;
       const copyBtnHtml = cardCfg.showCopyLink
         ? `<button type="button" class="vsl-copy-link-btn" data-vsl-copy-link="${escapeHtml(canonicalPostUrl)}" aria-label="Copy link to ${escapeHtml(p.title)}" title="Copy post link">${anchorSvg}<span>Link</span></button>`
         : '';
@@ -1745,7 +1983,7 @@ export async function buildStaticSiteZip(
       const rightActions = [heartBtnHtml, copyBtnHtml].filter(Boolean).join('');
       const rightWrap = rightActions ? `<div style="display:inline-flex;align-items:center;gap:6px">${rightActions}</div>` : '';
 
-      return `<article class="vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${topOrnament}${cornerIdx}${glareHtml}${mediaHtml}${sepHtml}<div class="vsl-card-body">${metaParts.length ? `<span class="meta">${metaParts.join(' · ')}</span>` : ''}<h3 class="vsl-card-title"><a href="posts/${escapeHtml(p.slug)}.html">${escapeHtml(p.title)}</a></h3><p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p><div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>${bottomOrnament}</article>`;
+      return `<article class="vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${topOrnament}${cornerIdx}${glareHtml}${mediaHtml}${sepHtml}<div class="vsl-card-body">${metaParts.length ? `<span class="meta">${metaParts.join(' · ')}</span>` : ''}<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3><p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p><div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>${bottomOrnament}</article>`;
     })
     .join('');
 
@@ -1761,8 +1999,9 @@ export async function buildStaticSiteZip(
     )
   );
 
-  // Individual Post Pages (with resolveAssetUrl so gallery/image/flex_gallery/mosaic/timeline images bundle cleanly)
+  // Individual Post Pages (with resolveAssetUrl so gallery/image/flex_gallery/mosaic/timeline images & videos bundle cleanly)
   for (const post of publishedPosts) {
+    const pSlug = safeExportSlug(post.slug, post.id);
     const heroImg = post.heroImage ? `<img src="${escapeHtml(mapAssetUrl(post.heroImage, '../'))}" alt="${escapeHtml(post.title)}" style="width:100%;max-height:420px;object-fit:cover;margin-bottom:24px" />` : '';
     const bodyContent = post.paywall.enabled
       ? `<p>${escapeHtml(post.paywall.previewExcerpt || post.excerpt)}</p><aside class="vsl-callout" style="padding:20px;border:1px solid var(--accent);border-radius:var(--radius)"><h3>Premium Edition — $${post.paywall.price.toFixed(2)} ${escapeHtml(post.paywall.currency)}</h3><p>Unlock this publication with PayPal (${escapeHtml(post.paywall.paypalReceiver)}).</p></aside>`
@@ -1772,7 +2011,7 @@ export async function buildStaticSiteZip(
 
     const postHtml = `<article class="prose"><p class="meta">${escapeHtml(post.monthFolder)} · ${escapeHtml(post.tags.join(' · '))}</p><h1>${escapeHtml(post.title)}</h1>${heroImg}${bodyContent}</article>`;
     addText(
-      `posts/${post.slug}.html`,
+      `posts/${pSlug}.html`,
       buildHtmlDocument(
         state,
         post.seo.metaTitle || `${post.title} — ${state.siteSettings.siteName}`,
@@ -1787,7 +2026,7 @@ export async function buildStaticSiteZip(
   // Individual Pages + 404.html
   for (const page of state.pages.filter((p) => p.status === 'published')) {
     if (page.slug === 'index') continue;
-    const filename = page.is404 ? '404.html' : `${page.slug}.html`;
+    const filename = page.is404 ? '404.html' : `${safeExportSlug(page.slug, page.id)}.html`;
     const pageHtml = `<article class="prose"><h1>${escapeHtml(page.title)}</h1>${renderEntryBodyHtml(page, state.animations, state.galleries, state.media, {
       resolveAssetUrl: (u) => mapAssetUrl(u, ''),
     })}</article>`;
@@ -2220,7 +2459,7 @@ export function parseWordPressWxrXml(xml: string, defaultAuthorId: string): Word
       excerpt,
       editorMode: 'wysiwyg' as const,
       contentMarkdown: content.replace(/<[^>]+>/g, ''),
-      contentHtml: content,
+      contentHtml: sanitizeHtmlStrict(content),
       blocks: [],
       heroImage: '',
       categoryIds: [],

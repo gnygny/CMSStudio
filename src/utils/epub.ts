@@ -8,6 +8,7 @@ import type {
   SiteSettings,
   ThemeConfig,
 } from '../types/cms';
+import { sanitizeCssColor } from './security';
 
 export const EPUB_PAGE_SIZES: Record<
   EpubPageSize,
@@ -236,7 +237,7 @@ export function filterEntryBlocksForEpub(
 export function buildEpubStylesheet(options: EpubExportOptions, theme?: ThemeConfig): string {
   const pageSpec = EPUB_PAGE_SIZES[options.pageSize] || EPUB_PAGE_SIZES['6x9'];
   const shapeSpec = EPUB_IMAGE_SHAPES[options.imageShape] || EPUB_IMAGE_SHAPES.rounded;
-  const accent = options.coverAccentColor || theme?.accentColor || '#2563eb';
+  const accent = sanitizeCssColor(options.coverAccentColor || theme?.accentColor, '#2563eb');
 
   const bodyFont =
     options.fontFamily === 'sans'

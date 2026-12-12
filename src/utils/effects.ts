@@ -1,4 +1,5 @@
 import type {
+  GeneratedSiteColorMode,
   ImageEffectPreset,
   ImageEffectsConfig,
   ImageFrameStyle,
@@ -7,6 +8,8 @@ import type {
   ThemeConfig,
   ThemeStylePresetId,
 } from '../types/cms';
+import { normalizeGeometricMask } from './masks';
+import { sanitizeCssColor } from './security';
 
 export const DEFAULT_IMAGE_EFFECTS: ImageEffectsConfig = {
   preset: 'none',
@@ -68,6 +71,7 @@ export function normalizeImageEffects(effects?: Partial<ImageEffectsConfig>): Im
   return {
     ...DEFAULT_IMAGE_EFFECTS,
     ...(effects || {}),
+    geometricMask: effects?.geometricMask ? normalizeGeometricMask(effects.geometricMask) : undefined,
   };
 }
 
@@ -85,7 +89,8 @@ export function hasActiveImageEffects(effects?: Partial<ImageEffectsConfig>): bo
     e.hueRotate !== 0 ||
     e.vignette !== 0 ||
     e.hoverEffect !== 'none' ||
-    e.frame !== 'none'
+    e.frame !== 'none' ||
+    Boolean(e.geometricMask?.enabled)
   );
 }
 
@@ -619,3 +624,71 @@ export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
     },
   },
 ];
+
+function isHexDark(hex: string): boolean {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return false;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  // Relative luminance heuristic
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 110;
+}
+
+export interface ResolvedThemeColorModes {
+  colorModeDefault: GeneratedSiteColorMode;
+  allowThemeToggle: boolean;
+  light: { canvas: string; surface: string; ink: string; accent: string };
+  dark: { canvas: string; surface: string; ink: string; accent: string };
+}
+
+export function resolveThemeColorModes(theme?: Partial<ThemeConfig>): ResolvedThemeColorModes {
+  const baseCanvas = sanitizeCssColor(theme?.canvasColor, '#ffffff');
+  const baseSurface = sanitizeCssColor(theme?.surfaceColor, '#f8fafc');
+  const baseInk = sanitizeCssColor(theme?.inkColor, '#0f172a');
+  const baseAccent = sanitizeCssColor(theme?.accentColor, '#2563eb');
+  const baseIsDark = isHexDark(baseCanvas);
+
+  const light = baseIsDark
+    ? {
+        canvas: '#ffffff',
+        surface: '#f1f5f9',
+        ink: '#0f172a',
+        accent: baseAccent,
+      }
+    : {
+        canvas: baseCanvas,
+        surface: baseSurface,
+        ink: baseInk,
+        accent: baseAccent,
+      };
+
+  const dark = {
+    canvas: sanitizeCssColor(theme?.darkCanvasColor, baseIsDark ? baseCanvas : '#0b1120'),
+    surface: sanitizeCssColor(theme?.darkSurfaceColor, baseIsDark ? baseSurface : '#131c31'),
+    ink: sanitizeCssColor(theme?.darkInkColor, baseIsDark ? baseInk : '#f1f5f9'),
+    accent: sanitizeCssColor(theme?.darkAccentColor, baseIsDark ? baseAccent : '#60a5fa'),
+  };
+
+  const colorModeDefault: GeneratedSiteColorMode =
+    theme?.colorModeDefault === 'dark' || theme?.colorModeDefault === 'system' || theme?.colorModeDefault === 'light'
+      ? theme.colorModeDefault
+      : baseIsDark
+        ? 'dark'
+        : 'light';
+
+  return {
+    colorModeDefault,
+    allowThemeToggle: theme?.allowThemeToggle !== false,
+    light,
+    dark,
+  };
+}
+

@@ -11,10 +11,12 @@ import {
   Smartphone,
   Search,
   Sparkles,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { CmsStateBundle, ThemeBlock, ThemeConfig } from '../types/cms';
-import { THEME_STYLE_PRESETS, type ThemeStylePreset } from '../utils/effects';
+import type { CmsStateBundle, GeneratedSiteColorMode, ThemeBlock, ThemeConfig } from '../types/cms';
+import { resolveThemeColorModes, THEME_STYLE_PRESETS, type ThemeStylePreset } from '../utils/effects';
 
 interface ThemeDesignerViewProps {
   state: CmsStateBundle;
@@ -26,6 +28,7 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const [draft, setDraft] = useState<ThemeConfig>(initial);
   const [previewMode, setPreviewMode] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [previewColorScheme, setPreviewColorScheme] = useState<'light' | 'dark'>('light');
   const [presetCategory, setPresetCategory] = useState<'All' | 'Editorial' | 'Dark' | 'Modern' | 'Creative'>('All');
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -40,10 +43,23 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
   };
 
   const applyStylePreset = (preset: ThemeStylePreset) => {
-    setDraft((prev) => ({
-      ...prev,
-      ...preset.tokens,
-    }));
+    setDraft((prev) => {
+      const merged: ThemeConfig = {
+        ...prev,
+        ...preset.tokens,
+        colorModeDefault: preset.category === 'Dark' ? 'dark' : 'light',
+        allowThemeToggle: prev.allowThemeToggle !== false,
+      };
+      const modes = resolveThemeColorModes(merged);
+      return {
+        ...merged,
+        darkCanvasColor: modes.dark.canvas,
+        darkSurfaceColor: modes.dark.surface,
+        darkInkColor: modes.dark.ink,
+        darkAccentColor: modes.dark.accent,
+      };
+    });
+    setPreviewColorScheme(preset.category === 'Dark' ? 'dark' : 'light');
     flash(`Applied "${preset.name}" style tokens. Save theme to persist.`);
   };
 
@@ -107,6 +123,8 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
   };
 
   const isActive = state.cmsSettings.activeThemeId === draft.id;
+  const resolvedModes = resolveThemeColorModes(draft);
+  const activePalette = previewColorScheme === 'dark' ? resolvedModes.dark : resolvedModes.light;
 
   const headingFontClass =
     draft.headingStyle === 'editorial-serif'
@@ -119,19 +137,23 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
 
   const cardShadowStyle =
     draft.shadowStyle === 'crisp-offset'
-      ? `4px 4px 0px ${draft.inkColor}`
+      ? `4px 4px 0px ${activePalette.ink}`
       : draft.shadowStyle === 'elevated'
-        ? '0 14px 32px -14px rgba(15,23,42,0.22)'
+        ? previewColorScheme === 'dark'
+          ? '0 14px 32px -14px rgba(0,0,0,0.55)'
+          : '0 14px 32px -14px rgba(15,23,42,0.22)'
         : draft.shadowStyle === 'subtle'
-          ? '0 2px 8px -2px rgba(15,23,42,0.08)'
+          ? previewColorScheme === 'dark'
+            ? '0 2px 10px -2px rgba(0,0,0,0.4)'
+            : '0 2px 8px -2px rgba(15,23,42,0.08)'
           : 'none';
 
   const borderCss =
     draft.borderStyle === 'solid'
-      ? `2px solid ${draft.inkColor}`
+      ? `2px solid ${activePalette.ink}`
       : draft.borderStyle === 'none'
         ? 'none'
-        : `1px solid ${draft.inkColor}22`;
+        : `1px solid ${activePalette.ink}26`;
 
   const sectionPadClass =
     draft.density === 'compact'
@@ -143,21 +165,21 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
   const previewButtonStyle = (solidOverride = false): React.CSSProperties => {
     if (!solidOverride && draft.buttonStyle === 'outline') {
       return {
-        border: `1.5px solid ${draft.accentColor}`,
-        color: draft.accentColor,
+        border: `1.5px solid ${activePalette.accent}`,
+        color: activePalette.accent,
         backgroundColor: 'transparent',
         borderRadius: draft.borderRadius,
       };
     }
     if (!solidOverride && draft.buttonStyle === 'soft') {
       return {
-        backgroundColor: `${draft.accentColor}20`,
-        color: draft.accentColor,
+        backgroundColor: `${activePalette.accent}22`,
+        color: activePalette.accent,
         borderRadius: draft.borderRadius,
       };
     }
     return {
-      backgroundColor: draft.accentColor,
+      backgroundColor: activePalette.accent,
       color: '#ffffff',
       borderRadius: draft.borderRadius,
     };
@@ -169,11 +191,11 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
     boxShadow: cardShadowStyle,
     backgroundColor:
       draft.cardStyle === 'tinted'
-        ? draft.surfaceColor
+        ? activePalette.surface
         : draft.cardStyle === 'glass'
-          ? `${draft.surfaceColor}cc`
-          : draft.canvasColor,
-    color: draft.inkColor,
+          ? `${activePalette.surface}cc`
+          : activePalette.canvas,
+    color: activePalette.ink,
     backdropFilter: draft.cardStyle === 'glass' ? 'blur(10px)' : undefined,
   });
 
@@ -384,6 +406,97 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
                   type="color"
                   value={draft.inkColor}
                   onChange={(e) => setDraft((d) => ({ ...d, inkColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Generated Website Light & Dark Theme Configuration */}
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Moon className="w-3.5 h-3.5 text-blue-600" />
+                <span>Generated Site Light &amp; Dark Theme</span>
+              </h2>
+            </div>
+
+            <div className="space-y-2">
+              <span className="block text-xs text-slate-600 dark:text-slate-400">
+                Default Visitor Mode
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'light', label: 'Light' },
+                    { id: 'dark', label: 'Dark' },
+                    { id: 'system', label: 'System Auto' },
+                  ] as Array<{ id: GeneratedSiteColorMode; label: string }>
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => {
+                      setDraft((d) => ({ ...d, colorModeDefault: mode.id }));
+                      if (mode.id === 'dark' || mode.id === 'light') {
+                        setPreviewColorScheme(mode.id);
+                      }
+                    }}
+                    className={`py-1.5 text-xs rounded-md border cursor-pointer ${
+                      (draft.colorModeDefault || 'light') === mode.id
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-medium'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draft.allowThemeToggle !== false}
+                onChange={(e) => setDraft((d) => ({ ...d, allowThemeToggle: e.target.checked }))}
+              />
+              <span>Show Light / Dark Switcher button in generated website header</span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Dark Accent
+                <input
+                  type="color"
+                  value={resolvedModes.dark.accent}
+                  onChange={(e) => setDraft((d) => ({ ...d, darkAccentColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Dark Canvas
+                <input
+                  type="color"
+                  value={resolvedModes.dark.canvas}
+                  onChange={(e) => setDraft((d) => ({ ...d, darkCanvasColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Dark Surface
+                <input
+                  type="color"
+                  value={resolvedModes.dark.surface}
+                  onChange={(e) => setDraft((d) => ({ ...d, darkSurfaceColor: e.target.value }))}
+                  className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                />
+              </label>
+              <label className="text-xs text-slate-600 dark:text-slate-400">
+                Dark Ink / Text
+                <input
+                  type="color"
+                  value={resolvedModes.dark.ink}
+                  onChange={(e) => setDraft((d) => ({ ...d, darkInkColor: e.target.value }))}
                   className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
                 />
               </label>
@@ -623,40 +736,71 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
               </span>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-              {(
-                [
-                  { id: 'desktop', icon: Monitor, label: 'Desktop' },
-                  { id: 'tablet', icon: Tablet, label: 'Tablet' },
-                  { id: 'mobile', icon: Smartphone, label: 'Mobile' },
-                ] as const
-              ).map((vp) => {
-                const Icon = vp.icon;
-                return (
-                  <button
-                    key={vp.id}
-                    type="button"
-                    aria-label={`${vp.label} theme preview`}
-                    onClick={() => setPreviewMode(vp.id)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md cursor-pointer ${
-                      previewMode === vp.id
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{vp.label}</span>
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                <button
+                  type="button"
+                  aria-label="Preview light theme"
+                  onClick={() => setPreviewColorScheme('light')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md whitespace-nowrap cursor-pointer ${
+                    previewColorScheme === 'light'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  <span>Light</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Preview dark theme"
+                  onClick={() => setPreviewColorScheme('dark')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md whitespace-nowrap cursor-pointer ${
+                    previewColorScheme === 'dark'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>Dark</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {(
+                  [
+                    { id: 'desktop', icon: Monitor, label: 'Desktop' },
+                    { id: 'tablet', icon: Tablet, label: 'Tablet' },
+                    { id: 'mobile', icon: Smartphone, label: 'Mobile' },
+                  ] as const
+                ).map((vp) => {
+                  const Icon = vp.icon;
+                  return (
+                    <button
+                      key={vp.id}
+                      type="button"
+                      aria-label={`${vp.label} theme preview`}
+                      onClick={() => setPreviewMode(vp.id)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                        previewMode === vp.id
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{vp.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           <div className={`transition-all duration-200 ${previewWidthClass}`}>
             <div
               style={{
-                backgroundColor: draft.canvasColor,
-                color: draft.inkColor,
+                backgroundColor: activePalette.canvas,
+                color: activePalette.ink,
                 borderRadius: draft.borderRadius,
                 border: borderCss,
               }}
@@ -672,10 +816,10 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
                         blk.surface === 'contrast'
                           ? '#0f172a'
                           : blk.surface === 'surface'
-                            ? draft.surfaceColor
-                            : draft.canvasColor,
-                      color: blk.surface === 'contrast' ? '#f8fafc' : draft.inkColor,
-                      borderBottom: `1px solid ${draft.inkColor}14`,
+                            ? activePalette.surface
+                            : activePalette.canvas,
+                      color: blk.surface === 'contrast' ? '#f8fafc' : activePalette.ink,
+                      borderBottom: `1px solid ${activePalette.ink}18`,
                     }}
                     className={`${sectionPadClass} last:border-b-0`}
                   >
@@ -696,13 +840,29 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
                           <span
                             style={{
                               borderRadius: draft.borderRadius,
-                              border: `1px solid ${draft.inkColor}24`,
+                              border: `1px solid ${activePalette.ink}28`,
                             }}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] opacity-80"
                           >
                             <Search className="w-3 h-3" />
                             <span>Search site...</span>
                           </span>
+                          {draft.allowThemeToggle !== false && (
+                            <span
+                              style={{
+                                borderRadius: draft.borderRadius,
+                                border: `1px solid ${activePalette.ink}28`,
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px]"
+                            >
+                              {previewColorScheme === 'dark' ? (
+                                <Sun className="w-3 h-3" />
+                              ) : (
+                                <Moon className="w-3 h-3" />
+                              )}
+                              <span>{previewColorScheme === 'dark' ? 'Light' : 'Dark'}</span>
+                            </span>
+                          )}
                           <span
                             style={previewButtonStyle()}
                             className="px-2.5 py-1 font-medium opacity-100"

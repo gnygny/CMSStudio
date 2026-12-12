@@ -80,6 +80,18 @@ export interface ChartBlockConfig {
   heightPx: number;
 }
 
+export interface GallerySlideItem {
+  id?: string;
+  kind?: 'image' | 'video';
+  url: string;
+  posterUrl?: string;
+  alt: string;
+  caption?: string;
+  autoplay?: boolean;
+  muted?: boolean;
+  loop?: boolean;
+}
+
 export interface ContentBlock {
   id: string;
   type: ContentBlockType;
@@ -90,7 +102,7 @@ export interface ContentBlock {
     alt?: string;
     caption?: string;
     mediaType?: 'audio' | 'video';
-    images?: Array<{ url: string; alt: string; caption?: string }>;
+    images?: GallerySlideItem[];
     galleryId?: string;
     columns?: 2 | 3 | 4;
     imageEffects?: ImageEffectsConfig;
@@ -252,6 +264,34 @@ export type ImageHoverEffect =
   | 'glassmorphic';
 export type ImageFrameStyle = 'none' | 'rounded' | 'editorial-border' | 'polaroid' | 'circle';
 
+export type GeometricMaskPresetId =
+  | 'custom'
+  | 'hexagon'
+  | 'octagon'
+  | 'diamond'
+  | 'star-5'
+  | 'starburst-8'
+  | 'shield'
+  | 'arch'
+  | 'chamfer'
+  | 'parallelogram'
+  | 'chevron'
+  | 'cross'
+  | 'triangle';
+
+export interface GeometricMaskVertex {
+  x: number; // 0 - 100 (%)
+  y: number; // 0 - 100 (%)
+}
+
+export interface GeometricMaskConfig {
+  enabled: boolean;
+  presetId: GeometricMaskPresetId;
+  vertices: GeometricMaskVertex[];
+  rotationDeg: number; // -180 to 180
+  scalePct: number;    // 50 to 120
+}
+
 export interface ImageEffectsConfig {
   preset: ImageEffectPreset;
   brightness: number; // 50 - 150
@@ -264,6 +304,7 @@ export interface ImageEffectsConfig {
   vignette: number;   // 0 - 80
   hoverEffect: ImageHoverEffect;
   frame: ImageFrameStyle;
+  geometricMask?: GeometricMaskConfig;
 }
 
 export interface MediaItem {
@@ -271,6 +312,7 @@ export interface MediaItem {
   title: string;
   filename: string;
   url: string;
+  posterUrl?: string;
   kind: MediaKind;
   mimeType: string;
   sizeBytes: number;
@@ -591,6 +633,8 @@ export interface PostCardDesignConfig {
   excerptLines: 2 | 3 | 4;
 }
 
+export type GeneratedSiteColorMode = 'light' | 'dark' | 'system';
+
 export interface ThemeConfig {
   id: string;
   name: string;
@@ -600,6 +644,12 @@ export interface ThemeConfig {
   canvasColor: string;
   surfaceColor: string;
   inkColor: string;
+  colorModeDefault?: GeneratedSiteColorMode;
+  allowThemeToggle?: boolean;
+  darkCanvasColor?: string;
+  darkSurfaceColor?: string;
+  darkInkColor?: string;
+  darkAccentColor?: string;
   containerMaxWidth: '960px' | '1140px' | '1280px' | '1440px';
   borderRadius: '0px' | '6px' | '12px' | '20px';
   shadowStyle?: 'none' | 'subtle' | 'elevated' | 'crisp-offset';

@@ -18,13 +18,15 @@ import {
   Search,
   FolderPlus,
   Sliders,
+  Play,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, GalleryCollection, ImageEffectsConfig, MediaItem, MediaKind } from '../types/cms';
 import { slugify } from '../utils/blueprints';
 import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
+import { buildGeometricClipPath } from '../utils/masks';
 import { ImageEffectsModal } from './ImageEffectsModal';
-import { CoreLightboxGallery, PlyrMediaPlayer } from './PlyrMediaPlayer';
+import { CoreLightboxGallery, PlyrMediaPlayer, type LightboxSlide } from './PlyrMediaPlayer';
 
 interface MediaViewProps {
   state: CmsStateBundle;
@@ -32,13 +34,6 @@ interface MediaViewProps {
 }
 
 type MediaFilterTab = 'all' | 'image' | 'vector' | 'animated' | 'audio' | 'video' | 'gallery';
-
-interface LightboxSlide {
-  url: string;
-  title: string;
-  caption?: string;
-  alt?: string;
-}
 
 interface GalleryDraft {
   id: string | null;
@@ -52,6 +47,10 @@ interface GalleryDraft {
 
 function isVisualMedia(item: MediaItem): boolean {
   return item.kind === 'image' || item.kind === 'animated' || item.kind === 'vector';
+}
+
+function isGalleryEligibleMedia(item: MediaItem): boolean {
+  return isVisualMedia(item) || item.kind === 'video';
 }
 
 export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) => {
@@ -69,9 +68,9 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
   const [lightboxIndex, setLightboxIndex] = useState(0);
   const [lightboxSlides, setLightboxSlides] = useState<LightboxSlide[] | null>(null);
 
-  // Gallery builder & image selection state
+  // Gallery builder & mixed photo/video selection state
   const [galleryDraft, setGalleryDraft] = useState<GalleryDraft | null>(null);
-  const [pickerKindFilter, setPickerKindFilter] = useState<'all' | 'image' | 'vector' | 'animated'>('all');
+  const [pickerKindFilter, setPickerKindFilter] = useState<'all' | 'image' | 'video' | 'vector' | 'animated'>('all');
   const [pickerSearch, setPickerSearch] = useState('');
   const [savingGallery, setSavingGallery] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -88,7 +87,7 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
     return map;
   }, [state.media]);
 
-  const visualMedia = useMemo(() => state.media.filter(isVisualMedia), [state.media]);
+  const visualMedia = useMemo(() => state.media.filter(isGalleryEligibleMedia), [state.media]);
 
   const categories = useMemo(() => {
     if (kindFilter === 'gallery') {
@@ -119,15 +118,22 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
   const imageSlides = useMemo<LightboxSlide[]>(
     () =>
       filteredMedia
-        .filter(isVisualMedia)
-        .map((m) => ({ url: m.url, title: m.title, caption: m.caption, alt: m.alt })),
+        .filter(isGalleryEligibleMedia)
+        .map((m) => ({
+          url: m.url,
+          title: m.title,
+          kind: m.kind === 'video' ? 'video' : 'image',
+          posterUrl: m.posterUrl,
+          caption: m.caption,
+          alt: m.alt,
+        })),
     [filteredMedia]
   );
 
   const selectedVisualIds = useMemo(
     () => selectedIds.filter((id) => {
       const m = mediaById.get(id);
-      return m ? isVisualMedia(m) : false;
+      return m ? isGalleryEligibleMedia(m) : false;
     }),
     [selectedIds, mediaById]
   );
@@ -148,7 +154,7 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
   const resolveGalleryItems = (mediaIds: string[]): MediaItem[] =>
     mediaIds
       .map((id) => mediaById.get(id))
-      .filter((m): m is MediaItem => Boolean(m && isVisualMedia(m)));
+      .filter((m): m is MediaItem => Boolean(m && isGalleryEligibleMedia(m)));
 
   const showToast = (msg: string) => {
     setFeedback(msg);
@@ -522,6 +528,8 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                         const slides = resolveGalleryItems(galleryDraft.mediaIds).map((m) => ({
                           url: m.url,
                           title: m.title,
+                          kind: m.kind === 'video' ? ('video' as const) : ('image' as const),
+                          posterUrl: m.posterUrl,
                           caption: m.caption,
                           alt: m.alt,
                         }));
@@ -656,12 +664,27 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                         className="w-36 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 overflow-hidden"
                       >
                         <div className="relative h-20 bg-slate-100 dark:bg-slate-900">
-                          <img
-                            src={item.url}
-                            alt={item.alt}
-                            referrerPolicy="no-referrer"
-                            className={`w-full h-full ${item.kind === 'vector' ? 'object-contain p-2' : 'object-cover'}`}
-                          />
+                          {item.kind === 'video' ? (
+                            <>
+                              {item.posterUrl ? (
+                                <img src={item.posterUrl} alt={item.alt} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                              ) : (
+                                <video src={item.url} muted playsInline preload="metadata" className="w-full h-full object-cover bg-slate-900" />
+                              )}
+                              <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35 pointer-events-none">
+                                <span className="w-7 h-7 rounded-full bg-slate-900/85 text-white flex items-center justify-center">
+                                  <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                                </span>
+                              </span>
+                            </>
+                          ) : (
+                            <img
+                              src={item.url}
+                              alt={item.alt}
+                              referrerPolicy="no-referrer"
+                              className={`w-full h-full ${item.kind === 'vector' ? 'object-contain p-2' : 'object-cover'}`}
+                            />
+                          )}
                           <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-slate-900/85 text-white font-mono text-[10px] font-semibold">
                             #{idx + 1}
                           </span>
@@ -710,9 +733,9 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs font-semibold text-slate-900 dark:text-white mr-1">
-                      Choose Images from Media Library
+                      Choose Photos &amp; Videos from Media Library
                     </span>
-                    {(['all', 'image', 'vector', 'animated'] as const).map((k) => (
+                    {(['all', 'image', 'video', 'vector', 'animated'] as const).map((k) => (
                       <button
                         key={k}
                         type="button"
@@ -735,7 +758,7 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                         type="text"
                         value={pickerSearch}
                         onChange={(e) => setPickerSearch(e.target.value)}
-                        placeholder="Search visual assets..."
+                        placeholder="Search photos & videos..."
                         className="pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 w-44"
                       />
                     </div>
@@ -757,7 +780,7 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
 
                 {pickerVisualMedia.length === 0 ? (
                   <p className="text-xs text-slate-500 py-4 text-center">
-                    No matching visual media found. Upload images, vectors, or animations to add them.
+                    No matching visual media found. Upload photos, videos, vectors, or animations to add them.
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
@@ -776,12 +799,30 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                           }`}
                         >
                           <div className="relative h-28 bg-slate-100 dark:bg-slate-900 overflow-hidden">
-                            <img
-                              src={item.url}
-                              alt={item.alt}
-                              referrerPolicy="no-referrer"
-                              className={`w-full h-full ${item.kind === 'vector' ? 'object-contain p-3' : 'object-cover'}`}
-                            />
+                            {item.kind === 'video' ? (
+                              <>
+                                {item.posterUrl ? (
+                                  <img src={item.posterUrl} alt={item.alt} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                ) : (
+                                  <video src={item.url} muted playsInline preload="metadata" className="w-full h-full object-cover bg-slate-950" />
+                                )}
+                                <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35 pointer-events-none">
+                                  <span className="w-8 h-8 rounded-full bg-slate-900/85 text-white flex items-center justify-center">
+                                    <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                                  </span>
+                                </span>
+                                <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/85 text-white font-mono text-[9px] uppercase">
+                                  Video
+                                </span>
+                              </>
+                            ) : (
+                              <img
+                                src={item.url}
+                                alt={item.alt}
+                                referrerPolicy="no-referrer"
+                                className={`w-full h-full ${item.kind === 'vector' ? 'object-contain p-3' : 'object-cover'}`}
+                              />
+                            )}
                             <div
                               className={`absolute top-2 right-2 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-mono font-bold ${
                                 isPicked
@@ -836,6 +877,8 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                 const slides: LightboxSlide[] = items.map((m) => ({
                   url: m.url,
                   title: m.title,
+                  kind: m.kind === 'video' ? 'video' : 'image',
+                  posterUrl: m.posterUrl,
                   caption: m.caption,
                   alt: m.alt,
                 }));
@@ -860,15 +903,30 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                       {previewItems.length === 0 ? (
                         <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-400">
                           <Images className="w-8 h-8" />
-                          <span className="text-xs">No images selected</span>
+                          <span className="text-xs">No media selected</span>
                         </div>
                       ) : previewItems.length === 1 ? (
-                        <img
-                          src={previewItems[0].url}
-                          alt={previewItems[0].alt}
-                          referrerPolicy="no-referrer"
-                          className={`w-full h-full ${previewItems[0].kind === 'vector' ? 'object-contain p-6' : 'object-cover'}`}
-                        />
+                        previewItems[0].kind === 'video' ? (
+                          <div className="relative w-full h-full">
+                            {previewItems[0].posterUrl ? (
+                              <img src={previewItems[0].posterUrl} alt={previewItems[0].alt} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                            ) : (
+                              <video src={previewItems[0].url} muted playsInline preload="metadata" className="w-full h-full object-cover bg-slate-950" />
+                            )}
+                            <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35">
+                              <span className="w-10 h-10 rounded-full bg-slate-900/85 text-white flex items-center justify-center">
+                                <Play className="w-4 h-4 fill-white ml-0.5" />
+                              </span>
+                            </span>
+                          </div>
+                        ) : (
+                          <img
+                            src={previewItems[0].url}
+                            alt={previewItems[0].alt}
+                            referrerPolicy="no-referrer"
+                            className={`w-full h-full ${previewItems[0].kind === 'vector' ? 'object-contain p-6' : 'object-cover'}`}
+                          />
+                        )
                       ) : (
                         <div className="grid grid-cols-2 grid-rows-2 gap-0.5 w-full h-full bg-slate-200 dark:bg-slate-800">
                           {previewItems.map((m, idx) => (
@@ -878,19 +936,34 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                                 previewItems.length === 2 ? 'row-span-2' : ''
                               } ${previewItems.length === 3 && idx === 0 ? 'row-span-2' : ''}`}
                             >
-                              <img
-                                src={m.url}
-                                alt={m.alt}
-                                referrerPolicy="no-referrer"
-                                className={`w-full h-full ${m.kind === 'vector' ? 'object-contain p-3' : 'object-cover'}`}
-                              />
+                              {m.kind === 'video' ? (
+                                <>
+                                  {m.posterUrl ? (
+                                    <img src={m.posterUrl} alt={m.alt} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                  ) : (
+                                    <video src={m.url} muted playsInline preload="metadata" className="w-full h-full object-cover bg-slate-950" />
+                                  )}
+                                  <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35">
+                                    <span className="w-7 h-7 rounded-full bg-slate-900/85 text-white flex items-center justify-center">
+                                      <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                                    </span>
+                                  </span>
+                                </>
+                              ) : (
+                                <img
+                                  src={m.url}
+                                  alt={m.alt}
+                                  referrerPolicy="no-referrer"
+                                  className={`w-full h-full ${m.kind === 'vector' ? 'object-contain p-3' : 'object-cover'}`}
+                                />
+                              )}
                             </div>
                           ))}
                         </div>
                       )}
 
                       <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[11px] font-mono">
-                        {items.length} {items.length === 1 ? 'image' : 'images'} · {gallery.columns} cols
+                        {items.length} {items.length === 1 ? 'item' : 'items'} · {gallery.columns} cols
                       </div>
 
                       {slides.length > 0 && (
@@ -1079,6 +1152,7 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                 ? galleries.filter((g) => g.mediaIds.includes(item.id)).length
                 : 0;
               const filterCss = isVisual ? buildImageFilterCss(item.effects) : 'none';
+              const clipPathCss = isVisual ? buildGeometricClipPath(item.effects?.geometricMask) : 'none';
               const fxActive = isVisual && hasActiveImageEffects(item.effects);
 
               return (
@@ -1097,13 +1171,17 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                           src={item.url}
                           alt={item.alt}
                           referrerPolicy="no-referrer"
-                          style={{ filter: filterCss === 'none' ? undefined : filterCss }}
+                          style={{
+                            filter: filterCss === 'none' ? undefined : filterCss,
+                            clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                          }}
                           className={`w-full h-full transition-all ${item.kind === 'vector' ? 'object-contain p-6' : 'object-cover'}`}
                         />
                         {item.effects && item.effects.vignette > 0 && (
                           <div
                             className="absolute inset-0 pointer-events-none"
                             style={{
+                              clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
                               boxShadow: `inset 0 0 ${Math.round(item.effects.vignette * 1.1)}px rgba(0,0,0,${(item.effects.vignette / 100).toFixed(2)})`,
                             }}
                           />

@@ -217,6 +217,8 @@ export const PlyrMediaPlayer: React.FC<PlyrMediaPlayerProps> = ({
 export interface LightboxSlide {
   url: string;
   title: string;
+  kind?: 'image' | 'video';
+  posterUrl?: string;
   caption?: string;
   alt?: string;
 }
@@ -267,6 +269,7 @@ export const CoreLightboxGallery: React.FC<CoreLightboxGalleryProps> = ({
 
   if (!open || slides.length === 0) return null;
   const current = slides[index] || slides[0];
+  const isVideoSlide = current.kind === 'video';
 
   return (
     <div
@@ -276,10 +279,15 @@ export const CoreLightboxGallery: React.FC<CoreLightboxGalleryProps> = ({
       className="fixed inset-0 z-50 bg-slate-950/92 flex flex-col justify-between p-4 sm:p-6 text-white"
     >
       <div className="flex items-center justify-between gap-4">
-        <div className="text-sm font-medium">
-          <span className="font-mono tabular-nums text-slate-400 mr-2">
+        <div className="text-sm font-medium flex items-center gap-2">
+          <span className="font-mono tabular-nums text-slate-400">
             {index + 1} / {slides.length}
           </span>
+          {isVideoSlide && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/80 text-[10px] font-mono uppercase tracking-wider">
+              Video
+            </span>
+          )}
           <span>{current.title}</span>
         </div>
         <div className="flex items-center gap-2">
@@ -294,7 +302,7 @@ export const CoreLightboxGallery: React.FC<CoreLightboxGalleryProps> = ({
               {slideshow ? 'Stop Slideshow' : 'Slideshow'}
             </button>
           )}
-          {config?.enableZoom !== false && (
+          {config?.enableZoom !== false && !isVideoSlide && (
             <>
               <button
                 type="button"
@@ -329,7 +337,7 @@ export const CoreLightboxGallery: React.FC<CoreLightboxGalleryProps> = ({
         {slides.length > 1 && (
           <button
             type="button"
-            aria-label="Previous image"
+            aria-label="Previous slide"
             onClick={() => setIndex((i) => (i - 1 + slides.length) % slides.length)}
             className="absolute left-2 z-10 p-2.5 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white cursor-pointer"
           >
@@ -337,18 +345,30 @@ export const CoreLightboxGallery: React.FC<CoreLightboxGalleryProps> = ({
           </button>
         )}
 
-        <img
-          src={current.url}
-          alt={current.alt || current.title}
-          referrerPolicy="no-referrer"
-          style={{ transform: `scale(${zoom})` }}
-          className="max-h-[70vh] max-w-[85vw] object-contain rounded-lg transition-transform duration-200"
-        />
+        {isVideoSlide ? (
+          <video
+            key={current.url}
+            src={current.url}
+            poster={current.posterUrl}
+            controls
+            autoPlay
+            playsInline
+            className="max-h-[70vh] max-w-[85vw] rounded-lg bg-black shadow-2xl"
+          />
+        ) : (
+          <img
+            src={current.url}
+            alt={current.alt || current.title}
+            referrerPolicy="no-referrer"
+            style={{ transform: `scale(${zoom})` }}
+            className="max-h-[70vh] max-w-[85vw] object-contain rounded-lg transition-transform duration-200"
+          />
+        )}
 
         {slides.length > 1 && (
           <button
             type="button"
-            aria-label="Next image"
+            aria-label="Next slide"
             onClick={() => setIndex((i) => (i + 1) % slides.length)}
             className="absolute right-2 z-10 p-2.5 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white cursor-pointer"
           >
@@ -369,11 +389,26 @@ export const CoreLightboxGallery: React.FC<CoreLightboxGalleryProps> = ({
                 type="button"
                 aria-label={`View slide ${i + 1}`}
                 onClick={() => setIndex(i)}
-                className={`w-14 h-10 rounded overflow-hidden border-2 shrink-0 cursor-pointer ${
+                className={`relative w-14 h-10 rounded overflow-hidden border-2 shrink-0 cursor-pointer bg-slate-900 ${
                   i === index ? 'border-blue-500' : 'border-transparent opacity-60 hover:opacity-100'
                 }`}
               >
-                <img src={sl.url} alt={sl.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                {sl.kind === 'video' ? (
+                  sl.posterUrl ? (
+                    <>
+                      <img src={sl.posterUrl} alt={sl.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      <span className="absolute inset-0 flex items-center justify-center bg-slate-950/40">
+                        <Play className="w-3.5 h-3.5 text-white fill-white" />
+                      </span>
+                    </>
+                  ) : (
+                    <span className="w-full h-full flex items-center justify-center bg-slate-800 text-white">
+                      <Play className="w-4 h-4 fill-white" />
+                    </span>
+                  )
+                ) : (
+                  <img src={sl.url} alt={sl.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                )}
               </button>
             ))}
           </div>

@@ -22,6 +22,8 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
+  Film,
+  Play,
 } from 'lucide-react';
 import type {
   BaseEntry,
@@ -41,8 +43,9 @@ import {
   normalizeArrayFieldValue,
   slugify,
 } from '../utils/blueprints';
-import { markdownToSafeHtml } from '../utils/content';
+import { isVideoUrl, markdownToSafeHtml } from '../utils/content';
 import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
+import { buildGeometricClipPath } from '../utils/masks';
 import { ChartBlockEditor, createDefaultChartConfig } from './ChartBlockEditor';
 import { EmojiPickerButton } from './EmojiPicker';
 import { ImageEffectsModal } from './ImageEffectsModal';
@@ -68,7 +71,7 @@ const BLOCK_OPTIONS: Array<{ type: ContentBlockType; label: string; pluginId?: s
   { type: 'heading', label: 'Heading' },
   { type: 'paragraph', label: 'Paragraph' },
   { type: 'image', label: 'Image' },
-  { type: 'gallery', label: 'Lightbox Gallery' },
+  { type: 'gallery', label: 'Media Gallery (Photos & Videos)' },
   { type: 'flex_gallery', label: 'Flex Gallery', pluginId: 'plg-flex-gallery' },
   { type: 'grid_mosaic', label: 'Grid Mosaic', pluginId: 'plg-grid-mosaic' },
   { type: 'timeline', label: 'Timeline', pluginId: 'plg-timeline' },
@@ -102,6 +105,9 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
   const [saving, setSaving] = useState(false);
   const [workflowMsg, setWorkflowMsg] = useState<string | null>(null);
   const [effectsBlockId, setEffectsBlockId] = useState<string | null>(null);
+  const [videoDraftByBlock, setVideoDraftByBlock] = useState<
+    Record<string, { url: string; posterUrl: string; caption: string }>
+  >({});
 
   const availableBlueprints = state.blueprints.filter(
     (bp) => bp.appliesTo === kind || bp.appliesTo === 'both'
@@ -622,6 +628,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
 
                     {block.type === 'image' && (() => {
                       const filterCss = buildImageFilterCss(block.data.imageEffects);
+                      const clipPathCss = buildGeometricClipPath(block.data.imageEffects?.geometricMask);
                       const hasFx = hasActiveImageEffects(block.data.imageEffects);
                       return (
                         <div className="space-y-2.5">
@@ -651,24 +658,27 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                               type="button"
                               disabled={!block.data.url}
                               onClick={() => setEffectsBlockId(block.id)}
-                              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border cursor-pointer disabled:opacity-40 ${
+                              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                                 hasFx
                                   ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
                                   : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                               }`}
                             >
                               <Sliders className="w-3.5 h-3.5" />
-                              <span>{hasFx ? 'Edit Image Effects' : 'Image Effects'}</span>
+                              <span>{hasFx ? 'Edit Effects & Mask' : 'Effects & Mask'}</span>
                             </button>
                           </div>
                           {block.data.url && (
-                            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-40 bg-slate-100 dark:bg-slate-950">
+                            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-44 bg-slate-100 dark:bg-slate-950 p-1 flex justify-center">
                               <img
                                 src={block.data.url}
                                 alt={block.data.alt || block.data.caption || 'Block image'}
                                 referrerPolicy="no-referrer"
-                                style={{ filter: filterCss === 'none' ? undefined : filterCss }}
-                                className="w-full h-36 object-cover"
+                                style={{
+                                  filter: filterCss === 'none' ? undefined : filterCss,
+                                  clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                                }}
+                                className="w-full h-36 object-cover rounded"
                               />
                             </div>
                           )}
@@ -678,28 +688,80 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
 
                     {block.type === 'gallery' && (() => {
                       const savedGalleries = state.galleries || [];
-                      const visualAssets = state.media.filter(
+                      const photoAssets = state.media.filter(
                         (m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'
+                      );
+                      const galleryAssets = state.media.filter(
+                        (m) =>
+                          m.kind === 'image' ||
+                          m.kind === 'vector' ||
+                          m.kind === 'animated' ||
+                          m.kind === 'video'
                       );
                       const linkedGallery = block.data.galleryId
                         ? savedGalleries.find((g) => g.id === block.data.galleryId)
                         : undefined;
                       const linkedSlides = linkedGallery
                         ? linkedGallery.mediaIds
-                            .map((id) => visualAssets.find((m) => m.id === id))
+                            .map((id) => galleryAssets.find((m) => m.id === id))
                             .filter((m): m is NonNullable<typeof m> => Boolean(m))
-                            .map((m) => ({ url: m.url, alt: m.alt, caption: m.caption }))
+                            .map((m) => ({
+                              kind: m.kind === 'video' ? ('video' as const) : ('image' as const),
+                              url: m.url,
+                              posterUrl: m.posterUrl,
+                              alt: m.alt,
+                              caption: m.caption,
+                            }))
                         : [];
                       const customImages = block.data.images || [];
                       const displayImages = linkedGallery ? linkedSlides : customImages;
                       const cols = block.data.columns || linkedGallery?.columns || 3;
+                      const vDraft = videoDraftByBlock[block.id] || {
+                        url: '',
+                        posterUrl: '',
+                        caption: '',
+                      };
 
-                      const toggleCustomMedia = (asset: (typeof visualAssets)[number]) => {
+                      const setVideoDraft = (patch: Partial<{ url: string; posterUrl: string; caption: string }>) => {
+                        setVideoDraftByBlock((prev) => ({
+                          ...prev,
+                          [block.id]: { ...vDraft, ...patch },
+                        }));
+                      };
+
+                      const toggleCustomMedia = (asset: (typeof galleryAssets)[number]) => {
                         const exists = customImages.some((img) => img.url === asset.url);
                         const nextImages = exists
                           ? customImages.filter((img) => img.url !== asset.url)
-                          : [...customImages, { url: asset.url, alt: asset.alt, caption: asset.caption }];
+                          : [
+                              ...customImages,
+                              {
+                                kind: asset.kind === 'video' ? ('video' as const) : ('image' as const),
+                                url: asset.url,
+                                posterUrl: asset.posterUrl,
+                                alt: asset.alt,
+                                caption: asset.caption,
+                              },
+                            ];
                         updateBlock(block.id, { galleryId: undefined, images: nextImages });
+                      };
+
+                      const addInlineVideoSlide = () => {
+                        const cleanUrl = vDraft.url.trim();
+                        if (!cleanUrl) return;
+                        const nextImages = [
+                          ...customImages,
+                          {
+                            id: `vid-${Date.now()}`,
+                            kind: 'video' as const,
+                            url: cleanUrl,
+                            posterUrl: vDraft.posterUrl.trim() || undefined,
+                            alt: vDraft.caption.trim() || 'Gallery video',
+                            caption: vDraft.caption.trim() || undefined,
+                          },
+                        ];
+                        updateBlock(block.id, { galleryId: undefined, images: nextImages });
+                        setVideoDraft({ url: '', posterUrl: '', caption: '' });
                       };
 
                       const moveCustomImage = (idx: number, delta: number) => {
@@ -710,6 +772,11 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                         next.splice(target, 0, moved);
                         updateBlock(block.id, { galleryId: undefined, images: next });
                       };
+
+                      const videoCount = displayImages.filter(
+                        (s) => s.kind === 'video' || isVideoUrl(s.url)
+                      ).length;
+                      const photoCount = displayImages.length - videoCount;
 
                       return (
                         <div className="space-y-3">
@@ -734,10 +801,10 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                               }}
                               className="sm:col-span-2 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                             >
-                              <option value="">Custom Image Selection (pick below)</option>
+                              <option value="">Custom Mixed Selection (Photos &amp; Videos)</option>
                               {savedGalleries.map((g) => (
                                 <option key={g.id} value={g.id}>
-                                  Saved Gallery: {g.name} ({g.mediaIds.length} images)
+                                  Saved Gallery: {g.name} ({g.mediaIds.length} items)
                                 </option>
                               ))}
                             </select>
@@ -756,115 +823,236 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                             </select>
                           </div>
 
-                          {/* Preview of active gallery slides */}
+                          {/* Preview of active mixed gallery slides */}
                           {displayImages.length > 0 ? (
                             <div
                               className={`grid gap-2 ${
                                 cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : 'grid-cols-3'
                               }`}
                             >
-                              {displayImages.map((img, i) => (
-                                <div
-                                  key={`${img.url}-${i}`}
-                                  className="relative rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
-                                >
-                                  <img
-                                    src={img.url}
-                                    alt={img.alt}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-20 object-cover"
-                                  />
-                                  <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px]">
-                                    #{i + 1}
-                                  </span>
-                                  {!linkedGallery && (
-                                    <div className="absolute bottom-1 right-1 flex items-center gap-0.5 bg-slate-900/80 rounded px-0.5 py-0.5 text-white">
-                                      <button
-                                        type="button"
-                                        disabled={i === 0}
-                                        onClick={() => moveCustomImage(i, -1)}
-                                        aria-label="Move image left"
-                                        className="p-0.5 disabled:opacity-30 cursor-pointer"
-                                      >
-                                        <ChevronLeft className="w-3 h-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={i === customImages.length - 1}
-                                        onClick={() => moveCustomImage(i, 1)}
-                                        aria-label="Move image right"
-                                        className="p-0.5 disabled:opacity-30 cursor-pointer"
-                                      >
-                                        <ChevronRight className="w-3 h-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          updateBlock(block.id, {
-                                            images: customImages.filter((_, idx) => idx !== i),
-                                          })
-                                        }
-                                        aria-label="Remove image"
-                                        className="p-0.5 hover:text-red-300 cursor-pointer"
-                                      >
-                                        <X className="w-3 h-3" />
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
+                              {displayImages.map((img, i) => {
+                                const isVid = img.kind === 'video' || isVideoUrl(img.url);
+                                return (
+                                  <div
+                                    key={`${img.url}-${i}`}
+                                    className="relative rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
+                                  >
+                                    {isVid ? (
+                                      <div className="relative w-full h-20 bg-slate-950">
+                                        {img.posterUrl ? (
+                                          <img
+                                            src={img.posterUrl}
+                                            alt={img.alt}
+                                            referrerPolicy="no-referrer"
+                                            className="w-full h-full object-cover"
+                                          />
+                                        ) : (
+                                          <video
+                                            src={img.url}
+                                            muted
+                                            playsInline
+                                            preload="metadata"
+                                            className="w-full h-full object-cover"
+                                          />
+                                        )}
+                                        <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35 pointer-events-none">
+                                          <span className="w-7 h-7 rounded-full bg-slate-900/85 text-white flex items-center justify-center">
+                                            <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                                          </span>
+                                        </span>
+                                      </div>
+                                    ) : (
+                                      <img
+                                        src={img.url}
+                                        alt={img.alt}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-20 object-cover"
+                                      />
+                                    )}
+                                    <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px]">
+                                      #{i + 1}{isVid ? ' · VID' : ''}
+                                    </span>
+                                    {!linkedGallery && (
+                                      <div className="absolute bottom-1 right-1 flex items-center gap-0.5 bg-slate-900/80 rounded px-0.5 py-0.5 text-white">
+                                        <button
+                                          type="button"
+                                          disabled={i === 0}
+                                          onClick={() => moveCustomImage(i, -1)}
+                                          aria-label="Move item left"
+                                          className="p-0.5 disabled:opacity-30 cursor-pointer"
+                                        >
+                                          <ChevronLeft className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={i === customImages.length - 1}
+                                          onClick={() => moveCustomImage(i, 1)}
+                                          aria-label="Move item right"
+                                          className="p-0.5 disabled:opacity-30 cursor-pointer"
+                                        >
+                                          <ChevronRight className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateBlock(block.id, {
+                                              images: customImages.filter((_, idx) => idx !== i),
+                                            })
+                                          }
+                                          aria-label="Remove item"
+                                          className="p-0.5 hover:text-red-300 cursor-pointer"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           ) : (
                             <p className="text-xs text-slate-400">
-                              No images selected yet. Pick a saved gallery above or toggle images below.
+                              No media selected yet. Pick a saved gallery above or mix photos and videos below.
                             </p>
                           )}
 
-                          {/* Direct visual picker when in Custom Image Selection mode */}
-                          {!linkedGallery && visualAssets.length > 0 && (
-                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                Click media library thumbnails to select/deselect images:
-                              </div>
-                              <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
-                                {visualAssets.map((asset) => {
-                                  const pickedIdx = customImages.findIndex((i) => i.url === asset.url);
-                                  const isPicked = pickedIdx >= 0;
-                                  return (
+                          {/* Direct mixed photo & video picker when in Custom mode */}
+                          {!linkedGallery && (
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                              {galleryAssets.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                    Click Media Library photos &amp; videos to mix into this gallery:
+                                  </div>
+                                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
+                                    {galleryAssets.map((asset) => {
+                                      const pickedIdx = customImages.findIndex((i) => i.url === asset.url);
+                                      const isPicked = pickedIdx >= 0;
+                                      const isVid = asset.kind === 'video';
+                                      return (
+                                        <button
+                                          key={asset.id}
+                                          type="button"
+                                          onClick={() => toggleCustomMedia(asset)}
+                                          title={`${asset.title} (${asset.kind})`}
+                                          className={`relative h-14 rounded overflow-hidden border cursor-pointer bg-slate-900 ${
+                                            isPicked
+                                              ? 'border-blue-600 ring-2 ring-blue-600/40'
+                                              : 'border-slate-200 dark:border-slate-700 opacity-80 hover:opacity-100'
+                                          }`}
+                                        >
+                                          {isVid ? (
+                                            <>
+                                              {asset.posterUrl ? (
+                                                <img
+                                                  src={asset.posterUrl}
+                                                  alt={asset.alt}
+                                                  referrerPolicy="no-referrer"
+                                                  className="w-full h-full object-cover"
+                                                />
+                                              ) : (
+                                                <video
+                                                  src={asset.url}
+                                                  muted
+                                                  playsInline
+                                                  preload="metadata"
+                                                  className="w-full h-full object-cover"
+                                                />
+                                              )}
+                                              <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35">
+                                                <Play className="w-4 h-4 text-white fill-white" />
+                                              </span>
+                                            </>
+                                          ) : (
+                                            <img
+                                              src={asset.url}
+                                              alt={asset.alt}
+                                              referrerPolicy="no-referrer"
+                                              className={`w-full h-full ${asset.kind === 'vector' ? 'object-contain p-1 bg-white dark:bg-slate-950' : 'object-cover'}`}
+                                            />
+                                          )}
+                                          <span
+                                            className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full text-[9px] font-mono font-bold flex items-center justify-center ${
+                                              isPicked ? 'bg-blue-600 text-white' : 'bg-slate-900/70 text-white'
+                                            }`}
+                                          >
+                                            {isPicked ? pickedIdx + 1 : '+'}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Inline Video Slide Adder */}
+                              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                                    <Film className="w-3.5 h-3.5 text-blue-600" />
+                                    <span>Add Video Slide to Mixed Gallery</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setVideoDraft({
+                                        url: '/api/media/demo-video',
+                                        posterUrl: photoAssets[0]?.url || '',
+                                        caption: 'Studio Reel Clip',
+                                      })
+                                    }
+                                    className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                                  >
+                                    Use Demo Video
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={vDraft.url}
+                                    onChange={(e) => setVideoDraft({ url: e.target.value })}
+                                    placeholder="Video URL (.mp4 / .webm / /api/media/...)"
+                                    className="sm:col-span-2 px-2 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                  <select
+                                    aria-label="Optional video poster image"
+                                    value={vDraft.posterUrl}
+                                    onChange={(e) => setVideoDraft({ posterUrl: e.target.value })}
+                                    className="px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  >
+                                    <option value="">Auto video frame</option>
+                                    {photoAssets.map((p) => (
+                                      <option key={p.id} value={p.url}>
+                                        Poster: {p.title}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <div className="flex gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={vDraft.caption}
+                                      onChange={(e) => setVideoDraft({ caption: e.target.value })}
+                                      placeholder="Caption"
+                                      className="min-w-0 flex-1 px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                    />
                                     <button
-                                      key={asset.id}
                                       type="button"
-                                      onClick={() => toggleCustomMedia(asset)}
-                                      title={asset.title}
-                                      className={`relative h-14 rounded overflow-hidden border cursor-pointer ${
-                                        isPicked
-                                          ? 'border-blue-600 ring-2 ring-blue-600/40'
-                                          : 'border-slate-200 dark:border-slate-700 opacity-75 hover:opacity-100'
-                                      }`}
+                                      disabled={!vDraft.url.trim()}
+                                      onClick={addInlineVideoSlide}
+                                      className="px-2.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                                     >
-                                      <img
-                                        src={asset.url}
-                                        alt={asset.alt}
-                                        referrerPolicy="no-referrer"
-                                        className={`w-full h-full ${asset.kind === 'vector' ? 'object-contain p-1' : 'object-cover'}`}
-                                      />
-                                      <span
-                                        className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full text-[9px] font-mono font-bold flex items-center justify-center ${
-                                          isPicked ? 'bg-blue-600 text-white' : 'bg-slate-900/70 text-white'
-                                        }`}
-                                      >
-                                        {isPicked ? pickedIdx + 1 : '+'}
-                                      </span>
+                                      Add
                                     </button>
-                                  );
-                                })}
+                                  </div>
+                                </div>
                               </div>
                             </div>
                           )}
 
                           <p className="text-xs text-slate-500">
-                            Renders with Core Lightbox Gallery ({displayImages.length} images · {cols} columns
-                            {linkedGallery ? ` · Linked to "${linkedGallery.name}"` : ' · Custom selection'})
+                            Unified Lightbox Gallery ({photoCount} {photoCount === 1 ? 'photo' : 'photos'}, {videoCount}{' '}
+                            {videoCount === 1 ? 'video' : 'videos'} · {cols} columns
+                            {linkedGallery ? ` · Linked to "${linkedGallery.name}"` : ' · Custom mix'})
                           </p>
                         </div>
                       );
