@@ -15,10 +15,15 @@ import {
   Lock,
   AlertTriangle,
   Activity,
+  Settings,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { PaymentSecretsCard } from './PaymentSecretsCard';
 import { SystemAuditLogView } from './SystemAuditLogView';
+import {
+  CONFIGURABLE_SITE_PLUGIN_IDS,
+  SitePluginsConfigPanel,
+} from './SitePluginsConfigPanel';
 import type {
   CmsStateBundle,
   PermissionKey,
@@ -60,6 +65,7 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
   // New custom plugin form
   const [pluginName, setPluginName] = useState('');
   const [pluginDesc, setPluginDesc] = useState('');
+  const [activeConfigPluginId, setActiveConfigPluginId] = useState<string | null>(null);
 
   // Change admin password form
   const [currentPass, setCurrentPass] = useState('');
@@ -146,6 +152,16 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
     const next = state.plugins.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p));
     const res = await api.saveCollection('plugins', next);
     onStateChange(res.state);
+  };
+
+  const savePluginConfig = async (pluginId: string, config: Record<string, unknown>) => {
+    const next = state.plugins.map((p) =>
+      p.id === pluginId ? { ...p, config } : p
+    );
+    const res = await api.saveCollection('plugins', next);
+    onStateChange(res.state);
+    const plg = state.plugins.find((p) => p.id === pluginId);
+    flash(`Saved configuration for "${plg?.name || pluginId}" and rebuilt site preview.`);
   };
 
   const installPlugin = async (e: React.FormEvent) => {
@@ -586,37 +602,74 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
 
       {/* PLUGINS (Publii-style) */}
       {tab === 'plugins' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 h-fit">
-            {state.plugins.map((plg) => (
-              <div
-                key={plg.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-3"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{plg.name}</div>
-                    <input
-                      type="checkbox"
-                      aria-label={`Toggle plugin ${plg.name}`}
-                      checked={plg.enabled}
-                      onChange={() => togglePlugin(plg.id)}
-                      className="cursor-pointer mt-0.5"
-                    />
+        <div className="space-y-6">
+          {activeConfigPluginId && (() => {
+            const targetPlugin = state.plugins.find((p) => p.id === activeConfigPluginId);
+            return targetPlugin ? (
+              <SitePluginsConfigPanel
+                plugin={targetPlugin}
+                state={state}
+                onSaveConfig={savePluginConfig}
+                onClose={() => setActiveConfigPluginId(null)}
+              />
+            ) : null;
+          })()}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 h-fit">
+              {state.plugins.map((plg) => {
+                const isConfigurable = CONFIGURABLE_SITE_PLUGIN_IDS.has(plg.id);
+                const isOpen = activeConfigPluginId === plg.id;
+                return (
+                  <div
+                    key={plg.id}
+                    className={`bg-white dark:bg-slate-900 border rounded-xl p-5 flex flex-col justify-between gap-3 ${
+                      isOpen
+                        ? 'border-blue-600 ring-1 ring-blue-600/30'
+                        : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-white">{plg.name}</div>
+                        <input
+                          type="checkbox"
+                          aria-label={`Toggle plugin ${plg.name}`}
+                          checked={plg.enabled}
+                          onChange={() => togglePlugin(plg.id)}
+                          className="cursor-pointer mt-0.5"
+                        />
+                      </div>
+                      <div className="text-xs text-slate-400 font-mono mt-0.5">
+                        v{plg.version} · {plg.category} · {plg.author}
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
+                        {plg.description}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-xs font-medium text-slate-500">
+                        {plg.enabled ? 'Active in static pipeline' : 'Disabled'}
+                      </span>
+                      {isConfigurable && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveConfigPluginId(isOpen ? null : plg.id)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer ${
+                            isOpen
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Settings className="w-3 h-3" />
+                          <span>{isOpen ? 'Editing' : 'Configure'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-400 font-mono mt-0.5">
-                    v{plg.version} · {plg.category} · {plg.author}
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
-                    {plg.description}
-                  </p>
-                </div>
-                <div className="text-xs font-medium text-slate-500">
-                  {plg.enabled ? 'Active in static pipeline' : 'Disabled'}
-                </div>
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
 
           <form
             onSubmit={installPlugin}
@@ -648,6 +701,7 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
               Install Plugin
             </button>
           </form>
+          </div>
         </div>
       )}
 
@@ -754,6 +808,39 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
                   <span>Enable Autoplay Slideshow &amp; Thumbnails</span>
                 </label>
               </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Tag Display Options (End of Posts &amp; Pages)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={siteDraft.showTagsAtPostEnd !== false}
+                    onChange={(e) =>
+                      setSiteDraft((s) => ({ ...s, showTagsAtPostEnd: e.target.checked }))
+                    }
+                    className="accent-blue-600"
+                  />
+                  <span>Show tags at the end of posts (default)</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={siteDraft.showTagsAtPageEnd !== false}
+                    onChange={(e) =>
+                      setSiteDraft((s) => ({ ...s, showTagsAtPageEnd: e.target.checked }))
+                    }
+                    className="accent-blue-600"
+                  />
+                  <span>Show tags at the end of pages (default)</span>
+                </label>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Individual posts and pages can override this in their editor sidebar. Post card tags are controlled in Post Card Designer.
+              </p>
             </div>
 
             <button

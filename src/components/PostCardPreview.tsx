@@ -295,7 +295,6 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
   if (cfg.showDate) metaItems.push(post.monthFolder);
   if (cfg.showAuthor) metaItems.push(author?.name || 'Editorial');
   if (cfg.showReadingTime) metaItems.push(`${estimateReadingMinutes(post)} min read`);
-  if (cfg.showTags && post.tags.length > 0) metaItems.push(post.tags.slice(0, 2).join(', '));
 
   const clampClass =
     cfg.excerptLines === 2
@@ -454,9 +453,125 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
           )}
         </h3>
 
-        <p className={`text-xs leading-relaxed opacity-80 ${clampClass}`}>
-          {post.excerpt || 'Crafted in Verselio flat-file storage with pure HTML5 output.'}
-        </p>
+        {cfg.showFullContent ? (
+          <div className="text-xs leading-relaxed opacity-90 space-y-2 border-t border-slate-200/40 dark:border-slate-700/40 pt-2">
+            {post.editorMode === 'blocks' && post.blocks.length > 0 ? (
+              post.blocks.map((block) => {
+                const d = block.data;
+                if (block.type === 'heading') {
+                  return (
+                    <h4 key={block.id} className="font-semibold text-[13px] pt-1">
+                      {d.text}
+                    </h4>
+                  );
+                }
+                if (block.type === 'paragraph') {
+                  return <p key={block.id}>{d.text}</p>;
+                }
+                if (block.type === 'quote') {
+                  return (
+                    <blockquote
+                      key={block.id}
+                      className="pl-2.5 border-l-2 italic opacity-85"
+                      style={{ borderColor: accent }}
+                    >
+                      <p>{d.text}</p>
+                      {d.author && <footer className="text-[11px] opacity-75">— {d.author}</footer>}
+                    </blockquote>
+                  );
+                }
+                if (block.type === 'callout') {
+                  return (
+                    <div
+                      key={block.id}
+                      className="p-2 rounded-md border text-[11px]"
+                      style={{ borderColor: accent }}
+                    >
+                      {d.text}
+                    </div>
+                  );
+                }
+                if (block.type === 'code') {
+                  return (
+                    <pre
+                      key={block.id}
+                      className="p-2 rounded bg-slate-900/10 dark:bg-white/10 font-mono text-[11px] overflow-x-auto"
+                    >
+                      <code>{d.text}</code>
+                    </pre>
+                  );
+                }
+                if (block.type === 'image' && d.url) {
+                  return (
+                    <figure key={block.id} className="space-y-1">
+                      <img
+                        src={d.url}
+                        alt={d.alt || ''}
+                        referrerPolicy="no-referrer"
+                        className="w-full rounded-md object-cover max-h-48"
+                      />
+                      {d.caption && <figcaption className="text-[10px] opacity-70">{d.caption}</figcaption>}
+                    </figure>
+                  );
+                }
+                if (block.type === 'array_list' && Array.isArray(d.items)) {
+                  return (
+                    <dl key={block.id} className="space-y-1 text-[11px]">
+                      {d.items.map((it, idx) => (
+                        <div key={idx} className="flex gap-1.5">
+                          <dt className="font-semibold">{it.label}:</dt>
+                          <dd className="opacity-85">{it.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  );
+                }
+                return null;
+              })
+            ) : (
+              (post.contentMarkdown || post.excerpt || '')
+                .split(/\n{2,}/)
+                .map((para) => para.trim())
+                .filter(Boolean)
+                .map((para, idx) =>
+                  para.startsWith('#') ? (
+                    <h4 key={idx} className="font-semibold text-[13px] pt-1">
+                      {para.replace(/^#+\s*/, '')}
+                    </h4>
+                  ) : (
+                    <p key={idx}>{para.replace(/<[^>]+>/g, '')}</p>
+                  )
+                )
+            )}
+          </div>
+        ) : (
+          <p className={`text-xs leading-relaxed opacity-80 ${clampClass}`}>
+            {post.excerpt || 'Crafted in Verselio flat-file storage with pure HTML5 output.'}
+          </p>
+        )}
+
+        {cfg.showTags && post.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1" aria-label="Post tags">
+            {post.tags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center px-2 py-0.5 rounded font-mono text-[10.5px] font-semibold border"
+                style={{
+                  borderColor:
+                    isOverlay || cfg.surfaceStyle === 'dark-contrast'
+                      ? 'rgba(255,255,255,0.28)'
+                      : 'rgba(15,23,42,0.18)',
+                  backgroundColor:
+                    isOverlay || cfg.surfaceStyle === 'dark-contrast'
+                      ? 'rgba(15,23,42,0.55)'
+                      : 'rgba(148,163,184,0.1)',
+                }}
+              >
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Interactive Footer: Star Voting + Optional Heart Like + Anchor Copy Link */}
         <div

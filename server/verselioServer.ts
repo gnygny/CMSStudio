@@ -29,6 +29,7 @@ import type {
   CategoryItem,
   EpubExportOptions,
   GalleryCollection,
+  JsonExportOptions,
   MediaItem,
   MenuCollection,
   PageEntry,
@@ -44,6 +45,7 @@ import type {
   UserGroup,
 } from '../src/types/cms';
 import { slugify } from '../src/utils/blueprints';
+import { serializeJsonExport } from '../src/utils/jsonExport';
 import {
   applyUniqueStarVote,
   sanitizeVoterId,
@@ -1326,7 +1328,7 @@ export async function startVerselioServer(
   });
 
   // Generic section updates with RBAC
-  app.put('/api/collections/:collection', requireAuth(), (req, res) => {
+  app.put('/api/collections/:collection', requireAuth(), async (req, res) => {
     const collection = req.params.collection;
     const payload = req.body;
     const permissionMap: Record<string, PermissionKey> = {
@@ -1394,6 +1396,7 @@ export async function startVerselioServer(
 
     const previewAffectingCollections = new Set([
       'themes',
+      'plugins',
       'galleries',
       'products',
       'coupons',
@@ -1405,7 +1408,7 @@ export async function startVerselioServer(
       'cmsSettings',
     ]);
     if (previewAffectingCollections.has(collection)) {
-      void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+      await buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     }
 
     res.json({ state: nextState });
@@ -1522,6 +1525,16 @@ export async function startVerselioServer(
     res.send(epub);
   });
 
+  app.post('/api/export/json', requireAuth(), (req, res) => {
+    const state = store.getState();
+    const rawOptions = (req.body && typeof req.body === 'object' ? req.body : {}) as Partial<JsonExportOptions>;
+    const { jsonString, filename } = serializeJsonExport(state, rawOptions);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(jsonString);
+  });
+
   app.get('/api/export/:format', requireAuth(), async (req, res) => {
     const state = store.getState();
     const format = req.params.format.toLowerCase();
@@ -1542,9 +1555,13 @@ export async function startVerselioServer(
       return;
     }
     if (format === 'json') {
-      res.setHeader('Content-Type', 'application/json');
-      res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-export.json"`);
-      res.send(JSON.stringify(state, null, 2));
+      const { jsonString, filename } = serializeJsonExport(state, {
+        filename: `${slugSite}-export`,
+      });
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(jsonString);
       return;
     }
     if (format === 'html') {
@@ -1576,21 +1593,29 @@ export async function startVerselioServer(
       const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
       const storePath = path.join(store.dirs.publicBuild, 'store.html');
       const indexPath = path.join(store.dirs.publicBuild, 'index.html');
+      const styleContent = fs.existsSync(stylePath) ? fs.readFileSync(stylePath, 'utf8') : '';
       const styleOutdated =
-        !fs.existsSync(stylePath) ||
-        !fs.readFileSync(stylePath, 'utf8').includes(':root[data-theme="dark"]') ||
-        !fs.readFileSync(stylePath, 'utf8').includes('.vsl-gallery-play-badge');
+        !styleContent ||
+        !styleContent.includes(':root[data-theme="dark"]') ||
+        !styleContent.includes('.vsl-gallery-play-badge') ||
+        !styleContent.includes('.vsl-card-full-content') ||
+        !styleContent.includes('.vsl-entry-tags');
       const storeOutdated =
         !fs.existsSync(storePath) ||
         !fs.readFileSync(storePath, 'utf8').includes('vsl-store-bootstrap');
       const indexOutdated =
         !fs.existsSync(indexPath) ||
         !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-site-theme-toggle');
+      const fxPath = path.join(store.dirs.publicBuild, 'assets', 'site-fx.js');
+      const fxOutdated =
+        !fs.existsSync(fxPath) ||
+        !fs.readFileSync(fxPath, 'utf8').includes('data-vsl-top-page');
       const needsBuild =
         !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'feed.json')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'theme-init.js')) ||
-        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'site-fx.js')) ||
+        fxOutdated ||
         styleOutdated ||
         storeOutdated ||
         indexOutdated;

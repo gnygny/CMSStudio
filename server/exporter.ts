@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import type { CmsStateBundle, EpubExportOptions, PageEntry, PostEntry } from '../src/types/cms';
-import { escapeHtml, renderEntryBodyHtml, sanitizeUrl } from '../src/utils/content';
+import { escapeHtml, markdownToSafeHtml, renderEntryBodyHtml, sanitizeUrl } from '../src/utils/content';
 import {
   buildImageFilterCss,
   buildScrollEffectsCss,
@@ -22,6 +22,7 @@ import {
   buildEpubStylesheet,
   normalizeEpubOptions,
 } from '../src/utils/epub';
+import { buildJsonFeed11 } from '../src/utils/jsonExport';
 import {
   safeExportSlug,
   sanitizeAliasPath,
@@ -29,7 +30,21 @@ import {
   sanitizeCssFontStack,
   sanitizeCssLength,
   sanitizeHtmlStrict,
+  sanitizeMediaUrl,
 } from '../src/utils/security';
+import {
+  buildSitePluginsCss,
+  findPluginById,
+  matchPopupToPage,
+  normalizePopupPluginConfig,
+  normalizeTickerConfig,
+  normalizeTopToPageConfig,
+  POPUP_PLUGIN_ID,
+  resolvePopupActionHref,
+  resolveTickerLinkHref,
+  TICKER_PLUGIN_ID,
+  TOP_TO_PAGE_PLUGIN_ID,
+} from '../src/utils/sitePlugins';
 
 function safeInlineJson(data: unknown): string {
   return JSON.stringify(data)
@@ -597,8 +612,12 @@ footer a{color:#cbd5e1;text-decoration:none}
 .vsl-receipt-box{padding:16px;border-radius:var(--radius);background:rgba(5,150,105,.09);border:1px solid rgba(5,150,105,.32);margin-bottom:14px}
 .vsl-btn-secondary{padding:10px 14px;border-radius:var(--radius);border:var(--border);background:transparent;color:var(--ink);font:inherit;font-size:.84rem;font-weight:600;cursor:pointer}
 .vsl-modal-actions{display:flex;justify-content:space-between;gap:10px;margin-top:12px;flex-wrap:wrap}
+.vsl-entry-tags{margin-top:36px;padding-top:18px;border-top:1px solid color-mix(in srgb,var(--ink,#0f172a) 14%,transparent);display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.vsl-entry-tags-label{font-family:var(--font-mono,monospace);font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.65}
+.vsl-entry-tags-list{display:flex;flex-wrap:wrap;gap:8px}
 ${scrollCss}
 ${postCardCss}
+${buildSitePluginsCss(state.plugins)}
 @media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
 }
@@ -1660,7 +1679,241 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       })
       .catch(function(){});
   }
+
+  // 10. Magnific-Popup inspired multi-popup controller (timers, animations, Esc/click dismiss, redirect)
+  var mfpPopups = Array.prototype.slice.call(document.querySelectorAll('[data-vsl-mfp-popup]'));
+  var mfpBg = document.querySelector('[data-vsl-mfp-bg]');
+  if (mfpPopups.length > 0) {
+    var openCount = mfpPopups.length;
+    function dismissMfpPopup(wrap){
+      if (!wrap || wrap.getAttribute('data-mfp-closed') === 'true') return;
+      wrap.setAttribute('data-mfp-closed', 'true');
+      wrap.classList.remove('mfp-ready');
+      wrap.classList.add('mfp-removing');
+      openCount = Math.max(0, openCount - 1);
+      if (openCount === 0 && mfpBg) {
+        mfpBg.classList.remove('mfp-ready');
+        mfpBg.classList.add('mfp-removing');
+      }
+      setTimeout(function(){
+        wrap.style.display = 'none';
+        var stack = wrap.parentElement;
+        if (stack && stack.classList.contains('vsl-mfp-stack')) {
+          var remaining = stack.querySelectorAll('[data-vsl-mfp-popup]:not([data-mfp-closed="true"])').length;
+          if (remaining === 0) stack.style.display = 'none';
+        }
+        if (openCount === 0 && mfpBg) mfpBg.style.display = 'none';
+      }, reduce ? 0 : 280);
+    }
+
+    requestAnimationFrame(function(){
+      if (mfpBg) mfpBg.classList.add('mfp-ready');
+      mfpPopups.forEach(function(wrap){
+        wrap.classList.add('mfp-ready');
+        var behavior = wrap.getAttribute('data-mfp-behavior');
+        var durSec = Number(wrap.getAttribute('data-mfp-duration')) || 0;
+        if (behavior === 'auto-duration' && durSec > 0) {
+          setTimeout(function(){ dismissMfpPopup(wrap); }, durSec * 1000);
+        }
+      });
+    });
+
+    mfpPopups.forEach(function(wrap){
+      wrap.querySelectorAll('[data-mfp-close],[data-mfp-dismiss]').forEach(function(btn){
+        btn.addEventListener('click', function(){ dismissMfpPopup(wrap); });
+      });
+    });
+
+    if (mfpBg) {
+      mfpBg.addEventListener('click', function(){
+        mfpPopups.forEach(function(wrap){ dismissMfpPopup(wrap); });
+      });
+    }
+
+    document.addEventListener('keydown', function(e){
+      if (e.key === 'Escape' && openCount > 0) {
+        mfpPopups.forEach(function(wrap){ dismissMfpPopup(wrap); });
+      }
+    });
+  }
+
+  // 11. "Top to the Page" plugin (visible only when reaching page bottom; click scrolls to top, nothing else)
+  var topPageBtn = document.querySelector('[data-vsl-top-page]');
+  if (topPageBtn) {
+    var bottomThreshold = Math.max(40, Number(topPageBtn.getAttribute('data-threshold')) || 220);
+    function updateTopPageVisibility(){
+      var scrollY = window.scrollY || window.pageYOffset || 0;
+      var docHeight = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+      var atBottom = scrollY > 60 && (scrollY + window.innerHeight >= docHeight - bottomThreshold);
+      topPageBtn.classList.toggle('vsl-top-visible', atBottom);
+    }
+    window.addEventListener('scroll', updateTopPageVisibility, { passive: true });
+    window.addEventListener('resize', updateTopPageVisibility, { passive: true });
+    updateTopPageVisibility();
+    topPageBtn.addEventListener('click', function(){
+      window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+    });
+  }
+
+  // 12. "Ticker" scrolling news banner speed calibration
+  document.querySelectorAll('[data-vsl-ticker]').forEach(function(bar){
+    var speed = Math.max(15, Number(bar.getAttribute('data-speed')) || 70);
+    var track = bar.querySelector('.vsl-ticker-track');
+    if (!track) return;
+    function syncTickerDuration(){
+      var halfWidth = track.scrollWidth / 2;
+      if (halfWidth > 0) {
+        var durSec = Math.max(4, halfWidth / speed);
+        track.style.setProperty('--vsl-ticker-dur', durSec.toFixed(2) + 's');
+      }
+    }
+    syncTickerDuration();
+    window.addEventListener('resize', syncTickerDuration, { passive: true });
+  });
 })();`;
+}
+
+interface PageRenderContext {
+  kind: 'homepage' | 'page' | 'post' | 'store' | 'search';
+  slug: string;
+}
+
+function buildSitePluginInjections(
+  state: CmsStateBundle,
+  depthPrefix: string,
+  pageContext: PageRenderContext,
+  mapAssetUrl?: (url: string, depth?: string) => string
+): {
+  topTickerHtml: string;
+  bottomTickerHtml: string;
+  topToPageHtml: string;
+  popupsHtml: string;
+} {
+  const resolveAsset = (u: string) => {
+    const trimmed = String(u || '').trim();
+    if (!trimmed) return '';
+    const safe = sanitizeMediaUrl(mapAssetUrl ? mapAssetUrl(trimmed, depthPrefix) : trimmed);
+    return safe === '#' ? '' : safe;
+  };
+
+  // 1. Ticker Plugin
+  let topTickerHtml = '';
+  let bottomTickerHtml = '';
+  const tickerPlg = findPluginById(state.plugins, TICKER_PLUGIN_ID);
+  if (tickerPlg?.enabled) {
+    const tCfg = normalizeTickerConfig(tickerPlg.config);
+    if (tCfg.items.length > 0) {
+      const labelHtml = tCfg.label
+        ? `<span class="vsl-ticker-label">${escapeHtml(tCfg.label)}</span>`
+        : '';
+      const passHtml = tCfg.items
+        .map((item) => {
+          const href = resolveTickerLinkHref(item.linkUrl, depthPrefix);
+          const content = href
+            ? `<a href="${escapeHtml(href)}"${item.openInNewTab ? ' target="_blank" rel="noopener noreferrer"' : ''}>${escapeHtml(item.text)}</a>`
+            : `<span>${escapeHtml(item.text)}</span>`;
+          return `<span class="vsl-ticker-item"><span class="vsl-ticker-dot" aria-hidden="true"></span>${content}</span>`;
+        })
+        .join('');
+      const barHtml = `<div class="vsl-ticker-bar" role="region" aria-label="News Ticker" data-vsl-ticker="true" data-speed="${tCfg.speedPxPerSec}" data-pause-hover="${tCfg.pauseOnHover ? 'true' : 'false'}">${labelHtml}<div class="vsl-ticker-viewport"><div class="vsl-ticker-track">${passHtml}${passHtml}</div></div></div>`;
+      if (tCfg.position === 'bottom') bottomTickerHtml = barHtml;
+      else topTickerHtml = barHtml;
+    }
+  }
+
+  // 2. "Top to the Page" Plugin
+  let topToPageHtml = '';
+  const topPlg = findPluginById(state.plugins, TOP_TO_PAGE_PLUGIN_ID);
+  if (topPlg?.enabled) {
+    const cfg = normalizeTopToPageConfig(topPlg.config);
+    const safeImg = cfg.imageUrl ? resolveAsset(cfg.imageUrl) : '';
+    const arrowSvg = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>`;
+    const inner = safeImg
+      ? `<img src="${escapeHtml(safeImg)}" alt="Back to top" />`
+      : arrowSvg;
+    topToPageHtml = `<button type="button" class="vsl-top-page-btn" data-vsl-top-page="true" data-threshold="${cfg.bottomThresholdPx}" aria-label="Back to top" title="Back to top">${inner}</button>`;
+  }
+
+  // 3. Magnific Popup Plugin (supports multi-selected popups simultaneously)
+  let popupsHtml = '';
+  const popupPlg = findPluginById(state.plugins, POPUP_PLUGIN_ID);
+  if (popupPlg?.enabled) {
+    const pCfg = normalizePopupPluginConfig(popupPlg.config);
+    const matching = pCfg.popups.filter((p) => matchPopupToPage(p, pageContext));
+    if (matching.length > 0) {
+      const grouped = new Map<string, typeof matching>();
+      for (const p of matching) {
+        const key = `${p.position}|${p.alignment}`;
+        const list = grouped.get(key) || [];
+        list.push(p);
+        grouped.set(key, list);
+      }
+
+      const stacksHtml: string[] = [];
+      for (const [key, groupItems] of grouped.entries()) {
+        const [pos, align] = key.split('|');
+        const wrapsHtml = groupItems
+          .map((p) => {
+            const contentHtml =
+              p.contentFormat === 'html'
+                ? sanitizeHtmlStrict(p.content)
+                : p.contentFormat === 'markdown'
+                  ? markdownToSafeHtml(p.content)
+                  : `<p>${escapeHtml(p.content).replace(/\r?\n/g, '<br />')}</p>`;
+
+            let mediaSlotHtml = '';
+            if (p.media.enabled && p.media.url) {
+              const safeSrc = resolveAsset(p.media.url);
+              if (safeSrc) {
+                const dimStyle =
+                  p.media.sizeMode === 'custom'
+                    ? ` style="width:${p.media.widthPx}px;height:${p.media.heightPx}px;max-width:100%"`
+                    : '';
+                if (p.media.kind === 'video') {
+                  mediaSlotHtml = `<div class="vsl-mfp-media"><video controls playsinline preload="metadata" src="${escapeHtml(safeSrc)}"${dimStyle}></video></div>`;
+                } else if (p.media.kind === 'audio') {
+                  mediaSlotHtml = `<div class="vsl-mfp-media"><audio controls preload="metadata" src="${escapeHtml(safeSrc)}"></audio></div>`;
+                } else {
+                  mediaSlotHtml = `<div class="vsl-mfp-media"><img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(p.media.alt || p.name)}"${dimStyle} /></div>`;
+                }
+              }
+            }
+
+            const btnLabel = escapeHtml(p.buttonText || 'Cancel');
+            let footerHtml = '';
+            let timerBarHtml = '';
+            if (p.displayBehavior === 'auto-duration') {
+              timerBarHtml = `<div class="vsl-mfp-timer-bar" style="--mfp-dur:${p.durationSec}s" aria-hidden="true"></div>`;
+            } else {
+              const actionHref = resolvePopupActionHref(p, depthPrefix);
+              footerHtml = actionHref
+                ? `<div class="vsl-mfp-footer"><a class="vsl-mfp-action-btn" href="${escapeHtml(actionHref)}" data-mfp-action="redirect">${btnLabel}</a></div>`
+                : `<div class="vsl-mfp-footer"><button type="button" class="vsl-mfp-action-btn" data-mfp-dismiss="true">${btnLabel}</button></div>`;
+            }
+
+            const blinkStyle =
+              p.animation === 'blink'
+                ? `;--mfp-blink-period:${(1 / Math.max(0.5, p.blinkFrequencyHz)).toFixed(3)}s;--mfp-blink-count:${Math.max(1, Math.round(p.blinkDurationSec * p.blinkFrequencyHz))}`
+                : '';
+
+            const innerCls = mediaSlotHtml
+              ? `vsl-mfp-inner vsl-media-${escapeHtml(p.media.position)}`
+              : 'vsl-mfp-inner';
+
+            return `<div class="mfp-wrap mfp-anim-${escapeHtml(p.animation)}" role="dialog" aria-modal="false" aria-label="${escapeHtml(p.name)}" data-vsl-mfp-popup="true" data-popup-id="${escapeHtml(p.id)}" data-mfp-behavior="${escapeHtml(p.displayBehavior)}" data-mfp-duration="${p.durationSec}" style="width:${p.widthPx}px;min-height:${p.heightPx}px${blinkStyle}"><div class="mfp-content"><button type="button" class="mfp-close" data-mfp-close="true" aria-label="Close popup">×</button><div class="${innerCls}">${mediaSlotHtml}<div class="vsl-mfp-body">${contentHtml}</div></div>${footerHtml}${timerBarHtml}</div></div>`;
+          })
+          .join('');
+
+        stacksHtml.push(
+          `<div class="vsl-mfp-stack vsl-pos-${escapeHtml(pos)} vsl-align-${escapeHtml(align)}">${wrapsHtml}</div>`
+        );
+      }
+
+      popupsHtml = `<div class="mfp-bg" data-vsl-mfp-bg="true" aria-hidden="true"></div>${stacksHtml.join('')}`;
+    }
+  }
+
+  return { topTickerHtml, bottomTickerHtml, topToPageHtml, popupsHtml };
 }
 
 function buildHtmlDocument(
@@ -1669,7 +1922,12 @@ function buildHtmlDocument(
   description: string,
   bodyHtml: string,
   depthPrefix = '',
-  docOpts?: { searchIndexJson?: string; buildStamp?: string }
+  docOpts?: {
+    searchIndexJson?: string;
+    buildStamp?: string;
+    pageContext?: PageRenderContext;
+    mapAssetUrl?: (url: string, depth?: string) => string;
+  }
 ): string {
   const theme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
@@ -1710,6 +1968,12 @@ function buildHtmlDocument(
   const searchBootstrapTag = docOpts?.searchIndexJson
     ? `<script type="application/json" id="vsl-search-bootstrap">${docOpts.searchIndexJson}</script>`
     : '';
+  const pluginInjections = buildSitePluginInjections(
+    state,
+    depthPrefix,
+    docOpts?.pageContext || { kind: 'page', slug: '' },
+    docOpts?.mapAssetUrl
+  );
 
   const html = `<!doctype html>
 <html lang="${escapeHtml(state.siteSettings.language || 'en')}" data-depth="${escapeHtml(depthPrefix)}" data-default-theme="${escapeHtml(modes.colorModeDefault)}">
@@ -1720,11 +1984,13 @@ function buildHtmlDocument(
   <meta name="description" content="${escapeHtml(description)}" />
   <meta name="generator" content="Verselio Flat-File CMS" />
   <link rel="alternate" type="application/rss+xml" title="${escapeHtml(state.siteSettings.siteName)} RSS" href="${depthPrefix}rss.xml" />
+  <link rel="alternate" type="application/feed+json" title="${escapeHtml(state.siteSettings.siteName)} JSON Feed" href="${depthPrefix}feed.json" />
   <script src="${depthPrefix}assets/theme-init.js${vQuery}"></script>
   <link rel="stylesheet" href="${depthPrefix}assets/style.css${vQuery}" />
 </head>
 <body>
   ${progressHtml}
+  ${pluginInjections.topTickerHtml}
   <header class="site-header">
     <div class="container row">
       <a class="brand" href="${depthPrefix}index.html">${escapeHtml(state.siteSettings.siteName)}</a>
@@ -1755,6 +2021,9 @@ function buildHtmlDocument(
       </div>
     </div>
   </footer>
+  ${pluginInjections.bottomTickerHtml}
+  ${pluginInjections.topToPageHtml}
+  ${pluginInjections.popupsHtml}
   ${searchBootstrapTag}
   <script src="${depthPrefix}assets/site-fx.js${vQuery}" defer></script>
 </body>
@@ -1822,8 +2091,16 @@ export async function buildStaticSiteZip(
     addText(fname, content);
   }
 
-  // RSS, Sitemap, Robots, Search Index
+  // RSS, JSON Feed 1.1, Sitemap, Robots, Search Index
   addText('rss.xml', generateRssXml(state));
+  addText(
+    'feed.json',
+    JSON.stringify(
+      buildJsonFeed11(state, { resolveAssetUrl: (u) => mapAssetUrl(u, '') }),
+      null,
+      2
+    )
+  );
   addText('sitemap.xml', generateSitemapXml(state));
   addText('robots.txt', state.siteSettings.robotsTxt);
 
@@ -1864,7 +2141,7 @@ export async function buildStaticSiteZip(
   ];
   addText('search-index.json', JSON.stringify(searchIndex, null, 2));
   const searchIndexInlineJson = safeInlineJson(searchIndex);
-  const docOpts = { searchIndexJson: searchIndexInlineJson, buildStamp };
+  const docOpts = { searchIndexJson: searchIndexInlineJson, buildStamp, mapAssetUrl };
   const searchIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 
   // Dedicated Website Search Page
@@ -1876,7 +2153,7 @@ export async function buildStaticSiteZip(
       `Search articles, pages, store editions, and galleries on ${state.siteSettings.siteName}.`,
       `<section><h1>Search Website</h1><p class="meta">Instant client-side flat-file search with zero cookies and zero tracking.</p><div class="vsl-page-search-row"><input type="search" class="search-input" placeholder="Type keywords, tags, or product names..." aria-label="Full site search" data-vsl-page-search-input="true" /><button type="button" class="vsl-page-search-submit" data-vsl-page-search-submit="true" aria-label="Run search">${searchIconSvg}<span>Search</span></button></div><div class="vsl-search-filters"><button type="button" class="vsl-filter-btn active" data-vsl-search-filter="all">All</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="post">Posts</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="page">Pages</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="store">Store</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="gallery">Galleries</button></div><div data-vsl-page-search-results="true"></div></section>`,
       '',
-      docOpts
+      { ...docOpts, pageContext: { kind: 'search', slug: 'search' } }
     )
   );
 
@@ -1938,7 +2215,6 @@ export async function buildStaticSiteZip(
       if (cardCfg.showDate) metaParts.push(escapeHtml(p.monthFolder));
       if (cardCfg.showAuthor) metaParts.push(escapeHtml(author?.name || 'Editorial'));
       if (cardCfg.showReadingTime) metaParts.push(`${estimateReadingMinutes(p)} min read`);
-      if (cardCfg.showTags && p.tags.length > 0) metaParts.push(escapeHtml(p.tags.slice(0, 2).join(', ')));
 
       const topOrnament =
         cardCfg.accentOrnament === 'top-bar' && !isOverlayCard
@@ -1989,9 +2265,49 @@ export async function buildStaticSiteZip(
       const rightActions = [heartBtnHtml, copyBtnHtml].filter(Boolean).join('');
       const rightWrap = rightActions ? `<div style="display:inline-flex;align-items:center;gap:6px">${rightActions}</div>` : '';
 
-      return `<article class="vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${topOrnament}${cornerIdx}${glareHtml}${mediaHtml}${sepHtml}<div class="vsl-card-body">${metaParts.length ? `<span class="meta">${metaParts.join(' · ')}</span>` : ''}<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3><p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p><div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>${bottomOrnament}</article>`;
+      const cardCopyHtml = cardCfg.showFullContent
+        ? `<div class="vsl-card-full-content">${
+            p.paywall.enabled
+              ? `<p>${escapeHtml(p.paywall.previewExcerpt || p.excerpt)}</p>`
+              : renderEntryBodyHtml(p, state.animations, state.galleries, state.media, {
+                  resolveAssetUrl: (u) => mapAssetUrl(u, ''),
+                })
+          }</div>`
+        : `<p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p>`;
+
+      const cleanCardTags = (p.tags || []).map((t) => String(t || '').trim()).filter(Boolean);
+      const cardTagsHtml =
+        cardCfg.showTags && cleanCardTags.length > 0
+          ? `<div class="vsl-card-tags" aria-label="Post tags">${cleanCardTags
+              .map(
+                (t) =>
+                  `<a class="vsl-tag-chip" href="search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`
+              )
+              .join('')}</div>`
+          : '';
+
+      return `<article class="vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${topOrnament}${cornerIdx}${glareHtml}${mediaHtml}${sepHtml}<div class="vsl-card-body">${metaParts.length ? `<span class="meta">${metaParts.join(' · ')}</span>` : ''}<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>${cardCopyHtml}${cardTagsHtml}<div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>${bottomOrnament}</article>`;
     })
     .join('');
+
+  const renderEntryEndTagsHtml = (entry: PostEntry | PageEntry, depthPrefix: string): string => {
+    const enabled =
+      typeof entry.showTagsAtEnd === 'boolean'
+        ? entry.showTagsAtEnd
+        : entry.type === 'post'
+          ? state.siteSettings.showTagsAtPostEnd !== false
+          : state.siteSettings.showTagsAtPageEnd !== false;
+    if (!enabled) return '';
+    const cleanTags = (entry.tags || []).map((t) => String(t || '').trim()).filter(Boolean);
+    if (cleanTags.length === 0) return '';
+    const chips = cleanTags
+      .map(
+        (t) =>
+          `<a class="vsl-tag-chip" href="${escapeHtml(depthPrefix)}search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`
+      )
+      .join('');
+    return `<footer class="vsl-entry-tags" aria-label="${entry.type === 'post' ? 'Post tags' : 'Page tags'}"><span class="vsl-entry-tags-label">Tags</span><div class="vsl-entry-tags-list">${chips}</div></footer>`;
+  };
 
   addText(
     'index.html',
@@ -2001,7 +2317,7 @@ export async function buildStaticSiteZip(
       state.siteSettings.seoDefaultDescription,
       `${heroHtml}<section><h2>Latest Publications</h2><div class="vsl-posts-grid">${postCards}</div></section>`,
       '',
-      docOpts
+      { ...docOpts, pageContext: { kind: 'homepage', slug: 'index' } }
     )
   );
 
@@ -2015,7 +2331,8 @@ export async function buildStaticSiteZip(
           resolveAssetUrl: (u) => mapAssetUrl(u, '../'),
         });
 
-    const postHtml = `<article class="prose"><p class="meta">${escapeHtml(post.monthFolder)} · ${escapeHtml(post.tags.join(' · '))}</p><h1>${escapeHtml(post.title)}</h1>${heroImg}${bodyContent}</article>`;
+    const postEndTagsHtml = renderEntryEndTagsHtml(post, '../');
+    const postHtml = `<article class="prose"><p class="meta">${escapeHtml(post.monthFolder)}</p><h1>${escapeHtml(post.title)}</h1>${heroImg}${bodyContent}${postEndTagsHtml}</article>`;
     addText(
       `posts/${pSlug}.html`,
       buildHtmlDocument(
@@ -2024,7 +2341,7 @@ export async function buildStaticSiteZip(
         post.seo.metaDescription || post.excerpt,
         postHtml,
         '../',
-        docOpts
+        { ...docOpts, pageContext: { kind: 'post', slug: post.slug } }
       )
     );
   }
@@ -2033,9 +2350,10 @@ export async function buildStaticSiteZip(
   for (const page of state.pages.filter((p) => p.status === 'published')) {
     if (page.slug === 'index') continue;
     const filename = page.is404 ? '404.html' : `${safeExportSlug(page.slug, page.id)}.html`;
+    const pageEndTagsHtml = renderEntryEndTagsHtml(page, '');
     const pageHtml = `<article class="prose"><h1>${escapeHtml(page.title)}</h1>${renderEntryBodyHtml(page, state.animations, state.galleries, state.media, {
       resolveAssetUrl: (u) => mapAssetUrl(u, ''),
-    })}</article>`;
+    })}${pageEndTagsHtml}</article>`;
     addText(
       filename,
       buildHtmlDocument(
@@ -2044,7 +2362,7 @@ export async function buildStaticSiteZip(
         page.seo.metaDescription || page.excerpt,
         pageHtml,
         '',
-        docOpts
+        { ...docOpts, pageContext: { kind: 'page', slug: page.slug } }
       )
     );
   }
@@ -2140,7 +2458,7 @@ export async function buildStaticSiteZip(
       'Print monographs, portfolios, and editions with shopping cart and multi-gateway checkout.',
       storeBodyHtml,
       '',
-      docOpts
+      { ...docOpts, pageContext: { kind: 'store', slug: 'store' } }
     )
   );
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Download,
+  FileJson2,
   Package,
   ArchiveRestore,
   Upload,
@@ -10,8 +11,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { CmsStateBundle, EpubExportOptions } from '../types/cms';
+import type { CmsStateBundle, EpubExportOptions, JsonExportOptions } from '../types/cms';
+import { sanitizeJsonFilename } from '../utils/jsonExport';
 import { EpubStudioPanel } from './EpubStudioPanel';
+import { JsonExportStudioPanel } from './JsonExportStudioPanel';
 
 interface ToolsAndExportViewProps {
   state: CmsStateBundle;
@@ -40,7 +43,7 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
   onStateChange,
   onOpenPreview,
 }) => {
-  const [tab, setTab] = useState<'export' | 'epub-studio' | 'backups' | 'import' | 'configs'>('export');
+  const [tab, setTab] = useState<'export' | 'json-studio' | 'epub-studio' | 'backups' | 'import' | 'configs'>('export');
   const [artifacts, setArtifacts] = useState<{
     rssXml: string;
     sitemapXml: string;
@@ -95,6 +98,19 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
     }
   };
 
+  const handleExportCustomJson = async (options: JsonExportOptions) => {
+    setBusy(true);
+    try {
+      const filename = sanitizeJsonFilename(options.filename, 'verselio-export');
+      await api.exportCustomJson(options, filename);
+      flash(`Downloaded structured JSON export "${filename}".`);
+    } catch (err) {
+      flash((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleBuildStatic = async () => {
     setBusy(true);
     try {
@@ -126,8 +142,8 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
             Static Export, WordPress Import &amp; PQ Backups
           </h1>
@@ -135,7 +151,7 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
             Universal ZIP for Apache, Nginx, Caddy &amp; IIS · Multi-format export (ZIP, EPUB, JSON, HTML, TXT, RSS) · Encrypted backups
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap lg:flex-nowrap shrink-0">
           <button
             type="button"
             disabled={busy}
@@ -144,6 +160,15 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Rebuild Static HTML5</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => handleDownload('json', 'verselio-export.json')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileJson2 className="w-3.5 h-3.5 text-blue-600" />
+            <span>Export JSON</span>
           </button>
           <button
             type="button"
@@ -166,6 +191,7 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
       <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
         {[
           { id: 'export', label: 'Exports (ZIP, EPUB, JSON, HTML, TXT)' },
+          { id: 'json-studio', label: 'JSON Export Studio' },
           { id: 'epub-studio', label: 'EPUB 3.0 Book Studio' },
           { id: 'configs', label: 'Webserver Configs & RSS' },
           { id: 'backups', label: `Encrypted Backups (${state.backups.length})` },
@@ -263,6 +289,15 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
                     Customize EPUB
                   </button>
                 )}
+                {item.format === 'json' && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('json-studio')}
+                    className="px-3 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                  >
+                    Customize JSON
+                  </button>
+                )}
                 {item.primary && (
                   <button
                     type="button"
@@ -276,6 +311,11 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {/* JSON EXPORT STUDIO TAB */}
+      {tab === 'json-studio' && (
+        <JsonExportStudioPanel state={state} busy={busy} onExportJson={handleExportCustomJson} />
       )}
 
       {/* EPUB 3.0 STUDIO TAB */}

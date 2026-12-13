@@ -24,6 +24,7 @@ import {
   X,
   Film,
   Play,
+  FileJson2,
 } from 'lucide-react';
 import type {
   BaseEntry,
@@ -46,6 +47,7 @@ import {
 import { isVideoUrl, markdownToSafeHtml } from '../utils/content';
 import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
 import { buildGeometricClipPath } from '../utils/masks';
+import { buildSingleEntryJson } from '../utils/jsonExport';
 import { ChartBlockEditor, createDefaultChartConfig } from './ChartBlockEditor';
 import { EmojiPickerButton } from './EmojiPicker';
 import { ImageEffectsModal } from './ImageEffectsModal';
@@ -370,6 +372,22 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const handleExportEntryJson = () => {
+    const { jsonString, filename } = buildSingleEntryJson(draft, state, {
+      pretty: true,
+      redactPrivateData: true,
+    });
+    const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
   const isPost = draft.type === 'post';
 
   return (
@@ -397,6 +415,14 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleExportEntryJson}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileJson2 className="w-3.5 h-3.5 text-blue-600" />
+            <span>Export JSON</span>
+          </button>
           <button
             type="button"
             onClick={runPreCommitRewrite}
@@ -1484,6 +1510,21 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       ))}
                     </div>
                   )}
+                  <label className="mt-2.5 flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <span>Show tags at the end of this {kind}</span>
+                    <input
+                      type="checkbox"
+                      checked={
+                        typeof draft.showTagsAtEnd === 'boolean'
+                          ? draft.showTagsAtEnd
+                          : kind === 'post'
+                            ? state.siteSettings.showTagsAtPostEnd !== false
+                            : state.siteSettings.showTagsAtPageEnd !== false
+                      }
+                      onChange={(e) => setField('showTagsAtEnd', e.target.checked)}
+                      className="accent-blue-600 w-3.5 h-3.5"
+                    />
+                  </label>
                 </div>
 
                 <div>

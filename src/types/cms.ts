@@ -192,6 +192,7 @@ export interface BaseEntry {
   heroImage: string;
   categoryIds: string[];
   tags: string[];
+  showTagsAtEnd?: boolean;
   authorId: string;
   blueprintId: string;
   customFields: Record<string, unknown>;
@@ -630,6 +631,7 @@ export interface PostCardDesignConfig {
   showDate: boolean;
   showTags: boolean;
   showReadingTime: boolean;
+  showFullContent?: boolean;
   excerptLines: 2 | 3 | 4;
 }
 
@@ -706,6 +708,95 @@ export interface AnimationProject {
   updatedAt: string;
 }
 
+export type PopupVerticalPosition = 'center' | 'top' | 'bottom';
+export type PopupHorizontalAlignment = 'left' | 'center' | 'right';
+export type PopupContentFormat = 'text' | 'html' | 'markdown';
+export type PopupTargetType = 'all' | 'homepage' | 'page' | 'post';
+export type PopupMediaPosition = 'top' | 'bottom' | 'left' | 'right';
+export type PopupMediaKind = 'image' | 'vector' | 'video' | 'audio';
+export type PopupDisplayBehavior = 'auto-duration' | 'until-click';
+export type PopupLinkType = 'none' | 'url' | 'post' | 'page';
+export type PopupAnimationType =
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-bottom'
+  | 'slide-top'
+  | 'flip-vertical'
+  | 'flip-horizontal'
+  | 'fade-in'
+  | 'blink'
+  | 'fade-zoom'
+  | 'fade-slide';
+
+export interface PopupMediaConfig {
+  enabled: boolean;
+  mediaId?: string;
+  url: string;
+  kind: PopupMediaKind;
+  alt: string;
+  sizeMode: 'auto' | 'custom';
+  widthPx: number;
+  heightPx: number;
+  position: PopupMediaPosition;
+}
+
+export interface PopupItemConfig {
+  id: string;
+  name: string;
+  selected: boolean;
+  position: PopupVerticalPosition;
+  alignment: PopupHorizontalAlignment;
+  widthPx: number;
+  heightPx: number;
+  contentFormat: PopupContentFormat;
+  content: string;
+  targetType: PopupTargetType;
+  targetSlug: string;
+  media: PopupMediaConfig;
+  displayBehavior: PopupDisplayBehavior;
+  durationSec: number;
+  buttonText: string;
+  linkType: PopupLinkType;
+  linkTarget: string;
+  animation: PopupAnimationType;
+  blinkFrequencyHz: number;
+  blinkDurationSec: number;
+}
+
+export interface PopupPluginConfig {
+  popups: PopupItemConfig[];
+}
+
+export interface TopToPagePluginConfig {
+  imageUrl: string;
+  mediaId?: string;
+  sizePx: number;
+  position: 'bottom-right' | 'bottom-left';
+  shape: 'circle' | 'rounded' | 'square';
+  bottomThresholdPx: number;
+}
+
+export interface TickerItemConfig {
+  id: string;
+  text: string;
+  linkUrl: string;
+  openInNewTab: boolean;
+}
+
+export interface TickerPluginConfig {
+  items: TickerItemConfig[];
+  label: string;
+  position: 'top' | 'bottom';
+  fontFamily: string;
+  fontSizePx: number;
+  bannerHeightPx: number;
+  speedPxPerSec: number;
+  backgroundColor: string;
+  textColor: string;
+  accentColor: string;
+  pauseOnHover: boolean;
+}
+
 export interface PluginItem {
   id: string;
   name: string;
@@ -714,7 +805,7 @@ export interface PluginItem {
   category: 'media' | 'seo' | 'security' | 'search' | 'commerce' | 'content';
   description: string;
   enabled: boolean;
-  config: Record<string, string | number | boolean>;
+  config: Record<string, unknown>;
 }
 
 export type PermissionKey =
@@ -766,6 +857,8 @@ export interface SiteSettings {
   pecrCompliantMode: boolean;
   zeroCookiesEnforced: boolean;
   zeroLocalStorageEnforced: boolean;
+  showTagsAtPostEnd?: boolean;
+  showTagsAtPageEnd?: boolean;
   plyrConfig: {
     version: string;
     controls: string[];
@@ -862,6 +955,40 @@ export interface EpubExportOptions {
   dedication: string;
   coverAccentColor: string;
   coverImageUrl: string;
+}
+
+export type JsonExportFormat = 'cms-bundle' | 'headless-api' | 'json-feed';
+
+export type JsonExportCollectionKey =
+  | 'posts'
+  | 'pages'
+  | 'categories'
+  | 'tags'
+  | 'authors'
+  | 'media'
+  | 'galleries'
+  | 'menus'
+  | 'globals'
+  | 'blueprints'
+  | 'themes'
+  | 'fonts'
+  | 'products'
+  | 'coupons'
+  | 'plugins'
+  | 'animations'
+  | 'siteSettings';
+
+export interface JsonExportOptions {
+  format: JsonExportFormat;
+  collections: JsonExportCollectionKey[];
+  publishedOnly: boolean;
+  includeRevisions: boolean;
+  includeBlocks: boolean;
+  includeHtml: boolean;
+  includeMarkdown: boolean;
+  redactPrivateData: boolean;
+  pretty: boolean;
+  filename: string;
 }
 
 export interface CmsStateBundle {

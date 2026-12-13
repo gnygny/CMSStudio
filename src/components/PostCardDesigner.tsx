@@ -4,6 +4,7 @@ import {
   Box,
   Check,
   Compass,
+  FileText,
   Heart,
   LayoutGrid,
   Moon,
@@ -13,6 +14,7 @@ import {
   Square,
   Star,
   Sun,
+  Tag,
 } from 'lucide-react';
 import type {
   CmsStateBundle,
@@ -499,9 +501,33 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({ state, onSav
                   className="accent-blue-600 w-4 h-4"
                 />
               </label>
+              <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <FileText className="w-3.5 h-3.5 text-emerald-600" />
+                  Display Whole Post Content Under Picture (Optional)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.showFullContent)}
+                  onChange={(e) => update('showFullContent', e.target.checked)}
+                  className="accent-blue-600 w-4 h-4"
+                />
+              </label>
+              <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                  Show Tags on Post Card
+                </span>
+                <input
+                  type="checkbox"
+                  checked={draft.showTags}
+                  onChange={(e) => update('showTags', e.target.checked)}
+                  className="accent-blue-600 w-4 h-4"
+                />
+              </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
+            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -529,26 +555,20 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({ state, onSav
                 />
                 <span>Reading Time</span>
               </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.showTags}
-                  onChange={(e) => update('showTags', e.target.checked)}
-                  className="accent-blue-600"
-                />
-                <span>Show Tags</span>
-              </label>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-slate-600 dark:text-slate-300">Excerpt Length</span>
+            <div className={`flex items-center justify-between pt-1 ${draft.showFullContent ? 'opacity-50' : ''}`}>
+              <span className="text-xs text-slate-600 dark:text-slate-300">
+                {draft.showFullContent ? 'Excerpt Length (Full post shown)' : 'Excerpt Length'}
+              </span>
               <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
                 {([2, 3, 4] as const).map((lines) => (
                   <button
                     key={lines}
                     type="button"
+                    disabled={Boolean(draft.showFullContent)}
                     onClick={() => update('excerptLines', lines)}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer ${
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer disabled:cursor-not-allowed ${
                       draft.excerptLines === lines
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
                         : 'text-slate-500'

@@ -38,6 +38,14 @@ import type {
   UserAccount,
   UserGroup,
 } from '../src/types/cms';
+import {
+  DEFAULT_POPUP_PLUGIN_CONFIG,
+  DEFAULT_TICKER_CONFIG,
+  DEFAULT_TOP_TO_PAGE_CONFIG,
+  POPUP_PLUGIN_ID,
+  TICKER_PLUGIN_ID,
+  TOP_TO_PAGE_PLUGIN_ID,
+} from '../src/utils/sitePlugins';
 
 export interface AdminVaultAuth {
   claimed: boolean;
@@ -1361,6 +1369,8 @@ export class FlatFileCmsStore {
       pecrCompliantMode: true,
       zeroCookiesEnforced: true,
       zeroLocalStorageEnforced: true,
+      showTagsAtPostEnd: true,
+      showTagsAtPageEnd: true,
       plyrConfig: {
         version: '3.7.8-vsl',
         controls: ['play', 'progress', 'current-time', 'mute', 'volume', 'captions', 'settings', 'pip', 'fullscreen'],
@@ -1961,6 +1971,36 @@ export class FlatFileCmsStore {
         description: 'Strips third-party beacons, enforces zero cookies & zero localStorage, and injects strict CSP headers.',
         enabled: true,
         config: { strictCsp: true, stripReferrers: true },
+      },
+      {
+        id: POPUP_PLUGIN_ID,
+        name: 'Magnific Popup Manager',
+        version: '1.2.0',
+        author: 'Verselio Studio (Magnific-Popup)',
+        category: 'content',
+        description: 'Multi-popup overlay builder inspired by Magnific-Popup with custom dimensions, positioning, text/HTML/Markdown, CMS media (image/SVG/video/audio), timed or click-to-dismiss redirects, and 10 animations.',
+        enabled: true,
+        config: DEFAULT_POPUP_PLUGIN_CONFIG as unknown as Record<string, unknown>,
+      },
+      {
+        id: TOP_TO_PAGE_PLUGIN_ID,
+        name: 'Top to the Page',
+        version: '1.0.0',
+        author: 'Verselio UI',
+        category: 'content',
+        description: 'Configurable floating picture button that appears only upon reaching the bottom of a page and scrolls back to the top when clicked.',
+        enabled: true,
+        config: DEFAULT_TOP_TO_PAGE_CONFIG as unknown as Record<string, unknown>,
+      },
+      {
+        id: TICKER_PLUGIN_ID,
+        name: 'Ticker',
+        version: '1.0.0',
+        author: 'Verselio Editorial',
+        category: 'content',
+        description: 'Scrolling news ticker banner supporting text and links with configurable font, size, speed, position, and colors.',
+        enabled: true,
+        config: DEFAULT_TICKER_CONFIG as unknown as Record<string, unknown>,
       },
     ];
   }

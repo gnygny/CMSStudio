@@ -613,6 +613,33 @@ export class VerselioClient {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
   }
+
+  public async exportCustomJson(options: unknown, fallbackFilename = 'verselio-export.json'): Promise<void> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+    const { res } = await this.fetchWithRetry(
+      '/api/export/json',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(options),
+      },
+      false
+    );
+    if (!res.ok) throw new ApiError('JSON export failed', res.status);
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="([^"]+)"/);
+    const filename = match ? match[1] : fallbackFilename;
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  }
 }
 
 export const api = new VerselioClient();

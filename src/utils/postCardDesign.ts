@@ -35,6 +35,7 @@ export const DEFAULT_POST_CARD_DESIGN: PostCardDesignConfig = {
   showTags: true,
   showReadingTime: true,
   excerptLines: 3,
+  showFullContent: false,
 };
 
 export interface PostCardPresetDefinition {
@@ -431,6 +432,17 @@ ${imgHover}
 .vsl-card-title a{color:inherit;text-decoration:none}
 .vsl-card-title a:hover{color:var(--accent)}
 .vsl-card-excerpt{margin:0;font-size:.9rem;opacity:.82;display:-webkit-box;-webkit-line-clamp:${cfg.excerptLines};-webkit-box-orient:vertical;overflow:hidden}
+.vsl-card-full-content{margin:4px 0 0;font-size:.9rem;line-height:1.68;opacity:.92}
+.vsl-card-full-content>*:first-child{margin-top:0}
+.vsl-card-full-content>*:last-child{margin-bottom:0}
+.vsl-card-full-content img,.vsl-card-full-content video{max-width:100%;height:auto;border-radius:8px}
+.vsl-card-full-content h1,.vsl-card-full-content h2,.vsl-card-full-content h3,.vsl-card-full-content h4{font-size:1rem;margin:.85em 0 .35em}
+.vsl-card-full-content blockquote{margin:.75em 0;padding-left:12px;border-left:3px solid var(--accent);opacity:.88}
+.vsl-card-full-content pre{overflow:auto;padding:10px;border-radius:6px;background:rgba(15,23,42,.08);font-size:.82rem}
+.vsl-card-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.vsl-tag-chip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:4px;border:1px solid color-mix(in srgb,var(--ink,#0f172a) 18%,transparent);background:color-mix(in srgb,var(--surface,#f8fafc) 82%,transparent);color:inherit;text-decoration:none;font-family:var(--font-mono,monospace);font-size:.73rem;font-weight:600;letter-spacing:.01em;transition:border-color 150ms ease,color 150ms ease,background 150ms ease}
+.vsl-tag-chip:hover{border-color:var(--accent,#2563eb);color:var(--accent,#2563eb)}
+.vsl-post-card.vsl-layout-overlay .vsl-tag-chip{background:rgba(15,23,42,.62);border-color:rgba(255,255,255,.28);color:#f8fafc}
 .vsl-card-footer{margin-top:auto;padding-top:10px;border-top:1px solid rgba(15,23,42,.08);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .vsl-card-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .vsl-card-stars{display:inline-flex;align-items:center;gap:2px}
