@@ -103,14 +103,24 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
     }
     lastTsRef.current = performance.now();
     const tick = (now: number) => {
-      const dt = (now - lastTsRef.current) * speedMult;
-      lastTsRef.current = now;
-      setTimeMs((prev) => {
-        const next = reverse ? prev - dt : prev + dt;
-        if (next >= project.durationMs) return next % project.durationMs;
-        if (next < 0) return project.durationMs + (next % project.durationMs);
-        return next;
-      });
+      // Pause animation work completely while tab is backgrounded
+      if (document.hidden) {
+        lastTsRef.current = now;
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      const rawDt = now - lastTsRef.current;
+      // Pace React timeline updates to ~30fps (~32ms) to save CPU/GPU while keeping motion fluid
+      if (rawDt >= 32) {
+        const clampedDt = Math.min(rawDt, 120) * speedMult;
+        lastTsRef.current = now;
+        setTimeMs((prev) => {
+          const next = reverse ? prev - clampedDt : prev + clampedDt;
+          if (next >= project.durationMs) return next % project.durationMs;
+          if (next < 0) return project.durationMs + (next % project.durationMs);
+          return next;
+        });
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);

@@ -28,6 +28,20 @@
   code, pre, .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+  }
 }
 
 /* Safe-area spacing for iOS/Android notches and gesture bars */
@@ -156,13 +170,14 @@ input[type="range"].verselio-range {
   pointer-events: none;
   background: linear-gradient(125deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 44%, rgba(255, 255, 255, 0) 64%);
   border: 1px solid rgba(255, 255, 255, 0.24);
+  -webkit-backdrop-filter: blur(2.5px) saturate(140%);
+  backdrop-filter: blur(2.5px) saturate(140%);
   opacity: 0;
-  transition: opacity 0.34s ease, backdrop-filter 0.34s ease;
+  transition: opacity 0.3s ease;
 }
 
 .vsl-fx-hover-glassmorphic:hover::after {
   opacity: 1;
-  backdrop-filter: blur(2.5px) saturate(140%);
 }
 
 .vsl-fx-hover-glassmorphic:hover {
@@ -200,6 +215,57 @@ input[type="range"].verselio-range {
 .vsl-fx-frame-circle {
   border-radius: 9999px;
   aspect-ratio: 1 / 1;
+}
+
+/* Natural Earth World Map cartographic palette (Light & Dark modes) */
+:root {
+  --vsl-map-ocean-1: #dff0fc;
+  --vsl-map-ocean-2: #c5e1f7;
+  --vsl-map-sphere-stroke: rgba(71, 85, 105, 0.36);
+  --vsl-map-graticule: rgba(51, 88, 128, 0.14);
+  --vsl-map-equator: rgba(51, 88, 128, 0.28);
+  --vsl-map-land: #f4f1ea;
+  --vsl-map-land-active: #e2e8f0;
+  --vsl-map-border: #b8c5d3;
+  --vsl-map-bubble-stroke: #ffffff;
+  --vsl-map-legend-bg: rgba(255, 255, 255, 0.94);
+}
+
+.dark {
+  --vsl-map-ocean-1: #0c1829;
+  --vsl-map-ocean-2: #08111f;
+  --vsl-map-sphere-stroke: rgba(148, 163, 184, 0.28);
+  --vsl-map-graticule: rgba(148, 163, 184, 0.14);
+  --vsl-map-equator: rgba(148, 163, 184, 0.28);
+  --vsl-map-land: #243347;
+  --vsl-map-land-active: #324661;
+  --vsl-map-border: #0f172a;
+  --vsl-map-bubble-stroke: #0f172a;
+  --vsl-map-legend-bg: rgba(15, 23, 42, 0.90);
+}
+
+.vsl-worldmap-region {
+  transition: filter 0.16s ease, stroke-width 0.16s ease, fill-opacity 0.16s ease;
+  cursor: pointer;
+}
+
+.vsl-worldmap-region:hover {
+  filter: brightness(0.95);
+}
+
+.dark .vsl-worldmap-region:hover {
+  filter: brightness(1.16);
+}
+
+.vsl-worldmap-card {
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.vsl-worldmap-region.has-data:hover,
+.vsl-worldmap-bubble:hover {
+  filter: brightness(1.08);
+  cursor: pointer;
 }
 
 /* Smooth reduced-motion respect */

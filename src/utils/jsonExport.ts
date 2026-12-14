@@ -146,6 +146,11 @@ function extractPlainTextFromBlocks(blocks: ContentBlock[]): string {
         parts.push([item.date, item.title, item.description].filter(Boolean).join(' — '));
       }
     }
+    if (Array.isArray(b.data?.visualTimelineItems)) {
+      for (const item of b.data.visualTimelineItems) {
+        parts.push([item.date, item.title, item.subtitle, item.description].filter(Boolean).join(' — '));
+      }
+    }
   }
   return parts.join('\n\n').trim();
 }
@@ -179,6 +184,8 @@ function sanitizePostEntry(post: PostEntry, opts: JsonExportOptions): Record<str
     categoryIds: post.categoryIds,
     tags: post.tags,
     showTagsAtEnd: post.showTagsAtEnd,
+    showPostNavigation: post.showPostNavigation,
+    captcha: post.captcha,
     authorId: post.authorId,
     blueprintId: post.blueprintId,
     customFields: post.customFields,
@@ -232,6 +239,7 @@ function sanitizePageEntry(page: PageEntry, opts: JsonExportOptions): Record<str
     categoryIds: page.categoryIds,
     tags: page.tags,
     showTagsAtEnd: page.showTagsAtEnd,
+    captcha: page.captcha,
     authorId: page.authorId,
     blueprintId: page.blueprintId,
     customFields: page.customFields,

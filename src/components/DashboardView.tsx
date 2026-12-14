@@ -79,16 +79,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('posts')}
-          className="text-left p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer"
+          className="group text-left p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-blue-500/50 dark:hover:border-blue-500/40 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Posts &amp; Essays</span>
-            <FileText className="w-4 h-4 text-slate-400" />
+            <FileText className="w-4 h-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors" />
           </div>
           <div className="mt-2 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {state.posts.length}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {publishedPosts} published · {scheduledPosts} scheduled
           </div>
         </button>
@@ -96,16 +96,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('pages')}
-          className="text-left p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer"
+          className="group text-left p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-blue-500/50 dark:hover:border-blue-500/40 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Pages &amp; Aliases</span>
-            <Layers className="w-4 h-4 text-slate-400" />
+            <Layers className="w-4 h-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors" />
           </div>
           <div className="mt-2 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {state.pages.length}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {state.aliases.length} preserved URL redirect{state.aliases.length === 1 ? '' : 's'}
           </div>
         </button>
@@ -118,24 +118,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="mt-2 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {formatKb(storage.compressedBytes)}
           </div>
-          <div className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">
+          <div className="mt-1 text-xs text-emerald-700 dark:text-emerald-400 tabular-nums">
             {storage.savingsPercent}% saved via {state.cmsSettings.compressionMethod.toUpperCase()} ({formatKb(storage.rawBytes)} raw)
+          </div>
+          <div
+            className="mt-2.5 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+            title={`Vault uses ${Math.max(4, Math.min(100, Math.round((storage.compressedBytes / Math.max(1, storage.rawBytes)) * 100)))}% of raw size`}
+          >
+            <div
+              className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500"
+              style={{
+                width: `${Math.max(4, Math.min(100, Math.round((storage.compressedBytes / Math.max(1, storage.rawBytes)) * 100)))}%`,
+              }}
+            />
           </div>
         </div>
 
         <button
           type="button"
           onClick={() => onNavigate('tools')}
-          className="text-left p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer"
+          className="group text-left p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-blue-500/50 dark:hover:border-blue-500/40 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>PQ Backups &amp; Views</span>
-            <ShieldCheck className="w-4 h-4 text-slate-400" />
+            <ShieldCheck className="w-4 h-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors" />
           </div>
           <div className="mt-2 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {totalViews.toLocaleString()}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             14-day static views · {state.backups.length}/{state.cmsSettings.maxBackups} encrypted backups
           </div>
         </button>
@@ -166,20 +177,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-slate-200 dark:text-slate-800" vertical={false} />
                 <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: '#0f172a',
-                    border: 'none',
+                    border: '1px solid rgba(148,163,184,0.2)',
                     borderRadius: '8px',
                     color: '#f8fafc',
                     fontSize: '12px',
                   }}
                 />
-                <Area type="monotone" dataKey="views" name="Page Views" stroke="#2563eb" strokeWidth={2} fill="url(#vslViewsGrad)" />
-                <Area type="monotone" dataKey="visitors" name="Unique Reads" stroke="#64748b" strokeWidth={1.5} fill="none" />
+                <Area isAnimationActive={false} type="monotone" dataKey="views" name="Page Views" stroke="#2563eb" strokeWidth={2} fill="url(#vslViewsGrad)" />
+                <Area isAnimationActive={false} type="monotone" dataKey="visitors" name="Unique Reads" stroke="#64748b" strokeWidth={1.5} fill="none" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -243,25 +254,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {state.posts.slice(0, 5).map((post) => (
-              <button
-                key={post.id}
-                type="button"
-                onClick={() => onNavigate('posts', post.id)}
-                className="w-full text-left px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center justify-between gap-4 transition-colors cursor-pointer"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                    {post.title}
+            {state.posts.slice(0, 5).map((post) => {
+              const statusTone =
+                post.status === 'published'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : post.status === 'scheduled'
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-slate-500 dark:text-slate-400';
+              const statusLabel =
+                post.status.charAt(0).toUpperCase() + post.status.slice(1);
+              return (
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => onNavigate('posts', post.id)}
+                  className="w-full text-left px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 flex items-center justify-between gap-4 transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {post.title}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                      <span className={`font-medium ${statusTone}`}>{statusLabel}</span>
+                      {' · '}
+                      {post.monthFolder} · Rev #{post.revisionCounter}
+                      {post.paywall.enabled ? ` · PayPal $${post.paywall.price}` : ''}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {post.status} · {post.monthFolder} · Rev #{post.revisionCounter}
-                    {post.paywall.enabled ? ` · PayPal $${post.paywall.price}` : ''}
-                  </div>
-                </div>
-                <ArrowUpRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </button>
-            ))}
+                  <ArrowUpRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              );
+            })}
           </div>
         </section>
 

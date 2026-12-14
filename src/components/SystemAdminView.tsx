@@ -843,6 +843,152 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
               </p>
             </div>
 
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Continue Reading — Post-to-Post Navigation
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Optional navigation bar at the bottom of each post to jump to previous/next posts or browse by page number.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={siteDraft.postNavigationEnabled !== false}
+                    onChange={(e) =>
+                      setSiteDraft((s) => ({ ...s, postNavigationEnabled: e.target.checked }))
+                    }
+                    className="accent-blue-600"
+                  />
+                  <span>Enable Post Navigation</span>
+                </label>
+              </div>
+
+              {siteDraft.postNavigationEnabled !== false && (
+                <div className="space-y-3 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'arrows',
+                          title: 'Prev / Next Arrows',
+                          desc: 'Directional arrow cards for previous & next posts',
+                        },
+                        {
+                          id: 'numbered',
+                          title: 'Page Numbering',
+                          desc: 'Numbered buttons (1, 2, 3…) to jump to any post',
+                        },
+                        {
+                          id: 'both',
+                          title: 'Arrows + Numbering',
+                          desc: 'Prev/Next cards paired with numbered archive bar',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (siteDraft.postNavigationStyle || 'both') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setSiteDraft((s) => ({ ...s, postNavigationStyle: opt.id }))
+                          }
+                          className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-blue-600 ring-1 ring-blue-600 bg-blue-50/60 dark:bg-blue-950/30'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                            {opt.title}
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            {opt.desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {((siteDraft.postNavigationStyle || 'both') === 'arrows' ||
+                    (siteDraft.postNavigationStyle || 'both') === 'both') && (
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={siteDraft.postNavigationShowTitles !== false}
+                        onChange={(e) =>
+                          setSiteDraft((s) => ({
+                            ...s,
+                            postNavigationShowTitles: e.target.checked,
+                          }))
+                        }
+                        className="accent-blue-600"
+                      />
+                      <span>Show Previous &amp; Next post titles on arrow cards</span>
+                    </label>
+                  )}
+
+                  {/* Miniature live preview */}
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Preview
+                    </div>
+                    {((siteDraft.postNavigationStyle || 'both') === 'arrows' ||
+                      (siteDraft.postNavigationStyle || 'both') === 'both') && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="px-3 py-2 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                          <div className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                            &larr; Previous Post
+                          </div>
+                          {siteDraft.postNavigationShowTitles !== false && (
+                            <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate mt-0.5">
+                              Timber, Concrete &amp; Morning Mist
+                            </div>
+                          )}
+                        </div>
+                        <div className="px-3 py-2 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-right">
+                          <div className="text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                            Next Post &rarr;
+                          </div>
+                          {siteDraft.postNavigationShowTitles !== false && (
+                            <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate mt-0.5">
+                              Post-Quantum Flat-File Security
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {((siteDraft.postNavigationStyle || 'both') === 'numbered' ||
+                      (siteDraft.postNavigationStyle || 'both') === 'both') && (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500">
+                            &larr;
+                          </span>
+                          <span className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300">
+                            1
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-semibold">
+                            2
+                          </span>
+                          <span className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300">
+                            3
+                          </span>
+                          <span className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500">
+                            &rarr;
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-400">Post 2 of 3</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={async () => {

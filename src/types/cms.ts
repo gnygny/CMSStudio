@@ -9,6 +9,7 @@ export type ContentBlockType =
   | 'flex_gallery'
   | 'grid_mosaic'
   | 'timeline'
+  | 'visual_timeline'
   | 'map'
   | 'charts'
   | 'media'
@@ -38,6 +39,26 @@ export interface TimelineItem {
   badge?: string;
 }
 
+export type VisualTimelineLayout =
+  | 'alternating'
+  | 'horizontal-cards'
+  | 'vertical-showcase'
+  | 'compact-roadmap';
+
+export interface VisualTimelineItem {
+  id: string;
+  date: string;
+  title: string;
+  subtitle?: string;
+  description: string;
+  imageUrl?: string;
+  badge?: string;
+  accentColor?: string;
+  highlight?: boolean;
+  linkUrl?: string;
+  linkLabel?: string;
+}
+
 export interface MosaicTile {
   id: string;
   url: string;
@@ -57,7 +78,69 @@ export type ChartBlockType =
   | 'mixed'
   | 'polarArea'
   | 'radar'
-  | 'scatter';
+  | 'scatter'
+  | 'sankey'
+  | 'chord'
+  | 'worldmap';
+
+export interface SankeyLinkItem {
+  id?: string;
+  source: string;
+  target: string;
+  value: number;
+  color?: string;
+}
+
+export interface ChordNodeItem {
+  id?: string;
+  label: string;
+  color?: string;
+}
+
+export interface ChordLinkItem {
+  id?: string;
+  source: number;
+  target: number;
+  value: number;
+}
+
+export type WorldMapDisplayMode =
+  | 'choropleth'
+  | 'bubbles'
+  | 'both'
+  | 'bars'
+  | 'heatmap'
+  | 'ranked';
+
+export type WorldMapScope = 'world' | 'continent' | 'country';
+
+export type WorldMapContinentId =
+  | 'Europe'
+  | 'North America'
+  | 'South America'
+  | 'Asia'
+  | 'Africa'
+  | 'Middle East'
+  | 'Oceania';
+
+export type WorldMapStyleId =
+  | 'classic-atlas'
+  | 'flat-modern'
+  | 'night-radar'
+  | 'vintage-parchment'
+  | 'blueprint-tech'
+  | 'topographic-relief'
+  | 'dotted-matrix'
+  | 'gold-luxury';
+
+export interface WorldMapDatum {
+  id?: string;
+  code: string;
+  name: string;
+  value: number;
+  color?: string;
+  note?: string;
+}
 
 export interface ChartDatasetConfig {
   id: string;
@@ -78,6 +161,21 @@ export interface ChartBlockConfig {
   showGrid: boolean;
   smoothTension: number;
   heightPx: number;
+  // Sankey flow data
+  sankeyLinks?: SankeyLinkItem[];
+  // Chord diagram data
+  chordNodes?: ChordNodeItem[];
+  chordLinks?: ChordLinkItem[];
+  // World Map visualization data
+  worldMapData?: WorldMapDatum[];
+  worldMapMode?: WorldMapDisplayMode;
+  worldMapStyle?: WorldMapStyleId;
+  worldMapScope?: WorldMapScope;
+  worldMapContinent?: WorldMapContinentId;
+  worldMapCountry?: string;
+  worldMapShowStats?: boolean;
+  worldMapScaleColors?: [string, string];
+  worldMapUnit?: string;
 }
 
 export interface GallerySlideItem {
@@ -121,6 +219,13 @@ export interface ContentBlock {
     timelineOrientation?: 'vertical' | 'horizontal';
     timelineScrollable?: boolean;
     timelineMaxHeightPx?: number;
+    // Visual Timeline block
+    visualTimelineTitle?: string;
+    visualTimelineSubtitle?: string;
+    visualTimelineLayout?: VisualTimelineLayout;
+    visualTimelineAccent?: string;
+    visualTimelineShowProgress?: boolean;
+    visualTimelineItems?: VisualTimelineItem[];
     // CSS Grid Mosaic Gallery block
     mosaicTiles?: MosaicTile[];
     mosaicColumns?: 2 | 3 | 4;
@@ -177,6 +282,19 @@ export interface WorkflowHookState {
   lastDeployedAt?: string;
 }
 
+export type CaptchaChallengeMode = 'math' | 'visual-code' | 'slider';
+export type CaptchaDifficulty = 'easy' | 'medium' | 'hard';
+
+export interface EntryCaptchaConfig {
+  enabled: boolean;
+  mode: CaptchaChallengeMode;
+  difficulty: CaptchaDifficulty;
+  title: string;
+  description: string;
+  buttonLabel: string;
+  rememberSession?: boolean;
+}
+
 export interface BaseEntry {
   id: string;
   title: string;
@@ -193,6 +311,7 @@ export interface BaseEntry {
   categoryIds: string[];
   tags: string[];
   showTagsAtEnd?: boolean;
+  captcha?: EntryCaptchaConfig;
   authorId: string;
   blueprintId: string;
   customFields: Record<string, unknown>;
@@ -210,6 +329,7 @@ export interface PostEntry extends BaseEntry {
   type: 'post';
   order?: number;
   featured: boolean;
+  showPostNavigation?: boolean;
   ratingAvg?: number;
   ratingCount?: number;
   starVotes?: Record<string, number>;
@@ -563,25 +683,91 @@ export type ThemeStylePresetId =
   | 'oceanic-folio'
   | 'espresso-journal'
   | 'bauhaus-primary'
-  | 'pastel-atelier';
+  | 'pastel-atelier'
+  | 'parisian-gazette'
+  | 'nordic-linen'
+  | 'oxford-folio'
+  | 'alpine-chronicle'
+  | 'obsidian-gold'
+  | 'velvet-noir'
+  | 'deep-forest-night'
+  | 'titanium-terminal'
+  | 'cobalt-studio'
+  | 'sage-minimal'
+  | 'slate-horizon'
+  | 'sandstone-modern'
+  | 'vermilion-zine'
+  | 'cobalt-poster'
+  | 'sunset-editorial'
+  | 'mint-pop'
+  | 'random-custom';
 
-export type PostCardPresetId =
-  | 'swiss-editorial'
-  | 'studio-3d'
-  | 'parallax-depth-card'
-  | 'brutalist-offset'
-  | 'glass-horizon'
-  | 'gallery-frame'
-  | 'noir-overlay'
+export type PostCardPresetId = string;
+
+export type PostCardCategory =
+  | 'diagonal'
+  | 'flip-flop'
+  | 'circular-shapes'
+  | 'covers-knockout'
+  | 'material-catalog'
+  | 'reflections-3d'
+  | 'editorial'
   | 'custom';
 
 export type PostCardLayout =
   | 'vertical'
   | 'horizontal-left'
   | 'horizontal-right'
+  | 'diagonal-split'
+  | 'diagonal-dark'
   | 'overlay'
-  | 'magazine-framed';
+  | 'numbered-cover'
+  | 'inset-knockout'
+  | 'material-avatar'
+  | 'teaser-thumb'
+  | 'color-panel'
+  | 'mirror-reflect'
+  | 'magazine-framed'
+  | 'circular-showcase'
+  | 'polaroid-print'
+  | 'minimal-editorial';
 
+export type PostCardSize =
+  | 'compact'
+  | 'standard'
+  | 'featured'
+  | 'tall-portrait'
+  | 'wide-banner'
+  | 'mini-square';
+
+export type PostCardImageShape =
+  | 'rect'
+  | 'rounded'
+  | 'circle'
+  | 'arch'
+  | 'squircle'
+  | 'hexagon'
+  | 'diamond'
+  | 'diagonal-left'
+  | 'diagonal-right'
+  | 'blob'
+  | 'pill';
+
+export type PostCardAnimation =
+  | 'none'
+  | 'flip-flop-x'
+  | 'flip-flop-y'
+  | 'lift-hover'
+  | 'float-bob'
+  | 'bounce-pop'
+  | 'slide-reveal'
+  | 'glow-pulse'
+  | 'swing-tilt'
+  | 'zoom-card'
+  | 'curtain-wipe'
+  | 'mirror-rise';
+
+export type PostCardTitleStyle = 'sans' | 'serif' | 'condensed' | 'mono' | 'knockout';
 export type PostCardBorderRadius = 'square' | 'subtle' | 'rounded' | 'soft' | 'pill-top';
 export type PostCardBorderWidth = 'none' | 'thin' | 'medium' | 'thick';
 export type PostCardSurfaceStyle = 'paper' | 'tinted' | 'glass' | 'dark-contrast' | 'outlined';
@@ -612,6 +798,20 @@ export type PostCardSeparatorStyle =
 export interface PostCardDesignConfig {
   preset: PostCardPresetId;
   layout: PostCardLayout;
+  size?: PostCardSize;
+  imageShape?: PostCardImageShape;
+  imageRing?: boolean;
+  animation?: PostCardAnimation;
+  flipTrigger?: 'hover' | 'click';
+  useCustomColors?: boolean;
+  bgColor?: string;
+  bgGradientTo?: string;
+  textColor?: string;
+  accentColor?: string;
+  borderColor?: string;
+  titleStyle?: PostCardTitleStyle;
+  titleAlign?: 'left' | 'center';
+  paddingScale?: 'tight' | 'normal' | 'generous';
   borderRadius: PostCardBorderRadius;
   borderWidth: PostCardBorderWidth;
   surfaceStyle: PostCardSurfaceStyle;
@@ -633,6 +833,17 @@ export interface PostCardDesignConfig {
   showReadingTime: boolean;
   showFullContent?: boolean;
   excerptLines: 2 | 3 | 4;
+}
+
+export interface PostCardTemplate {
+  id: string;
+  name: string;
+  category: PostCardCategory;
+  summary: string;
+  builtIn?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  config: PostCardDesignConfig;
 }
 
 export type GeneratedSiteColorMode = 'light' | 'dark' | 'system';
@@ -859,6 +1070,9 @@ export interface SiteSettings {
   zeroLocalStorageEnforced: boolean;
   showTagsAtPostEnd?: boolean;
   showTagsAtPageEnd?: boolean;
+  postNavigationEnabled?: boolean;
+  postNavigationStyle?: 'arrows' | 'numbered' | 'both';
+  postNavigationShowTitles?: boolean;
   plyrConfig: {
     version: string;
     controls: string[];
@@ -1009,6 +1223,7 @@ export interface CmsStateBundle {
   paymentGateways: PaymentGatewaysConfig;
   orders: StoreOrder[];
   themes: ThemeConfig[];
+  postCardTemplates?: PostCardTemplate[];
   animations: AnimationProject[];
   plugins: PluginItem[];
   groups: UserGroup[];

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUp,
   ArrowDown,
@@ -13,10 +13,16 @@ import {
   Sparkles,
   Sun,
   Moon,
+  Dices,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, GeneratedSiteColorMode, ThemeBlock, ThemeConfig } from '../types/cms';
-import { resolveThemeColorModes, THEME_STYLE_PRESETS, type ThemeStylePreset } from '../utils/effects';
+import {
+  generateRandomThemeStyle,
+  resolveThemeColorModes,
+  THEME_STYLE_PRESETS,
+  type ThemeStylePreset,
+} from '../utils/effects';
 
 interface ThemeDesignerViewProps {
   state: CmsStateBundle;
@@ -28,9 +34,24 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const [draft, setDraft] = useState<ThemeConfig>(initial);
   const [previewMode, setPreviewMode] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
-  const [previewColorScheme, setPreviewColorScheme] = useState<'light' | 'dark'>('light');
+  const [previewColorScheme, setPreviewColorScheme] = useState<'light' | 'dark'>(() =>
+    resolveThemeColorModes(initial).colorModeDefault === 'dark' ? 'dark' : 'light'
+  );
   const [presetCategory, setPresetCategory] = useState<'All' | 'Editorial' | 'Dark' | 'Modern' | 'Creative'>('All');
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!state.themes.some((t) => t.id === draft.id)) {
+      const fallback =
+        state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
+      if (fallback) {
+        setDraft(fallback);
+        setPreviewColorScheme(
+          resolveThemeColorModes(fallback).colorModeDefault === 'dark' ? 'dark' : 'light'
+        );
+      }
+    }
+  }, [state.themes, state.cmsSettings.activeThemeId, draft.id]);
 
   const flash = (msg: string) => {
     setNotice(msg);
@@ -39,7 +60,12 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
 
   const loadTheme = (id: string) => {
     const found = state.themes.find((t) => t.id === id);
-    if (found) setDraft(found);
+    if (found) {
+      setDraft(found);
+      setPreviewColorScheme(
+        resolveThemeColorModes(found).colorModeDefault === 'dark' ? 'dark' : 'light'
+      );
+    }
   };
 
   const applyStylePreset = (preset: ThemeStylePreset) => {
@@ -61,6 +87,17 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
     });
     setPreviewColorScheme(preset.category === 'Dark' ? 'dark' : 'light');
     flash(`Applied "${preset.name}" style tokens. Save theme to persist.`);
+  };
+
+  const applyRandomStyle = () => {
+    const generated = generateRandomThemeStyle();
+    setDraft((prev) => ({
+      ...prev,
+      ...generated.tokens,
+      allowThemeToggle: prev.allowThemeToggle !== false,
+    }));
+    setPreviewColorScheme(generated.isDark ? 'dark' : 'light');
+    flash(`Generated random style (${generated.label}). Save theme to persist.`);
   };
 
   const saveTheme = async (asNew = false) => {
@@ -295,7 +332,7 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
               Design Style Presets ({THEME_STYLE_PRESETS.length})
             </h2>
           </div>
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             {(['All', 'Editorial', 'Dark', 'Modern', 'Creative'] as const).map((cat) => (
               <button
                 key={cat}
@@ -310,6 +347,15 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
                 {cat}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={applyRandomStyle}
+              title="Generate a random cohesive theme style"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border border-blue-600/30 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Dices className="w-3.5 h-3.5" />
+              <span>Random Style</span>
+            </button>
           </div>
         </div>
 

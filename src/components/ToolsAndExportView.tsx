@@ -148,7 +148,7 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
             Static Export, WordPress Import &amp; PQ Backups
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Universal ZIP for Apache, Nginx, Caddy &amp; IIS · Multi-format export (ZIP, EPUB, JSON, HTML, TXT, RSS) · Encrypted backups
+            Universal ZIP for Apache, Nginx, Caddy, IIS, Vercel, Netlify, Cloudflare &amp; GitHub Pages · Multi-format export · Encrypted backups
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap lg:flex-nowrap shrink-0">
@@ -219,7 +219,7 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
             {
               format: 'zip' as const,
               title: 'Universal Static Website (.ZIP)',
-              desc: 'Pre-built HTML5, CSS, images, 404.html, rss.xml, sitemap.xml, search-index.json + Apache, Nginx, Caddy & IIS configs.',
+              desc: 'Minified HTML5, CSS, JS, images, 404.html, rss.xml, sitemap.xml, search-index.json + Apache, Nginx, Caddy, IIS, Vercel, Netlify, Cloudflare & GitHub Pages configs.',
               file: 'verselio-static-site.zip',
               primary: true,
             },

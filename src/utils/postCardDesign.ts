@@ -1,10 +1,14 @@
 import type {
+  PostCardAnimation,
   PostCardBorderRadius,
   PostCardBorderWidth,
   PostCardDesignConfig,
+  PostCardImageShape,
   PostCardPresetId,
   PostCardShadowDepth,
   PostCardShadowOrientation,
+  PostCardSize,
+  PostCardTitleStyle,
   PostEntry,
   ThemeConfig,
 } from '../types/cms';
@@ -15,6 +19,7 @@ const MAX_VOTERS_PER_POST = 2000;
 export const DEFAULT_POST_CARD_DESIGN: PostCardDesignConfig = {
   preset: 'swiss-editorial',
   layout: 'vertical',
+  size: 'standard',
   borderRadius: 'rounded',
   borderWidth: 'thin',
   surfaceStyle: 'paper',
@@ -24,7 +29,15 @@ export const DEFAULT_POST_CARD_DESIGN: PostCardDesignConfig = {
   shadowOrientation: 'bottom',
   shadowTint: 'neutral',
   imageAspect: '16/9',
+  imageShape: 'rect',
+  imageRing: false,
   imageHover: 'zoom',
+  animation: 'none',
+  flipTrigger: 'hover',
+  useCustomColors: false,
+  titleStyle: 'sans',
+  titleAlign: 'left',
+  paddingScale: 'normal',
   separatorStyle: 'hairline',
   accentOrnament: 'none',
   showStarVoting: true,
@@ -207,6 +220,226 @@ export function normalizePostCardDesign(cfg?: Partial<PostCardDesignConfig>): Po
   };
 }
 
+export function isFlipFlopAnimation(animation?: PostCardAnimation): boolean {
+  return animation === 'flip-flop-x' || animation === 'flip-flop-y';
+}
+
+export function getImageShapeStyle(shape?: PostCardImageShape): {
+  borderRadius?: string;
+  clipPath?: string;
+  isShapedInset?: boolean;
+  isSquareFrame?: boolean;
+} {
+  switch (shape) {
+    case 'rounded':
+      return { borderRadius: '14px' };
+    case 'circle':
+      return { borderRadius: '9999px', isShapedInset: true, isSquareFrame: true };
+    case 'arch':
+      return { borderRadius: '9999px 9999px 10px 10px', isShapedInset: true };
+    case 'squircle':
+      return { borderRadius: '28% 28% 28% 28% / 28% 28% 28% 28%', isShapedInset: true, isSquareFrame: true };
+    case 'hexagon':
+      return {
+        clipPath: 'polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%)',
+        isShapedInset: true,
+        isSquareFrame: true,
+      };
+    case 'diamond':
+      return {
+        clipPath: 'polygon(50% 2%, 98% 50%, 50% 98%, 2% 50%)',
+        isShapedInset: true,
+        isSquareFrame: true,
+      };
+    case 'diagonal-left':
+      return { clipPath: 'polygon(0 0, 100% 0, 86% 100%, 0% 100%)' };
+    case 'diagonal-right':
+      return { clipPath: 'polygon(14% 0, 100% 0, 100% 100%, 0% 100%)' };
+    case 'blob':
+      return {
+        borderRadius: '60% 40% 58% 42% / 44% 58% 42% 56%',
+        isShapedInset: true,
+        isSquareFrame: true,
+      };
+    case 'pill':
+      return { borderRadius: '9999px', isShapedInset: true };
+    case 'rect':
+    default:
+      return {};
+  }
+}
+
+export function getTitleFontStyle(titleStyle?: PostCardTitleStyle): {
+  fontFamily: string;
+  textTransform?: 'uppercase';
+  letterSpacing?: string;
+  fontWeight?: number;
+} {
+  switch (titleStyle) {
+    case 'serif':
+      return {
+        fontFamily: 'Georgia, "Times New Roman", serif',
+        letterSpacing: '-0.01em',
+        fontWeight: 700,
+      };
+    case 'condensed':
+      return {
+        fontFamily: '"Arial Narrow", "Impact", "Oswald", system-ui, sans-serif',
+        textTransform: 'uppercase',
+        letterSpacing: '0.03em',
+        fontWeight: 800,
+      };
+    case 'mono':
+      return {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+        letterSpacing: '-0.02em',
+        fontWeight: 700,
+      };
+    case 'knockout':
+      return {
+        fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        textTransform: 'uppercase',
+        letterSpacing: '0.1em',
+        fontWeight: 900,
+      };
+    case 'sans':
+    default:
+      return {
+        fontFamily: 'inherit',
+        letterSpacing: '-0.02em',
+        fontWeight: 700,
+      };
+  }
+}
+
+export function getCardSizeConfig(size?: PostCardSize, layout?: PostCardDesignConfig['layout']): {
+  gridMinWidth: string;
+  minHeight?: string;
+} {
+  if (
+    layout === 'horizontal-left' ||
+    layout === 'horizontal-right' ||
+    layout === 'diagonal-split' ||
+    layout === 'diagonal-dark' ||
+    layout === 'inset-knockout'
+  ) {
+    return {
+      gridMinWidth: size === 'wide-banner' ? '520px' : '460px',
+      minHeight: layout === 'inset-knockout' ? '300px' : '240px',
+    };
+  }
+  switch (size) {
+    case 'compact':
+      return { gridMinWidth: '250px' };
+    case 'mini-square':
+      return { gridMinWidth: '235px' };
+    case 'featured':
+      return { gridMinWidth: '350px', minHeight: '360px' };
+    case 'tall-portrait':
+      return { gridMinWidth: '275px', minHeight: '420px' };
+    case 'wide-banner':
+      return { gridMinWidth: '460px' };
+    case 'standard':
+    default:
+      return { gridMinWidth: '300px' };
+  }
+}
+
+export function getCardPaddingPx(paddingScale?: PostCardDesignConfig['paddingScale']): number {
+  switch (paddingScale) {
+    case 'tight':
+      return 14;
+    case 'generous':
+      return 26;
+    case 'normal':
+    default:
+      return 20;
+  }
+}
+
+export function resolveCardColors(
+  cfg: PostCardDesignConfig,
+  theme?: ThemeConfig
+): {
+  bg: string;
+  bgCss: string;
+  fg: string;
+  accent: string;
+  border: string;
+  isDarkSurface: boolean;
+} {
+  const themeAccent = sanitizeCssColor(theme?.accentColor, '#2563eb');
+  const themeInk = sanitizeCssColor(theme?.inkColor, '#0f172a');
+  const themeCanvas = sanitizeCssColor(theme?.canvasColor, '#ffffff');
+  const themeSurface = sanitizeCssColor(theme?.surfaceColor, '#f8fafc');
+
+  const isOverlayLike =
+    cfg.layout === 'overlay' ||
+    cfg.layout === 'numbered-cover' ||
+    cfg.layout === 'mirror-reflect' ||
+    cfg.layout === 'diagonal-dark';
+
+  const accent = cfg.useCustomColors && cfg.accentColor
+    ? sanitizeCssColor(cfg.accentColor, themeAccent)
+    : themeAccent;
+
+  const baseBg = cfg.useCustomColors && cfg.bgColor
+    ? sanitizeCssColor(cfg.bgColor, themeCanvas)
+    : cfg.surfaceStyle === 'dark-contrast' || isOverlayLike
+      ? '#0f172a'
+      : cfg.surfaceStyle === 'tinted'
+        ? themeSurface
+        : cfg.surfaceStyle === 'glass'
+          ? 'rgba(255, 255, 255, 0.78)'
+          : themeCanvas;
+
+  const gradTo = cfg.useCustomColors && cfg.bgGradientTo
+    ? sanitizeCssColor(cfg.bgGradientTo, '')
+    : '';
+
+  const bgCss = gradTo ? `linear-gradient(135deg, ${baseBg}, ${gradTo})` : baseBg;
+
+  const isDarkSurface = Boolean(
+    cfg.surfaceStyle === 'dark-contrast' ||
+      isOverlayLike ||
+      cfg.layout === 'color-panel' ||
+      (cfg.useCustomColors && isHexDark(baseBg))
+  );
+
+  const fg = cfg.useCustomColors && cfg.textColor
+    ? sanitizeCssColor(cfg.textColor, isDarkSurface ? '#f8fafc' : themeInk)
+    : isDarkSurface
+      ? '#f8fafc'
+      : themeInk;
+
+  const border = cfg.useCustomColors && cfg.borderColor
+    ? sanitizeCssColor(cfg.borderColor, isDarkSurface ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)')
+    : cfg.surfaceStyle === 'outlined' || cfg.borderWidth === 'thick'
+      ? themeInk
+      : isDarkSurface
+        ? 'rgba(255,255,255,0.16)'
+        : 'rgba(15,23,42,0.14)';
+
+  return { bg: baseBg, bgCss, fg, accent, border, isDarkSurface };
+}
+
+function isHexDark(color: string): boolean {
+  const clean = color.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return false;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance < 0.48;
+}
+
 export function sortPostsByOrder(posts: PostEntry[]): PostEntry[] {
   return [...posts]
     .map((p, idx) => ({ p, idx }))
@@ -350,28 +583,41 @@ export function getImageAspectCss(aspect: PostCardDesignConfig['imageAspect']): 
 
 export function buildPostCardCss(theme?: ThemeConfig): string {
   const cfg = normalizePostCardDesign(theme?.postCardDesign);
-  const accent = sanitizeCssColor(theme?.accentColor, '#2563eb');
+  const resolved = resolveCardColors(cfg, theme);
+  const accent = resolved.accent;
   const ink = sanitizeCssColor(theme?.inkColor, '#0f172a');
   const radius = getCardRadiusCss(cfg.borderRadius);
   const bw = getCardBorderWidthPx(cfg.borderWidth);
-  const borderColor =
-    cfg.surfaceStyle === 'outlined' || cfg.borderWidth === 'thick'
-      ? 'var(--ink)'
-      : cfg.surfaceStyle === 'dark-contrast'
-        ? 'rgba(255,255,255,0.14)'
-        : 'color-mix(in srgb,var(--ink) 14%,transparent)';
   const shadow = getCardShadowCss(cfg.shadowDepth, cfg.shadowOrientation, cfg.shadowTint, accent, ink);
   const aspect = getImageAspectCss(cfg.imageAspect);
+  const padPx = getCardPaddingPx(cfg.paddingScale);
+  const sizeCfg = getCardSizeConfig(cfg.size, cfg.layout);
+  const shapeInfo = getImageShapeStyle(cfg.imageShape);
+  const titleFont = getTitleFontStyle(cfg.titleStyle);
 
-  const bg =
-    cfg.surfaceStyle === 'dark-contrast'
+  const bgValue = cfg.useCustomColors
+    ? resolved.bgCss
+    : cfg.surfaceStyle === 'dark-contrast' || cfg.layout === 'diagonal-dark' || cfg.layout === 'mirror-reflect'
       ? '#0f172a'
       : cfg.surfaceStyle === 'tinted'
         ? 'var(--surface)'
         : cfg.surfaceStyle === 'glass'
           ? 'rgba(255,255,255,0.74)'
           : 'var(--canvas)';
-  const fg = cfg.surfaceStyle === 'dark-contrast' ? '#f8fafc' : 'var(--ink)';
+
+  const fgValue = cfg.useCustomColors
+    ? resolved.fg
+    : resolved.isDarkSurface
+      ? '#f8fafc'
+      : 'var(--ink)';
+
+  const borderColorValue = cfg.useCustomColors
+    ? resolved.border
+    : cfg.surfaceStyle === 'outlined' || cfg.borderWidth === 'thick'
+      ? 'var(--ink)'
+      : resolved.isDarkSurface
+        ? 'rgba(255,255,255,0.14)'
+        : 'color-mix(in srgb,var(--ink) 14%,transparent)';
 
   const tiltHover =
     cfg.effect3d === 'isometric-lift'
@@ -393,57 +639,138 @@ export function buildPostCardCss(theme?: ThemeConfig): string {
           ? '.vsl-post-card .vsl-card-media img{transform:scale(1.08) translateX(-2%)}.vsl-post-card:hover .vsl-card-media img{transform:scale(1.08) translateX(2%)}'
           : '';
 
-  const gridCols =
-    cfg.layout === 'horizontal-left' || cfg.layout === 'horizontal-right'
-      ? 'grid-template-columns:repeat(auto-fill,minmax(min(480px,100%),1fr))'
-      : 'grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))';
+  const animCss = (() => {
+    switch (cfg.animation) {
+      case 'lift-hover':
+        return '.vsl-post-card:hover{transform:translateY(-8px);box-shadow:0 24px 44px -14px rgba(15,23,42,.32)}';
+      case 'float-bob':
+        return '@keyframes vsl-card-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}.vsl-post-card{animation:vsl-card-bob 4.2s ease-in-out infinite}.vsl-post-card:hover{animation-play-state:paused;transform:translateY(-9px)}';
+      case 'bounce-pop':
+        return '.vsl-post-card:hover{transform:translateY(-6px) scale(1.028);transition-timing-function:cubic-bezier(0.34,1.56,0.64,1)}';
+      case 'slide-reveal':
+        return '.vsl-post-card .vsl-card-body{transition:transform 300ms ease}.vsl-post-card:hover .vsl-card-body{transform:translateY(-4px)}';
+      case 'glow-pulse':
+        return `@keyframes vsl-card-glow{0%,100%{box-shadow:${shadow}}50%{box-shadow:0 0 0 3px ${hexToRgba(accent, 0.35)},0 18px 36px -10px ${hexToRgba(accent, 0.45)}}}.vsl-post-card:hover{animation:vsl-card-glow 1.8s ease-in-out infinite}`;
+      case 'swing-tilt':
+        return '.vsl-post-card:hover{transform:rotate(-1.6deg) translateY(-5px)}';
+      case 'zoom-card':
+        return '.vsl-post-card:hover{transform:scale(1.03)}';
+      case 'curtain-wipe':
+        return '.vsl-post-card::after{content:"";position:absolute;inset:0;background:linear-gradient(120deg,transparent 30%,rgba(255,255,255,.16) 50%,transparent 70%);transform:translateX(-110%);transition:transform 620ms ease;pointer-events:none;z-index:6}.vsl-post-card:hover::after{transform:translateX(110%)}';
+      case 'mirror-rise':
+        return '.vsl-post-card:hover{transform:translateY(-12px) scale(1.015)}';
+      default:
+        return '';
+    }
+  })();
+
+  const shapeMediaCss = [
+    shapeInfo.borderRadius ? `border-radius:${shapeInfo.borderRadius}` : '',
+    shapeInfo.clipPath ? `clip-path:${shapeInfo.clipPath}` : '',
+  ]
+    .filter(Boolean)
+    .join(';');
+
+  const flipRotateAxis = cfg.animation === 'flip-flop-x' ? 'rotateX(180deg)' : 'rotateY(180deg)';
+  const flipHoverRule =
+    cfg.flipTrigger === 'click'
+      ? `.vsl-flip-card.vsl-flipped .vsl-flip-inner{transform:${flipRotateAxis}}`
+      : `.vsl-flip-card:hover .vsl-flip-inner,.vsl-flip-card:focus-within .vsl-flip-inner,.vsl-flip-card.vsl-flipped .vsl-flip-inner{transform:${flipRotateAxis}}`;
+
+  const gridCols = `grid-template-columns:repeat(auto-fill,minmax(min(${sizeCfg.gridMinWidth},100%),1fr))`;
 
   return `
-.vsl-posts-grid{display:grid;${gridCols};gap:26px;perspective:1100px}
-.vsl-post-card{position:relative;display:flex;flex-direction:column;border-radius:${radius};border:${bw}px solid ${borderColor};background:${bg};color:${fg};box-shadow:${shadow};overflow:hidden;transform-style:preserve-3d;transition:transform 260ms cubic-bezier(0.16,1,0.3,1),box-shadow 260ms ease;${cfg.surfaceStyle === 'glass' ? 'backdrop-filter:blur(14px);' : ''}}
+.vsl-posts-grid{display:grid;${gridCols};gap:28px;perspective:1200px}
+.vsl-post-card{position:relative;display:flex;flex-direction:column;border-radius:${radius};border:${bw}px solid ${borderColorValue};background:${bgValue};color:${fgValue};box-shadow:${shadow};overflow:hidden;transform-style:preserve-3d;transition:transform 320ms cubic-bezier(0.16,1,0.3,1),box-shadow 280ms ease;${cfg.surfaceStyle === 'glass' ? 'backdrop-filter:blur(14px);' : ''}${sizeCfg.minHeight ? `min-height:${sizeCfg.minHeight};` : ''}--vsl-card-accent:${accent}}
 ${tiltHover}
-.vsl-post-card.vsl-layout-horizontal-left{flex-direction:row}
-.vsl-post-card.vsl-layout-horizontal-right{flex-direction:row-reverse}
-.vsl-post-card.vsl-layout-horizontal-left .vsl-card-media,.vsl-post-card.vsl-layout-horizontal-right .vsl-card-media{width:44%;min-width:180px;flex-shrink:0}
+${animCss}
+/* 3D Flip-Flop Cards */
+.vsl-flip-card{perspective:1200px;min-height:${sizeCfg.minHeight || '420px'};background:transparent;border:none;box-shadow:none;overflow:visible}
+.vsl-flip-inner{position:relative;width:100%;height:100%;min-height:${sizeCfg.minHeight || '420px'};transform-style:preserve-3d;transition:transform 680ms cubic-bezier(0.22,1,0.36,1)}
+${flipHoverRule}
+.vsl-flip-front,.vsl-flip-back{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:${radius};border:${bw}px solid ${borderColorValue};background:${bgValue};color:${fgValue};box-shadow:${shadow};overflow:hidden;display:flex;flex-direction:column}
+.vsl-flip-back{transform:${flipRotateAxis};justify-content:space-between;padding:${padPx}px}
+.vsl-flip-toggle-btn{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 24%,transparent);background:transparent;color:inherit;font:inherit;font-size:.74rem;font-weight:600;cursor:pointer}
+.vsl-flip-toggle-btn:hover{border-color:var(--vsl-card-accent);color:var(--vsl-card-accent)}
+/* Horizontal & Diagonal Splits */
+.vsl-post-card.vsl-layout-horizontal-left,.vsl-post-card.vsl-layout-diagonal-split,.vsl-post-card.vsl-layout-diagonal-dark{flex-direction:row}
+.vsl-post-card.vsl-layout-horizontal-right,.vsl-post-card.vsl-alt-reverse{flex-direction:row-reverse}
+.vsl-post-card.vsl-layout-horizontal-left .vsl-card-media,.vsl-post-card.vsl-layout-horizontal-right .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-split .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-dark .vsl-card-media{width:44%;min-width:190px;flex-shrink:0}
+.vsl-post-card.vsl-layout-diagonal-split .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-dark .vsl-card-media{clip-path:polygon(0 0,100% 0,86% 100%,0 100%)}
+.vsl-post-card.vsl-layout-diagonal-split.vsl-alt-reverse .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-dark.vsl-alt-reverse .vsl-card-media{clip-path:polygon(14% 0,100% 0,100% 100%,0 100%)}
+.vsl-post-card.vsl-layout-diagonal-split .vsl-card-media img,.vsl-post-card.vsl-layout-diagonal-dark .vsl-card-media img{height:100%;aspect-ratio:auto}
+.vsl-card-accent-bar-inline{width:40px;height:4px;border-radius:2px;background:var(--vsl-card-accent);margin:2px 0 4px}
+/* Numbered Editorial Cover */
+.vsl-numbered-wrap{display:flex;flex-direction:column;gap:8px}
+.vsl-numbered-index{font-size:2.1rem;font-weight:700;line-height:1;letter-spacing:-0.04em;opacity:.88;font-variant-numeric:tabular-nums;padding-left:4px}
+.vsl-post-card.vsl-layout-numbered-cover,.vsl-post-card.vsl-layout-overlay{min-height:340px;justify-content:flex-end}
+.vsl-post-card.vsl-layout-numbered-cover .vsl-card-media,.vsl-post-card.vsl-layout-overlay .vsl-card-media{position:absolute;inset:0;z-index:0}
+.vsl-post-card.vsl-layout-numbered-cover .vsl-card-media img,.vsl-post-card.vsl-layout-overlay .vsl-card-media img{height:100%;aspect-ratio:auto}
+.vsl-post-card.vsl-layout-numbered-cover .vsl-card-media::after,.vsl-post-card.vsl-layout-overlay .vsl-card-media::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(9,13,20,.92) 0%,rgba(9,13,20,.5) 55%,rgba(9,13,20,.14) 100%)}
+.vsl-post-card.vsl-layout-numbered-cover .vsl-card-body,.vsl-post-card.vsl-layout-overlay .vsl-card-body{position:relative;z-index:2;color:#f8fafc}
+/* Inset Knockout Panel */
+.vsl-post-card.vsl-layout-inset-knockout{min-height:310px;padding:18px;justify-content:flex-start;align-items:stretch}
+.vsl-post-card.vsl-layout-inset-knockout .vsl-card-media{position:absolute;inset:0;z-index:0}
+.vsl-post-card.vsl-layout-inset-knockout .vsl-card-media img{height:100%;aspect-ratio:auto}
+.vsl-post-card.vsl-layout-inset-knockout .vsl-knockout-panel{position:relative;z-index:2;width:54%;min-width:210px;background:#ffffff;color:#0f172a;padding:22px 20px;display:flex;flex-direction:column;gap:12px;border-radius:4px;box-shadow:0 16px 32px -12px rgba(15,23,42,.35)}
+.vsl-knockout-title{margin:0;font-size:1.55rem;line-height:1.12;font-weight:900;text-transform:uppercase;letter-spacing:.09em;background-size:cover;background-position:center;-webkit-background-clip:text;background-clip:text;color:transparent}
+/* Material Avatar & Teaser Thumb & Color Panel */
+.vsl-material-head{display:flex;align-items:center;gap:10px;padding:14px ${padPx}px 10px}
+.vsl-material-avatar{width:36px;height:36px;border-radius:9999px;background:var(--vsl-card-accent);color:#fff;font-weight:700;font-size:.82rem;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.vsl-teaser-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:${padPx}px ${padPx}px 8px}
+.vsl-teaser-thumb{width:88px;height:88px;flex-shrink:0;border-radius:8px;overflow:hidden}
+.vsl-teaser-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.vsl-post-card.vsl-layout-color-panel .vsl-card-body{background:var(--vsl-card-accent);color:#ffffff}
+/* Mirror Reflect */
+.vsl-mirror-wrap{display:flex;flex-direction:column;padding-bottom:36px}
+.vsl-post-card.vsl-layout-mirror-reflect{min-height:360px;justify-content:flex-end;overflow:hidden}
+.vsl-post-card.vsl-layout-mirror-reflect .vsl-card-media{position:absolute;inset:0;z-index:0}
+.vsl-post-card.vsl-layout-mirror-reflect .vsl-card-media img{height:100%;aspect-ratio:auto}
+.vsl-post-card.vsl-layout-mirror-reflect .vsl-card-media::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(2,6,23,.88) 0%,rgba(2,6,23,.18) 52%,transparent 100%)}
+.vsl-post-card.vsl-layout-mirror-reflect .vsl-card-body{position:relative;z-index:2;color:#f8fafc}
+.vsl-mirror-reflection{height:58px;margin-top:4px;border-radius:${radius};background-size:cover;background-position:bottom center;transform:scaleY(-1);opacity:.38;filter:blur(1px);mask-image:linear-gradient(to bottom,rgba(0,0,0,.75),transparent);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,.75),transparent);pointer-events:none}
+/* Circular Showcase & Polaroid & Magazine Framed */
+.vsl-post-card.vsl-layout-circular-showcase{align-items:center;text-align:center;padding-top:24px}
+.vsl-post-card.vsl-layout-circular-showcase .vsl-card-media{width:148px;height:148px;flex-shrink:0;margin:0 auto;border-radius:9999px;${cfg.imageRing ? `box-shadow:0 0 0 4px ${accent},0 0 0 7px ${hexToRgba(accent, 0.22)};` : ''}}
+.vsl-post-card.vsl-layout-circular-showcase .vsl-card-media img{width:100%;height:100%;aspect-ratio:1/1}
+.vsl-post-card.vsl-layout-polaroid-print{padding:14px 14px 20px;background:#ffffff;color:#0f172a}
+.vsl-post-card.vsl-layout-polaroid-print .vsl-card-body{padding:14px 6px 4px}
 .vsl-post-card.vsl-layout-magazine-framed .vsl-card-media{padding:14px 14px 0}
 .vsl-post-card.vsl-layout-magazine-framed .vsl-card-media img{border-radius:calc(${radius === '0px' ? '0px' : '10px'})}
-.vsl-post-card.vsl-layout-overlay{min-height:340px;justify-content:flex-end}
-.vsl-post-card.vsl-layout-overlay .vsl-card-media{position:absolute;inset:0;z-index:0}
-.vsl-post-card.vsl-layout-overlay .vsl-card-media img{height:100%;aspect-ratio:auto}
-.vsl-post-card.vsl-layout-overlay .vsl-card-media::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(9,13,20,.92) 0%,rgba(9,13,20,.48) 55%,rgba(9,13,20,.14) 100%)}
-.vsl-post-card.vsl-layout-overlay .vsl-card-body{position:relative;z-index:2;color:#f8fafc}
-.vsl-card-media{position:relative;overflow:hidden;display:block}
-.vsl-card-media img{width:100%;aspect-ratio:${aspect};object-fit:cover;display:block;transition:transform 420ms cubic-bezier(0.16,1,0.3,1),filter 420ms ease}
+/* Shaped Image Frame (Circle, Arch, Hexagon, Diamond, Blob, Squircle, Pill) */
+${shapeInfo.isShapedInset ? `.vsl-post-card:not(.vsl-layout-overlay):not(.vsl-layout-numbered-cover):not(.vsl-layout-inset-knockout):not(.vsl-layout-mirror-reflect) .vsl-card-media{margin:18px auto 4px;flex-shrink:0;${shapeInfo.isSquareFrame ? 'width:148px;height:148px;' : 'width:86%;'}${shapeMediaCss};${cfg.imageRing ? `box-shadow:0 0 0 3px ${accent};` : ''}}` : shapeMediaCss ? `.vsl-post-card:not(.vsl-layout-overlay):not(.vsl-layout-numbered-cover):not(.vsl-layout-inset-knockout):not(.vsl-layout-mirror-reflect):not(.vsl-layout-diagonal-split):not(.vsl-layout-diagonal-dark) .vsl-card-media{${shapeMediaCss}}` : ''}
+.vsl-card-media{position:relative;overflow:hidden;display:block;flex-shrink:0}
+.vsl-card-media img{width:100%;aspect-ratio:${shapeInfo.isSquareFrame ? '1 / 1' : aspect};object-fit:cover;display:block;transition:transform 420ms cubic-bezier(0.16,1,0.3,1),filter 420ms ease}
 ${imgHover}
 .vsl-card-glare{position:absolute;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity 240ms ease;border-radius:inherit;background:radial-gradient(circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.26),transparent 62%)}
 .vsl-post-card:hover .vsl-card-glare{opacity:1}
-.vsl-card-ornament-top{height:4px;width:100%;background:var(--accent)}
-.vsl-card-ornament-bottom{height:4px;width:100%;background:var(--accent);margin-top:auto}
+.vsl-card-ornament-top{height:4px;width:100%;background:var(--vsl-card-accent)}
+.vsl-card-ornament-bottom{height:4px;width:100%;background:var(--vsl-card-accent);margin-top:auto}
 .vsl-card-index{position:absolute;top:12px;left:12px;z-index:5;background:rgba(15,23,42,.82);color:#fff;font-family:monospace;font-size:.72rem;font-weight:700;padding:3px 8px;border-radius:4px}
 .vsl-card-sep{width:100%;display:block;flex-shrink:0}
 .vsl-card-sep-hairline{height:1px;background:rgba(15,23,42,.12)}
-.vsl-card-sep-accent-bar{height:3px;background:var(--accent)}
+.vsl-card-sep-accent-bar{height:3px;background:var(--vsl-card-accent)}
 .vsl-card-sep-dashed{height:0;border-top:2px dashed rgba(15,23,42,.2)}
 .vsl-card-sep-double-rule{height:6px;border-top:1px solid currentColor;border-bottom:2px solid currentColor;opacity:.22}
-.vsl-card-sep-gradient-fade{height:3px;background:linear-gradient(90deg,var(--accent),transparent)}
-.vsl-card-sep-notched-wave{height:10px;background:radial-gradient(circle at 8px 0,transparent 5px,var(--accent) 5.5px,transparent 6.5px) repeat-x;background-size:16px 10px;opacity:.65}
-.vsl-card-body{padding:20px;display:flex;flex-direction:column;gap:10px;flex:1;transform-style:preserve-3d}
-.vsl-card-title{margin:0;font-size:1.15rem;line-height:1.3}
+.vsl-card-sep-gradient-fade{height:3px;background:linear-gradient(90deg,var(--vsl-card-accent),transparent)}
+.vsl-card-sep-notched-wave{height:10px;background:radial-gradient(circle at 8px 0,transparent 5px,var(--vsl-card-accent) 5.5px,transparent 6.5px) repeat-x;background-size:16px 10px;opacity:.65}
+.vsl-card-body{padding:${padPx}px;display:flex;flex-direction:column;gap:10px;flex:1;transform-style:preserve-3d;text-align:${cfg.titleAlign === 'center' ? 'center' : 'left'}}
+.vsl-card-title{margin:0;font-size:${cfg.size === 'compact' || cfg.size === 'mini-square' ? '1.02rem' : cfg.size === 'featured' ? '1.32rem' : '1.15rem'};line-height:1.28;font-family:${titleFont.fontFamily};font-weight:${titleFont.fontWeight || 700};${titleFont.textTransform ? `text-transform:${titleFont.textTransform};` : ''}${titleFont.letterSpacing ? `letter-spacing:${titleFont.letterSpacing};` : ''}}
 .vsl-card-title a{color:inherit;text-decoration:none}
-.vsl-card-title a:hover{color:var(--accent)}
+.vsl-card-title a:hover{color:var(--vsl-card-accent)}
 .vsl-card-excerpt{margin:0;font-size:.9rem;opacity:.82;display:-webkit-box;-webkit-line-clamp:${cfg.excerptLines};-webkit-box-orient:vertical;overflow:hidden}
 .vsl-card-full-content{margin:4px 0 0;font-size:.9rem;line-height:1.68;opacity:.92}
 .vsl-card-full-content>*:first-child{margin-top:0}
 .vsl-card-full-content>*:last-child{margin-bottom:0}
 .vsl-card-full-content img,.vsl-card-full-content video{max-width:100%;height:auto;border-radius:8px}
 .vsl-card-full-content h1,.vsl-card-full-content h2,.vsl-card-full-content h3,.vsl-card-full-content h4{font-size:1rem;margin:.85em 0 .35em}
-.vsl-card-full-content blockquote{margin:.75em 0;padding-left:12px;border-left:3px solid var(--accent);opacity:.88}
+.vsl-card-full-content blockquote{margin:.75em 0;padding-left:12px;border-left:3px solid var(--vsl-card-accent);opacity:.88}
 .vsl-card-full-content pre{overflow:auto;padding:10px;border-radius:6px;background:rgba(15,23,42,.08);font-size:.82rem}
-.vsl-card-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-.vsl-tag-chip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:4px;border:1px solid color-mix(in srgb,var(--ink,#0f172a) 18%,transparent);background:color-mix(in srgb,var(--surface,#f8fafc) 82%,transparent);color:inherit;text-decoration:none;font-family:var(--font-mono,monospace);font-size:.73rem;font-weight:600;letter-spacing:.01em;transition:border-color 150ms ease,color 150ms ease,background 150ms ease}
-.vsl-tag-chip:hover{border-color:var(--accent,#2563eb);color:var(--accent,#2563eb)}
-.vsl-post-card.vsl-layout-overlay .vsl-tag-chip{background:rgba(15,23,42,.62);border-color:rgba(255,255,255,.28);color:#f8fafc}
-.vsl-card-footer{margin-top:auto;padding-top:10px;border-top:1px solid rgba(15,23,42,.08);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.vsl-card-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;${cfg.titleAlign === 'center' ? 'justify-content:center;' : ''}}
+.vsl-tag-chip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:4px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;text-decoration:none;font-family:var(--font-mono,monospace);font-size:.73rem;font-weight:600;letter-spacing:.01em;transition:border-color 150ms ease,color 150ms ease,background 150ms ease}
+.vsl-tag-chip:hover{border-color:var(--vsl-card-accent);color:var(--vsl-card-accent)}
+.vsl-post-card.vsl-layout-overlay .vsl-tag-chip,.vsl-post-card.vsl-layout-numbered-cover .vsl-tag-chip{background:rgba(15,23,42,.62);border-color:rgba(255,255,255,.28);color:#f8fafc}
+.vsl-card-footer{margin-top:auto;padding-top:10px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .vsl-card-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .vsl-card-stars{display:inline-flex;align-items:center;gap:2px}
 .vsl-star-btn{background:none;border:none;padding:2px;cursor:pointer;color:rgba(148,163,184,.55);font-size:1rem;line-height:1;transition:transform 120ms ease,color 120ms ease}
@@ -455,10 +782,10 @@ ${imgHover}
 .vsl-heart-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
 .vsl-heart-btn.liked svg{fill:#e11d48;stroke:#e11d48}
 .vsl-copy-link-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:6px;border:1px solid rgba(148,163,184,.35);background:transparent;color:inherit;font:inherit;font-size:.76rem;font-weight:500;cursor:pointer;transition:background 150ms ease,border-color 150ms ease}
-.vsl-copy-link-btn:hover{border-color:var(--accent);color:var(--accent)}
+.vsl-copy-link-btn:hover{border-color:var(--vsl-card-accent);color:var(--vsl-card-accent)}
 .vsl-copy-link-btn.copied{border-color:#16a34a;color:#16a34a}
-@media(max-width:680px){.vsl-post-card.vsl-layout-horizontal-left,.vsl-post-card.vsl-layout-horizontal-right{flex-direction:column}.vsl-post-card.vsl-layout-horizontal-left .vsl-card-media,.vsl-post-card.vsl-layout-horizontal-right .vsl-card-media{width:100%}}
-@media(prefers-reduced-motion:reduce){.vsl-post-card,.vsl-card-media img{transition:none!important;transform:none!important}}`.trim();
+@media(max-width:680px){.vsl-post-card.vsl-layout-horizontal-left,.vsl-post-card.vsl-layout-horizontal-right,.vsl-post-card.vsl-layout-diagonal-split,.vsl-post-card.vsl-layout-diagonal-dark,.vsl-post-card.vsl-alt-reverse{flex-direction:column}.vsl-post-card.vsl-layout-horizontal-left .vsl-card-media,.vsl-post-card.vsl-layout-horizontal-right .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-split .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-dark .vsl-card-media{width:100%;clip-path:none}.vsl-post-card.vsl-layout-inset-knockout .vsl-knockout-panel{width:100%;min-width:0}}
+@media(prefers-reduced-motion:reduce){.vsl-post-card,.vsl-card-media img,.vsl-flip-inner{transition:none!important;animation:none!important;transform:none!important}}`.trim();
 }
 
 export function sanitizeVoterId(raw: string): string {

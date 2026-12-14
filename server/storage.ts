@@ -26,6 +26,7 @@ import type {
   PageEntry,
   PaymentGatewaysConfig,
   PluginItem,
+  PostCardTemplate,
   PostEntry,
   SecuritySettings,
   SiteSettings,
@@ -46,6 +47,7 @@ import {
   TICKER_PLUGIN_ID,
   TOP_TO_PAGE_PLUGIN_ID,
 } from '../src/utils/sitePlugins';
+import { getInitialPostCardTemplates } from '../src/utils/postCardCatalog';
 
 export interface AdminVaultAuth {
   claimed: boolean;
@@ -96,6 +98,47 @@ export function safeResolve(baseDir: string, ...segments: string[]): string {
     throw new Error('Path traversal blocked by Verselio flat-file confinement');
   }
   return resolved;
+}
+
+/**
+ * Losslessly migrates legacy "FlatCMS Studio" / "FlatCMS" branding inside persisted vaults
+ * and restored backups to "Verselio Studio" / "Verselio".
+ */
+export function migrateLegacyBranding<T>(input: T): { value: T; changed: boolean } {
+  let changed = false;
+
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') {
+      if (!/flatcms/i.test(node)) return node;
+      const next = node
+        .replace(/FlatCMS\s+Studio/gi, 'Verselio Studio')
+        .replace(/\bFlatCMS\b/gi, 'Verselio');
+      if (next !== node) changed = true;
+      return next;
+    }
+    if (Array.isArray(node)) {
+      let arrChanged = false;
+      const mapped = node.map((item) => {
+        const next = walk(item);
+        if (next !== item) arrChanged = true;
+        return next;
+      });
+      return arrChanged ? mapped : node;
+    }
+    if (node && typeof node === 'object') {
+      let objChanged = false;
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        const next = walk(v);
+        if (next !== v) objChanged = true;
+        out[k] = next;
+      }
+      return objChanged ? out : node;
+    }
+    return node;
+  };
+
+  return { value: walk(input) as T, changed };
 }
 
 export class FlatFileCmsStore {
@@ -1371,6 +1414,9 @@ export class FlatFileCmsStore {
       zeroLocalStorageEnforced: true,
       showTagsAtPostEnd: true,
       showTagsAtPageEnd: true,
+      postNavigationEnabled: true,
+      postNavigationStyle: 'both',
+      postNavigationShowTitles: true,
       plyrConfig: {
         version: '3.7.8-vsl',
         controls: ['play', 'progress', 'current-time', 'mute', 'volume', 'captions', 'settings', 'pip', 'fullscreen'],
@@ -1466,6 +1512,7 @@ export class FlatFileCmsStore {
       paymentGateways,
       orders,
       themes,
+      postCardTemplates: getInitialPostCardTemplates(),
       animations,
       plugins,
       groups,
@@ -1589,6 +1636,7 @@ export class FlatFileCmsStore {
         coupons: state.coupons,
         paymentGateways: state.paymentGateways,
         orders: state.orders,
+        postCardTemplates: state.postCardTemplates ?? [],
         animations: state.animations,
         analytics: state.analytics,
       },
@@ -1724,11 +1772,15 @@ export class FlatFileCmsStore {
       throw new Error('Backup snapshot not found');
     }
     const filePath = safeResolve(this.dirs.backups, target.filename);
-    const restored = this.readEncryptedFile<CmsStateBundle>(filePath);
-    if (!restored) {
+    const restoredRaw = this.readEncryptedFile<CmsStateBundle>(filePath);
+    if (!restoredRaw) {
       throw new Error('Backup snapshot unreadable');
     }
+    const { value: restored } = migrateLegacyBranding(restoredRaw);
     restored.galleries = Array.isArray(restored.galleries) ? restored.galleries : [];
+    if (!Array.isArray(restored.themes) || restored.themes.length === 0) {
+      restored.themes = this.createInitialSeedState().themes;
+    }
     restored.backups = records;
     this.persistAll(restored);
     return this.getState();
@@ -1801,6 +1853,7 @@ export class FlatFileCmsStore {
       coupons: StoreCoupon[];
       paymentGateways: PaymentGatewaysConfig;
       orders: StoreOrder[];
+      postCardTemplates?: PostCardTemplate[];
       animations: AnimationProject[];
       analytics: AnalyticsSnapshot;
     }>(safeResolve(this.dirs.data, 'collections.vsl.pq'));
@@ -1838,7 +1891,10 @@ export class FlatFileCmsStore {
       coupons: collections.coupons,
       paymentGateways: collections.paymentGateways,
       orders: collections.orders,
-      themes,
+      themes: themes.length > 0 ? themes : this.createInitialSeedState().themes,
+      postCardTemplates: Array.isArray(collections.postCardTemplates)
+        ? collections.postCardTemplates
+        : getInitialPostCardTemplates(),
       animations: collections.animations,
       plugins,
       groups: config.groups,
@@ -1856,8 +1912,14 @@ export class FlatFileCmsStore {
       },
     };
 
-    this.stateCache = bundle;
-    return bundle;
+    const migrated = migrateLegacyBranding(bundle);
+    if (migrated.changed) {
+      this.persistAll(migrated.value);
+      return migrated.value;
+    }
+
+    this.stateCache = migrated.value;
+    return migrated.value;
   }
 
   private createBuiltInPlugins(): PluginItem[] {
@@ -1934,11 +1996,11 @@ export class FlatFileCmsStore {
       },
       {
         id: 'plg-charts',
-        name: 'Interactive Chart.js Block',
-        version: '4.5.0',
+        name: 'Interactive Charts & World Map Block',
+        version: '4.6.0',
         author: 'Verselio Data',
         category: 'content',
-        description: 'Interactive statistics & data visualizations powered by Chart.js: area, bar, bubble, doughnut, pie, line, mixed, polar area, radar, and scatter charts.',
+        description: 'Interactive statistics & data visualizations: area, bar, bubble, doughnut, pie, line, mixed, polar area, radar, scatter, Sankey flow, Chord diagrams, and World Map visualizations.',
         enabled: true,
         config: { defaultHeightPx: 340, showLegend: true, showGrid: true },
       },

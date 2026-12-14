@@ -138,6 +138,7 @@ export const ALL_EPUB_BLOCK_TYPES: ContentBlockType[] = [
   'flex_gallery',
   'grid_mosaic',
   'timeline',
+  'visual_timeline',
   'charts',
   'map',
   'quote',
@@ -157,6 +158,7 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   flex_gallery: 'Flex Galleries',
   grid_mosaic: 'Grid Mosaics',
   timeline: 'Timelines',
+  visual_timeline: 'Visual Timelines',
   charts: 'Charts & Stats',
   map: 'OpenStreetMaps',
   quote: 'Quotes',
@@ -289,8 +291,8 @@ img{max-width:100%;height:auto;display:block;margin:1em auto;${shapeSpec.cssRule
 .vsl-gallery a,.vsl-mosaic-grid a{display:block;margin-bottom:0.9em;text-decoration:none;color:inherit}
 .vsl-flex-gallery{display:block;margin:1.2em 0}
 .vsl-flex-panel{margin-bottom:1em;border:1px solid #e2e8f0;padding:0.7em;border-radius:8px}
-.vsl-timeline-item{border-left:3px solid ${accent};padding-left:0.9em;margin-bottom:1em}
-.vsl-timeline-date{font-size:0.78em;font-weight:700;color:${accent};text-transform:uppercase}
+.vsl-timeline-item,.vsl-vtl-item{border-left:3px solid ${accent};padding-left:0.9em;margin-bottom:1.1em}
+.vsl-timeline-date,.vsl-vtl-date{font-size:0.78em;font-weight:700;color:${accent};text-transform:uppercase}
 blockquote{border-left:3px solid ${accent};margin:1.1em 0;padding:0.4em 1em;font-style:italic;color:#334155;background:#f8fafc}
 pre{background:#f1f5f9;padding:0.8em;border-radius:6px;overflow-x:auto;font-size:0.84em;font-family:monospace}
 .vsl-callout{border:1px solid #cbd5e1;border-left:4px solid ${accent};padding:0.8em 1em;background:#f8fafc;margin:1em 0}

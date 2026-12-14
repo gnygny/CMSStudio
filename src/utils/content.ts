@@ -16,6 +16,12 @@ import {
 } from './effects';
 import { buildGeometricClipPath } from './masks';
 import {
+  isAdvancedChartType,
+  renderChordChartSvg,
+  renderSankeyChartSvg,
+  renderWorldMapChartSvg,
+} from './advancedCharts';
+import {
   escapeHtml,
   sanitizeCssColor,
   sanitizeHtmlStrict,
@@ -174,6 +180,11 @@ export function buildOpenStreetMapEmbedUrl(lat: number, lng: number, zoom = 14):
 }
 
 export function renderChartBlockToStaticSvg(config: ChartBlockConfig): string {
+  const type = config.chartType || 'bar';
+  if (type === 'sankey') return renderSankeyChartSvg(config);
+  if (type === 'chord') return renderChordChartSvg(config);
+  if (type === 'worldmap') return renderWorldMapChartSvg(config);
+
   const W = 680;
   const H = Math.max(220, Math.min(460, config.heightPx || 320));
   const padL = 48;
@@ -185,7 +196,6 @@ export function renderChartBlockToStaticSvg(config: ChartBlockConfig): string {
   const palette = ['#2563eb', '#0ea5e9', '#10b981', '#f59e0b', '#e11d48', '#8b5cf6'];
   const datasets = config.datasets?.length ? config.datasets : [];
   const labels = config.labels?.length ? config.labels : ['Q1', 'Q2', 'Q3', 'Q4'];
-  const type = config.chartType || 'bar';
 
   const parts: string[] = [];
 
@@ -489,7 +499,7 @@ export function renderBlocksToStaticHtml(
               ? `<span style="position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 ${Math.round(fx.vignette * 1.4)}px rgba(0,0,0,${(fx.vignette / 100).toFixed(2)})"></span>`
               : '';
           const imgSrc = escapeHtml(mapUrl(d.url));
-          return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}><img src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy"${imgStyle} />${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+          return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}><img src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
         }
         case 'gallery': {
           const resolved = resolveGallerySlides(d, galleries, media);
@@ -518,12 +528,12 @@ export function renderBlocksToStaticHtml(
 
               if (item.kind === 'video') {
                 const thumbMarkup = safePoster
-                  ? `<img src="${safePoster}" alt="${escapeHtml(item.alt || caption || 'Video thumbnail')}" loading="lazy"${mediaStyle} />`
+                  ? `<img src="${safePoster}" alt="${escapeHtml(item.alt || caption || 'Video thumbnail')}" loading="lazy" decoding="async"${mediaStyle} />`
                   : `<video src="${safeUrl}" muted playsinline preload="metadata"${item.loop ? ' loop' : ''}${mediaStyle}></video>`;
                 return `<a href="${safeUrl}" class="${extraClasses}" data-media-kind="video"${safePoster ? ` data-poster="${safePoster}"` : ''} data-caption="${escapeHtml(caption)}">${thumbMarkup}<span class="vsl-gallery-play-badge" aria-hidden="true">${playBadgeSvg}</span><span class="vsl-gallery-type-tag">VIDEO</span>${caption ? `<span class="vsl-gallery-cap">${escapeHtml(caption)}</span>` : ''}</a>`;
               }
 
-              return `<a href="${safeUrl}" class="${extraClasses}" data-media-kind="image" data-caption="${escapeHtml(caption)}"><img src="${safeUrl}" alt="${escapeHtml(item.alt || caption)}" loading="lazy"${mediaStyle} />${caption ? `<span class="vsl-gallery-cap">${escapeHtml(caption)}</span>` : ''}</a>`;
+              return `<a href="${safeUrl}" class="${extraClasses}" data-media-kind="image" data-caption="${escapeHtml(caption)}"><img src="${safeUrl}" alt="${escapeHtml(item.alt || caption)}" loading="lazy" decoding="async"${mediaStyle} />${caption ? `<span class="vsl-gallery-cap">${escapeHtml(caption)}</span>` : ''}</a>`;
             })
             .join('');
           const titleAttr = resolved.galleryName ? ` data-gallery-name="${escapeHtml(resolved.galleryName)}"` : '';
@@ -537,7 +547,7 @@ export function renderBlocksToStaticHtml(
             .map((slide, idx) => {
               const safeImg = escapeHtml(mapUrl(slide.url));
               const activeCls = idx === 0 ? ' is-active' : '';
-              return `<div class="vsl-flex-panel${activeCls}" tabindex="0" role="button" aria-expanded="${idx === 0 ? 'true' : 'false'}"><img src="${safeImg}" alt="${escapeHtml(slide.alt || slide.title)}" class="vsl-flex-panel-img" loading="lazy" /><div class="vsl-flex-panel-overlay"><span class="vsl-flex-panel-index">${String(idx + 1).padStart(2, '0')}</span><div class="vsl-flex-panel-copy"><h3>${escapeHtml(slide.title)}</h3>${slide.subtitle ? `<p>${escapeHtml(slide.subtitle)}</p>` : ''}</div></div></div>`;
+              return `<div class="vsl-flex-panel${activeCls}" tabindex="0" role="button" aria-expanded="${idx === 0 ? 'true' : 'false'}"><img src="${safeImg}" alt="${escapeHtml(slide.alt || slide.title)}" class="vsl-flex-panel-img" loading="lazy" decoding="async" /><div class="vsl-flex-panel-overlay"><span class="vsl-flex-panel-index">${String(idx + 1).padStart(2, '0')}</span><div class="vsl-flex-panel-copy"><h3>${escapeHtml(slide.title)}</h3>${slide.subtitle ? `<p>${escapeHtml(slide.subtitle)}</p>` : ''}</div></div></div>`;
             })
             .join('');
           return `<div class="vsl-flex-gallery" data-vsl-flex-gallery="true" style="--vsl-flex-height:${height}px"${scrollAttr}>${panels}</div>`;
@@ -553,7 +563,7 @@ export function renderBlocksToStaticHtml(
               const safeImg = escapeHtml(mapUrl(tile.url));
               const cSpan = Math.max(1, Math.min(cols, Number(tile.colSpan) || 1));
               const rSpan = Math.max(1, Math.min(2, Number(tile.rowSpan) || 1));
-              return `<a href="${safeImg}" class="vsl-mosaic-tile vsl-lightbox-item" data-media-kind="image" data-caption="${escapeHtml(tile.caption || tile.alt)}" style="grid-column:span ${cSpan};grid-row:span ${rSpan}"><img src="${safeImg}" alt="${escapeHtml(tile.alt || tile.caption || '')}" loading="lazy" />${tile.caption ? `<span class="vsl-mosaic-cap">${escapeHtml(tile.caption)}</span>` : ''}</a>`;
+              return `<a href="${safeImg}" class="vsl-mosaic-tile vsl-lightbox-item" data-media-kind="image" data-caption="${escapeHtml(tile.caption || tile.alt)}" style="grid-column:span ${cSpan};grid-row:span ${rSpan}"><img src="${safeImg}" alt="${escapeHtml(tile.alt || tile.caption || '')}" loading="lazy" decoding="async" />${tile.caption ? `<span class="vsl-mosaic-cap">${escapeHtml(tile.caption)}</span>` : ''}</a>`;
             })
             .join('');
           return `<div class="vsl-mosaic-grid" data-vsl-lightbox="true" style="--vsl-mosaic-cols:${cols};--vsl-mosaic-gap:${gap}px;--vsl-mosaic-row:${rowH}px"${scrollAttr}>${html}</div>`;
@@ -571,12 +581,43 @@ export function renderBlocksToStaticHtml(
           const itemsHtml = items
             .map((item) => {
               const imgHtml = item.imageUrl
-                ? `<img class="vsl-timeline-img" src="${escapeHtml(mapUrl(item.imageUrl))}" alt="${escapeHtml(item.title)}" loading="lazy" />`
+                ? `<img class="vsl-timeline-img" src="${escapeHtml(mapUrl(item.imageUrl))}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" />`
                 : '';
               return `<article class="vsl-timeline-item"><div class="vsl-timeline-dot" aria-hidden="true"></div><div class="vsl-timeline-card"><div class="vsl-timeline-head"><span class="vsl-timeline-date">${escapeHtml(item.date)}</span>${item.badge ? `<span class="vsl-timeline-badge">${escapeHtml(item.badge)}</span>` : ''}</div><h3 class="vsl-timeline-title">${escapeHtml(item.title)}</h3>${item.subtitle ? `<p class="vsl-timeline-sub">${escapeHtml(item.subtitle)}</p>` : ''}<p class="vsl-timeline-desc">${escapeHtml(item.description)}</p>${imgHtml}</div></article>`;
             })
             .join('');
           return `<div class="vsl-timeline vsl-timeline-${orient}${scrollable ? ' vsl-timeline-scrollable' : ''}"${styleAttr}${scrollAttr}>${itemsHtml}</div>`;
+        }
+        case 'visual_timeline': {
+          const items = d.visualTimelineItems || [];
+          if (items.length === 0) return '';
+          const layout = d.visualTimelineLayout || 'alternating';
+          const accent = sanitizeCssColor(d.visualTimelineAccent, '#2563eb');
+          const showProgress = d.visualTimelineShowProgress !== false;
+          const headerHtml =
+            d.visualTimelineTitle || d.visualTimelineSubtitle
+              ? `<header class="vsl-vtl-header">${d.visualTimelineTitle ? `<h3>${escapeHtml(d.visualTimelineTitle)}</h3>` : ''}${d.visualTimelineSubtitle ? `<p>${escapeHtml(d.visualTimelineSubtitle)}</p>` : ''}</header>`
+              : '';
+          const navHtml =
+            layout === 'horizontal-cards'
+              ? `<div class="vsl-vtl-controls"><button type="button" class="vsl-vtl-nav-btn" data-vsl-vtl-prev="true" aria-label="Scroll timeline left">← Prev</button><button type="button" class="vsl-vtl-nav-btn" data-vsl-vtl-next="true" aria-label="Scroll timeline right">Next →</button></div>`
+              : '';
+          const itemsHtml = items
+            .map((item, idx) => {
+              const itemAccent = item.accentColor ? sanitizeCssColor(item.accentColor, accent) : accent;
+              const imgHtml = item.imageUrl
+                ? `<div class="vsl-vtl-media"><img src="${escapeHtml(mapUrl(item.imageUrl))}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" /></div>`
+                : '';
+              const linkHtml =
+                item.linkUrl && item.linkUrl.trim()
+                  ? `<a class="vsl-vtl-link" href="${escapeHtml(sanitizeUrl(item.linkUrl))}">${escapeHtml(item.linkLabel || 'Explore milestone')} →</a>`
+                  : '';
+              const sideCls = idx % 2 === 0 ? ' is-left' : ' is-right';
+              const hiCls = item.highlight ? ' is-highlight' : '';
+              return `<article class="vsl-vtl-item${sideCls}${hiCls}" style="--vtl-item-accent:${escapeHtml(itemAccent)}" data-vsl-vtl-item="true"><div class="vsl-vtl-node" aria-hidden="true"><span>${String(idx + 1).padStart(2, '0')}</span></div><div class="vsl-vtl-card">${imgHtml}<div class="vsl-vtl-body"><div class="vsl-vtl-meta"><span class="vsl-vtl-date">${escapeHtml(item.date)}</span>${item.badge ? `<span class="vsl-vtl-badge">${escapeHtml(item.badge)}</span>` : ''}</div><h4 class="vsl-vtl-title">${escapeHtml(item.title)}</h4>${item.subtitle ? `<p class="vsl-vtl-sub">${escapeHtml(item.subtitle)}</p>` : ''}<p class="vsl-vtl-desc">${escapeHtml(item.description)}</p>${linkHtml}</div></div></article>`;
+            })
+            .join('');
+          return `<section class="vsl-visual-timeline vsl-vtl-${escapeHtml(layout)}${showProgress ? ' has-progress' : ''}" data-vsl-visual-timeline="true" style="--vtl-accent:${escapeHtml(accent)}"${scrollAttr}>${headerHtml}${navHtml}<div class="vsl-vtl-track" data-vsl-vtl-track="true">${itemsHtml}</div></section>`;
         }
         case 'map': {
           const lat = typeof d.mapLat === 'number' ? d.mapLat : 47.3724;
@@ -596,6 +637,24 @@ export function renderBlocksToStaticHtml(
               ...ds,
               color: sanitizeCssColor(ds.color, '#2563eb'),
             })),
+            sankeyLinks: cfg.sankeyLinks?.map((l) => ({
+              ...l,
+              color: l.color ? sanitizeCssColor(l.color, '#2563eb') : undefined,
+            })),
+            chordNodes: cfg.chordNodes?.map((n) => ({
+              ...n,
+              color: n.color ? sanitizeCssColor(n.color, '#2563eb') : undefined,
+            })),
+            worldMapData: cfg.worldMapData?.map((r) => ({
+              ...r,
+              color: r.color ? sanitizeCssColor(r.color, '') : undefined,
+            })),
+            worldMapScaleColors: cfg.worldMapScaleColors
+              ? [
+                  sanitizeCssColor(cfg.worldMapScaleColors[0], '#bfdbfe'),
+                  sanitizeCssColor(cfg.worldMapScaleColors[1], '#1d4ed8'),
+                ]
+              : undefined,
           };
           const svg = renderChartBlockToStaticSvg(sanitizedCfg);
           const safeJson = JSON.stringify(sanitizedCfg)
@@ -606,7 +665,8 @@ export function renderBlocksToStaticHtml(
             sanitizedCfg.legendPosition !== 'none' &&
             sanitizedCfg.chartType !== 'pie' &&
             sanitizedCfg.chartType !== 'doughnut' &&
-            sanitizedCfg.chartType !== 'polarArea'
+            sanitizedCfg.chartType !== 'polarArea' &&
+            !isAdvancedChartType(sanitizedCfg.chartType)
               ? `<div class="vsl-chart-legend">${sanitizedCfg.datasets
                   .map(
                     (ds) =>

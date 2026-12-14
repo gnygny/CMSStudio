@@ -14,6 +14,7 @@ import { slugify } from '../src/utils/blueprints';
 import {
   buildPostCardCss,
   estimateReadingMinutes,
+  isFlipFlopAnimation,
   normalizePostCardDesign,
   sortPostsByOrder,
 } from '../src/utils/postCardDesign';
@@ -23,6 +24,9 @@ import {
   normalizeEpubOptions,
 } from '../src/utils/epub';
 import { buildJsonFeed11 } from '../src/utils/jsonExport';
+import { buildEntryCaptchaGateHtml } from '../src/utils/captcha';
+import { renderPostNavigationHtml } from '../src/utils/postNavigation';
+import { optimizeCss, optimizeHtml, optimizeJs } from '../src/utils/exportOptimizer';
 import {
   safeExportSlug,
   sanitizeAliasPath,
@@ -206,9 +210,67 @@ export function generateWebServerConfigs(state: CmsStateBundle): Record<string, 
     .map((a) => `${a.fromPath} ${a.toPath} 301`)
     .join('\n');
 
-  const apache = `# Verselio Static Site — Apache .htaccess
+  const aliasRulesCaddy = safeAliases
+    .map((a) => `    redir ${a.fromPath} ${a.toPath} permanent`)
+    .join('\n');
+
+  const aliasRulesIis = safeAliases
+    .map(
+      (a, idx) =>
+        `        <rule name="VerselioAlias${idx + 1}" stopProcessing="true">\n          <match url="^${escapeHtml(a.fromPath.replace(/^\//, ''))}/?$" />\n          <action type="Redirect" url="${escapeHtml(a.toPath)}" redirectType="Permanent" />\n        </rule>`
+    )
+    .join('\n');
+
+  const vercelConfig = JSON.stringify(
+    {
+      cleanUrls: true,
+      trailingSlash: false,
+      headers: [
+        {
+          source: '/(.*)',
+          headers: [
+            { key: 'X-Content-Type-Options', value: 'nosniff' },
+            { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+            { key: 'Referrer-Policy', value: 'no-referrer' },
+            {
+              key: 'Permissions-Policy',
+              value: 'interest-cohort=(), camera=(), microphone=(), geolocation=()',
+            },
+            { key: 'Content-Security-Policy', value: EXPORTED_STRICT_CSP },
+          ],
+        },
+        {
+          source: '/assets/(.*)',
+          headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+        },
+      ],
+      redirects: safeAliases.map((a) => ({
+        source: a.fromPath,
+        destination: a.toPath,
+        permanent: true,
+      })),
+    },
+    null,
+    2
+  );
+
+  const apache = `# Verselio Static Site — Apache & LiteSpeed .htaccess
+Options -Indexes
+AddDefaultCharset UTF-8
 RewriteEngine On
 ErrorDocument 404 /404.html
+
+# Modern MIME Types (Cross-Browser Static Delivery)
+<IfModule mod_mime.c>
+  AddType text/css .css
+  AddType application/javascript .js
+  AddType application/json .json
+  AddType image/svg+xml .svg
+  AddType image/webp .webp
+  AddType image/avif .avif
+  AddType font/woff2 .woff2
+  AddType application/rss+xml .xml
+</IfModule>
 
 # Security Headers (Strict CSP, No Inline Scripts, Zero-Cookie Mode)
 <IfModule mod_headers.c>
@@ -217,12 +279,26 @@ ErrorDocument 404 /404.html
   Header always set Referrer-Policy "no-referrer"
   Header always set Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
   Header always set Content-Security-Policy "${EXPORTED_STRICT_CSP}"
+  <FilesMatch "\\.(css|js|svg|webp|avif|png|jpe?g|gif|woff2)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  <FilesMatch "\\.(html|xml|json)$">
+    Header set Cache-Control "public, max-age=0, must-revalidate"
+  </FilesMatch>
 </IfModule>
 
-# Gzip & Brotli Static Compression
+# Brotli & Gzip Compression
+<IfModule mod_brotli.c>
+  AddOutputFilterByType BROTLI_COMPRESS text/html text/css application/json application/xml text/plain image/svg+xml application/javascript
+</IfModule>
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/css application/json application/xml text/plain image/svg+xml application/javascript
 </IfModule>
+
+# Clean Extensionless HTML Routing
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME}.html -f
+RewriteRule ^([^.]+)$ $1.html [L]
 
 # Preserved URL Aliases
 ${aliasRulesApache || '# No aliases configured'}
@@ -231,13 +307,20 @@ ${aliasRulesApache || '# No aliases configured'}
   const nginx = `# Verselio Static Site — Nginx Configuration
 server {
     listen 80;
+    listen [::]:80;
     server_name _;
     root /var/www/verselio;
     index index.html;
+    charset utf-8;
+    server_tokens off;
 
     error_page 404 /404.html;
     gzip on;
-    gzip_types text/html text/css application/json application/xml image/svg+xml application/javascript;
+    gzip_static on;
+    gzip_vary on;
+    gzip_comp_level 6;
+    gzip_min_length 256;
+    gzip_types text/html text/css application/json application/xml text/plain image/svg+xml application/javascript;
 
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "SAMEORIGIN" always;
@@ -247,7 +330,15 @@ server {
 
 ${aliasRulesNginx || '    # No aliases configured'}
 
+    location ^~ /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        try_files $uri =404;
+    }
+
     location / {
+        add_header Cache-Control "public, max-age=0, must-revalidate" always;
         try_files $uri $uri.html $uri/ =404;
     }
 }
@@ -264,6 +355,10 @@ ${aliasRulesNginx || '    # No aliases configured'}
         Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
         Content-Security-Policy "${EXPORTED_STRICT_CSP}"
     }
+    @assets path /assets/*
+    header @assets Cache-Control "public, max-age=31536000, immutable"
+${aliasRulesCaddy || '    # No aliases configured'}
+    try_files {path} {path}.html {path}/index.html
     file_server
     handle_errors {
         rewrite * /404.html
@@ -275,6 +370,20 @@ ${aliasRulesNginx || '    # No aliases configured'}
   const iis = `<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
   <system.webServer>
+    <urlCompression doStaticCompression="true" doDynamicCompression="true" />
+    <staticContent>
+      <clientCache cacheControlMode="UseMaxAge" cacheControlMaxAge="30.00:00:00" />
+      <remove fileExtension=".webp" />
+      <mimeMap fileExtension=".webp" mimeType="image/webp" />
+      <remove fileExtension=".avif" />
+      <mimeMap fileExtension=".avif" mimeType="image/avif" />
+      <remove fileExtension=".woff2" />
+      <mimeMap fileExtension=".woff2" mimeType="font/woff2" />
+      <remove fileExtension=".json" />
+      <mimeMap fileExtension=".json" mimeType="application/json" />
+      <remove fileExtension=".svg" />
+      <mimeMap fileExtension=".svg" mimeType="image/svg+xml" />
+    </staticContent>
     <httpErrors errorMode="Custom" existingResponse="Replace">
       <remove statusCode="404" />
       <error statusCode="404" path="/404.html" responseMode="ExecuteURL" />
@@ -287,7 +396,11 @@ ${aliasRulesNginx || '    # No aliases configured'}
         <add name="Permissions-Policy" value="interest-cohort=(), camera=(), microphone=(), geolocation=()" />
         <add name="Content-Security-Policy" value="${escapeHtml(EXPORTED_STRICT_CSP)}" />
       </customHeaders>
-    </httpProtocol>
+    </httpProtocol>${
+      aliasRulesIis
+        ? `\n    <rewrite>\n      <rules>\n${aliasRulesIis}\n      </rules>\n    </rewrite>`
+        : ''
+    }
   </system.webServer>
 </configuration>
 `;
@@ -298,6 +411,12 @@ ${aliasRulesNginx || '    # No aliases configured'}
   Referrer-Policy: no-referrer
   Permissions-Policy: interest-cohort=(), camera=(), microphone=(), geolocation=()
   Content-Security-Policy: ${EXPORTED_STRICT_CSP}
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate
 `;
 
   return {
@@ -305,13 +424,15 @@ ${aliasRulesNginx || '    # No aliases configured'}
     'nginx.conf.sample': nginx,
     'Caddyfile': caddy,
     'web.config': iis,
+    'vercel.json': vercelConfig,
     '_redirects': aliasRulesNetlify || '# Verselio redirects\n',
     '_headers': netlifyHeaders,
+    '.nojekyll': '',
   };
 }
 
 function buildThemeInitScript(): string {
-  return `(function(){
+  return optimizeJs(`(function(){
   try {
     var root = document.documentElement;
     var defMode = root.getAttribute('data-default-theme') || 'light';
@@ -325,7 +446,7 @@ function buildThemeInitScript(): string {
     root.setAttribute('data-theme', mode);
     root.style.colorScheme = mode;
   } catch (_err) {}
-})();`;
+})();`);
 }
 
 function buildStaticStylesheet(state: CmsStateBundle): string {
@@ -397,14 +518,14 @@ function buildStaticStylesheet(state: CmsStateBundle): string {
     theme?.cardStyle === 'tinted'
       ? 'var(--surface)'
       : theme?.cardStyle === 'glass'
-        ? 'color-mix(in srgb,var(--surface) 78%,transparent)'
+        ? 'var(--surface);background:color-mix(in srgb,var(--surface) 78%,transparent)'
         : 'var(--canvas)';
 
   const btnBg =
     theme?.buttonStyle === 'outline'
       ? 'transparent'
       : theme?.buttonStyle === 'soft'
-        ? 'color-mix(in srgb, var(--accent) 15%, transparent)'
+        ? 'rgba(37,99,235,.14);background:color-mix(in srgb, var(--accent) 15%, transparent)'
         : 'var(--accent)';
   const btnColor =
     theme?.buttonStyle === 'outline' || theme?.buttonStyle === 'soft' ? 'var(--accent)' : '#fff';
@@ -415,7 +536,7 @@ function buildStaticStylesheet(state: CmsStateBundle): string {
 
   const headerGlass =
     theme?.headerStyle === 'glass-sticky'
-      ? 'backdrop-filter:blur(12px);background:color-mix(in srgb,var(--canvas) 82%,transparent);'
+      ? '-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);background:var(--canvas);background:color-mix(in srgb,var(--canvas) 86%,transparent);'
       : 'background:var(--canvas);';
 
   const headerCentered =
@@ -426,14 +547,18 @@ function buildStaticStylesheet(state: CmsStateBundle): string {
   const scrollCss = buildScrollEffectsCss(theme?.scrollEffects);
   const postCardCss = buildPostCardCss(theme);
 
-  return `:root{color-scheme:light;--canvas:${modes.light.canvas};--surface:${modes.light.surface};--ink:${modes.light.ink};--accent:${modes.light.accent};--radius:${radiusCss};--maxw:${maxWidthCss};--shadow:${shadowCss};--border:${borderCss};--muted-line:rgba(15,23,42,.08);}
-:root[data-theme="dark"]{color-scheme:dark;--canvas:${modes.dark.canvas};--surface:${modes.dark.surface};--ink:${modes.dark.ink};--accent:${modes.dark.accent};--shadow:${darkShadowCss};--border:${darkBorderCss};--muted-line:rgba(241,245,249,.12);}
+  const rawCss = `:root{color-scheme:light;--canvas:${modes.light.canvas};--surface:${modes.light.surface};--ink:${modes.light.ink};--accent:${modes.light.accent};--radius:${radiusCss};--maxw:${maxWidthCss};--shadow:${shadowCss};--border:${borderCss};--muted-line:rgba(15,23,42,.08);--vsl-map-ocean-1:#dff0fc;--vsl-map-ocean-2:#c5e1f7;--vsl-map-sphere-stroke:rgba(71,85,105,.36);--vsl-map-graticule:rgba(51,88,128,.14);--vsl-map-equator:rgba(51,88,128,.28);--vsl-map-land:#f4f1ea;--vsl-map-land-active:#e2e8f0;--vsl-map-border:#b8c5d3;--vsl-map-bubble-stroke:#ffffff;--vsl-map-legend-bg:rgba(255,255,255,.94);}
+:root[data-theme="dark"]{color-scheme:dark;--canvas:${modes.dark.canvas};--surface:${modes.dark.surface};--ink:${modes.dark.ink};--accent:${modes.dark.accent};--shadow:${darkShadowCss};--border:${darkBorderCss};--muted-line:rgba(241,245,249,.12);--vsl-map-ocean-1:#0c1829;--vsl-map-ocean-2:#08111f;--vsl-map-sphere-stroke:rgba(148,163,184,.28);--vsl-map-graticule:rgba(148,163,184,.14);--vsl-map-equator:rgba(148,163,184,.28);--vsl-map-land:#243347;--vsl-map-land-active:#324661;--vsl-map-border:#0f172a;--vsl-map-bubble-stroke:#0f172a;--vsl-map-legend-bg:rgba(15,23,42,.90);}
 *{box-sizing:border-box}
-body{margin:0;background:var(--canvas);color:var(--ink);font-family:${bodyFont};font-size:${baseSizePx}px;line-height:${lineHeight};overflow-x:hidden;transition:background-color .22s ease,color .22s ease}
-h1,h2,h3,h4{font-family:${headingFont};line-height:1.2;letter-spacing:${theme?.headingStyle === 'condensed' ? '-0.03em' : '-0.02em'};text-transform:${theme?.headingStyle === 'condensed' ? 'uppercase' : 'none'}}
-code,pre{font-family:${monoFont}}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font-family:${bodyFont};font-size:${baseSizePx}px;line-height:${lineHeight};overflow-x:hidden;transition:background-color .2s ease,color .2s ease}
+h1,h2,h3,h4{font-family:${headingFont};line-height:1.2;letter-spacing:${theme?.headingStyle === 'condensed' ? '-0.03em' : '-0.02em'};text-transform:${theme?.headingStyle === 'condensed' ? 'uppercase' : 'none'};text-wrap:balance}
+code,pre{font-family:${monoFont};font-variant-numeric:tabular-nums}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.vsl-skip-link{position:fixed;top:-64px;left:14px;z-index:2200;padding:8px 14px;border-radius:var(--radius);background:var(--accent);color:#fff;font-size:.86rem;font-weight:600;text-decoration:none;transition:top .15s ease}
+.vsl-skip-link:focus{top:12px}
 .container{max-width:var(--maxw);margin:0 auto;padding:0 clamp(16px,3vw,32px)}
-header.site-header{border-bottom:var(--border);padding:14px 0;${headerGlass}position:sticky;top:0;z-index:30;transition:background-color .22s ease,border-color .22s ease}
+header.site-header{border-bottom:var(--border);padding:14px 0;${headerGlass}position:sticky;top:0;z-index:30;transition:background-color .2s ease,border-color .2s ease}
 header .row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 ${headerCentered}
 header .brand{font-family:${headingFont};font-weight:700;font-size:1.15rem;color:var(--ink);text-decoration:none;white-space:nowrap}
@@ -451,7 +576,7 @@ header nav a:hover{opacity:1;color:var(--accent)}
 .search-input{padding:8px 38px 8px 12px;border:var(--border);border-radius:var(--radius);font:inherit;font-size:.86rem;background:var(--surface);color:var(--ink);min-width:200px;max-width:100%}
 .search-input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .vsl-search-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:calc(var(--radius) * 0.7);background:transparent;color:var(--ink);opacity:.72;cursor:pointer;transition:background .15s,color .15s,opacity .15s}
-.vsl-search-btn:hover{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);opacity:1}
+.vsl-search-btn:hover{background:rgba(37,99,235,.14);background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);opacity:1}
 .vsl-page-search-row{display:flex;align-items:center;gap:8px;max-width:560px;margin-top:12px}
 .vsl-page-search-row .search-input{flex:1;padding:12px 16px;font-size:1rem}
 .vsl-page-search-submit{display:inline-flex;align-items:center;gap:6px;padding:12px 18px;border-radius:var(--radius);border:none;background:var(--accent);color:#fff;font:inherit;font-size:.9rem;font-weight:600;cursor:pointer;white-space:nowrap}
@@ -470,7 +595,7 @@ main{padding:${sectionGap} 0}
 .hero{display:grid;grid-template-columns:1.1fr 1fr;gap:36px;align-items:center;padding:clamp(20px,4vw,40px);background:var(--surface);border:var(--border);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:${sectionGap};overflow:hidden}
 .hero img{width:100%;height:clamp(220px,32vw,340px);object-fit:cover;border-radius:var(--radius)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));gap:24px}
-.card{border:var(--border);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;background:${cardBg};${theme?.cardStyle === 'glass' ? 'backdrop-filter:blur(10px);' : ''}display:flex;flex-direction:column}
+.card{border:var(--border);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;background:${cardBg};${theme?.cardStyle === 'glass' ? '-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);' : ''}display:flex;flex-direction:column}
 .card img{width:100%;height:190px;object-fit:cover}
 .card-body{padding:20px;display:flex;flex-direction:column;gap:8px;flex:1}
 .meta{font-size:.8rem;opacity:.68}
@@ -491,7 +616,7 @@ pre{padding:16px;background:#0f172a;color:#f8fafc;border-radius:var(--radius);ov
 .vsl-gallery-cap{position:absolute;left:0;right:0;bottom:0;padding:8px 10px;background:linear-gradient(to top,rgba(15,23,42,.78),transparent);color:#fff;font-size:.76rem;font-weight:500;opacity:0;transition:opacity .25s ease}
 .vsl-gallery a:hover .vsl-gallery-cap{opacity:1}
 /* Zero-Dependency Mixed Photo & Video Lightbox */
-.vsl-lightbox-backdrop{position:fixed;inset:0;background:rgba(2,6,23,.88);backdrop-filter:blur(6px);z-index:120;display:none;align-items:center;justify-content:center;padding:20px}
+.vsl-lightbox-backdrop{position:fixed;inset:0;background:rgba(2,6,23,.88);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:120;display:none;align-items:center;justify-content:center;padding:20px}
 .vsl-lightbox-backdrop.open{display:flex}
 .vsl-lightbox-dialog{position:relative;max-width:min(1040px,94vw);max-height:90vh;display:flex;flex-direction:column;align-items:center;gap:12px}
 .vsl-lightbox-dialog img,.vsl-lightbox-dialog video{max-width:100%;max-height:76vh;object-fit:contain;border-radius:var(--radius);box-shadow:0 24px 60px rgba(0,0,0,.5);background:#020617}
@@ -507,7 +632,7 @@ pre{padding:16px;background:#0f172a;color:#f8fafc;border-radius:var(--radius);ov
 .vsl-flex-panel:hover .vsl-flex-panel-img,.vsl-flex-panel.is-active .vsl-flex-panel-img{transform:scale(1.04)}
 .vsl-flex-panel::after{content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(2,6,23,.84) 0%,rgba(2,6,23,.22) 55%,rgba(2,6,23,.1) 100%);pointer-events:none}
 .vsl-flex-panel-overlay{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;justify-content:flex-end;padding:20px;color:#fff}
-.vsl-flex-panel-index{position:absolute;top:14px;left:14px;font-family:${monoFont};font-size:.76rem;font-weight:700;padding:4px 8px;border-radius:999px;background:rgba(15,23,42,.66);border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(6px)}
+.vsl-flex-panel-index{position:absolute;top:14px;left:14px;font-family:${monoFont};font-size:.76rem;font-weight:700;padding:4px 8px;border-radius:999px;background:rgba(15,23,42,.66);border:1px solid rgba(255,255,255,.22);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .vsl-flex-panel-copy{transition:opacity .35s ease,transform .45s ease}
 .vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:vertical-rl;transform:rotate(180deg);margin:0;font-size:.95rem;white-space:nowrap;opacity:.92}
 .vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy p{display:none}
@@ -521,33 +646,118 @@ pre{padding:16px;background:#0f172a;color:#f8fafc;border-radius:var(--radius);ov
 .vsl-mosaic-cap{position:absolute;left:0;right:0;bottom:0;padding:10px 12px;background:linear-gradient(to top,rgba(2,6,23,.82),transparent);color:#fff;font-size:.78rem;font-weight:600}
 /* Customizable Scrollable Timeline */
 .vsl-timeline{position:relative;margin:28px 0;padding:8px 0}
-.vsl-timeline-vertical{display:flex;flex-direction:column;gap:18px;padding-left:26px;border-left:2px solid color-mix(in srgb,var(--accent) 32%,transparent)}
+.vsl-timeline-vertical{display:flex;flex-direction:column;gap:18px;padding-left:26px;border-left:2px solid rgba(37,99,235,.32);border-left-color:color-mix(in srgb,var(--accent) 32%,transparent)}
 .vsl-timeline-vertical.vsl-timeline-scrollable{padding-right:10px;scrollbar-width:thin}
 .vsl-timeline-horizontal{display:flex;flex-direction:row;gap:18px;overflow-x:auto;padding-bottom:14px;scroll-snap-type:x mandatory}
 .vsl-timeline-horizontal .vsl-timeline-item{flex:0 0 min(320px,82vw);scroll-snap-align:start}
 .vsl-timeline-item{position:relative}
-.vsl-timeline-vertical .vsl-timeline-dot{position:absolute;left:-34px;top:18px;width:14px;height:14px;border-radius:999px;background:var(--accent);border:3px solid var(--canvas);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
+.vsl-timeline-vertical .vsl-timeline-dot{position:absolute;left:-34px;top:18px;width:14px;height:14px;border-radius:999px;background:var(--accent);border:3px solid var(--canvas);box-shadow:0 0 0 2px rgba(37,99,235,.35);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
 .vsl-timeline-horizontal .vsl-timeline-dot{width:12px;height:12px;border-radius:999px;background:var(--accent);margin-bottom:10px}
 .vsl-timeline-card{padding:16px 18px;background:var(--surface);border:var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
 .vsl-timeline-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap}
 .vsl-timeline-date{font-family:${monoFont};font-size:.76rem;font-weight:700;color:var(--accent)}
-.vsl-timeline-badge{font-size:.72rem;font-weight:600;padding:2px 8px;border-radius:4px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.vsl-timeline-badge{font-size:.72rem;font-weight:600;padding:2px 8px;border-radius:4px;background:rgba(37,99,235,.14);background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
 .vsl-timeline-title{margin:0 0 4px;font-size:1.05rem}
 .vsl-timeline-sub{margin:0 0 8px;font-size:.84rem;opacity:.75;font-weight:600}
 .vsl-timeline-desc{margin:0;font-size:.9rem;opacity:.88}
 .vsl-timeline-img{width:100%;height:150px;object-fit:cover;border-radius:calc(var(--radius) * 0.8);margin-top:12px}
 /* OpenStreetMap Embed Block */
-.vsl-map-block{margin:28px 0;border:var(--border);border-radius:var(--radius);overflow:hidden;background:var(--surface);box-shadow:var(--shadow)}
+.vsl-map-block{margin:28px 0;border:var(--border);border-radius:var(--radius);overflow:hidden;background:var(--surface);box-shadow:var(--shadow);content-visibility:auto;contain-intrinsic-size:auto 360px}
 .vsl-map-block figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;font-size:.82rem;border-top:var(--border)}
 .vsl-map-block figcaption a{color:var(--accent);font-weight:600;text-decoration:none}
 /* Interactive Charts Block */
-.vsl-chart-block{margin:28px 0;padding:20px;background:var(--surface);border:var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+.vsl-chart-block{margin:28px 0;padding:20px;background:var(--surface);border:var(--border);border-radius:var(--radius);box-shadow:var(--shadow);content-visibility:auto;contain-intrinsic-size:auto 460px}
 .vsl-chart-header h3{margin:0 0 4px;font-size:1.1rem}
 .vsl-chart-header p{margin:0 0 12px;font-size:.86rem;opacity:.75}
 .vsl-chart-legend{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;font-size:.8rem}
 .vsl-chart-legend-item{display:inline-flex;align-items:center;gap:6px}
 .vsl-chart-legend-item i{display:inline-block;width:10px;height:10px;border-radius:3px}
 .vsl-chart-canvas{width:100%;overflow-x:auto}
+.vsl-sankey-link,.vsl-chord-ribbon{transition:fill-opacity .18s ease,stroke-opacity .18s ease;cursor:pointer}
+.vsl-sankey-link:hover,.vsl-chord-ribbon:hover{fill-opacity:.72;stroke-opacity:.92}
+.vsl-sankey-node,.vsl-chord-arc,.vsl-worldmap-region,.vsl-worldmap-bubble{transition:opacity .18s ease,filter .18s ease,stroke-width .15s ease;cursor:pointer}
+.vsl-worldmap-sphere{transition:fill .22s ease}
+.vsl-worldmap-card{border-radius:14px;overflow:hidden}
+.vsl-worldmap-region:hover{filter:brightness(.94)}
+:root[data-theme="dark"] .vsl-worldmap-region:hover{filter:brightness(1.18)}
+.vsl-worldmap-region.has-data:hover,.vsl-worldmap-bubble:hover{filter:brightness(1.08)}
+.vsl-chart-tooltip{position:fixed;top:0;left:0;z-index:95;pointer-events:none;padding:7px 11px;border-radius:8px;background:rgba(15,23,42,.94);color:#f8fafc;font-size:.78rem;line-height:1.35;box-shadow:0 12px 28px rgba(2,6,23,.32);max-width:280px;opacity:0;transform:translate3d(-9999px,-9999px,0);transition:opacity .12s ease}
+.vsl-chart-tooltip.visible{opacity:1}
+/* Visual Timeline Block */
+.vsl-visual-timeline{margin:34px 0;--vtl-accent:var(--accent,#2563eb);content-visibility:auto;contain-intrinsic-size:auto 420px}
+.vsl-vtl-header{margin-bottom:20px}
+.vsl-vtl-header h3{margin:0 0 6px;font-size:1.3rem}
+.vsl-vtl-header p{margin:0;font-size:.9rem;opacity:.76}
+.vsl-vtl-controls{display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px}
+.vsl-vtl-nav-btn{padding:6px 12px;border-radius:var(--radius);border:var(--border);background:var(--surface);color:var(--ink);font:inherit;font-size:.8rem;font-weight:600;cursor:pointer}
+.vsl-vtl-nav-btn:hover{border-color:var(--vtl-accent);color:var(--vtl-accent)}
+.vsl-vtl-card{background:var(--surface);border:var(--border);border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow);transition:transform .22s ease,border-color .22s ease}
+.vsl-vtl-item.is-highlight .vsl-vtl-card{border-color:var(--vtl-item-accent,var(--vtl-accent));box-shadow:0 0 0 1.5px rgba(37,99,235,.35),var(--shadow);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--vtl-item-accent,var(--vtl-accent)) 35%,transparent),var(--shadow)}
+.vsl-vtl-media img{width:100%;height:175px;object-fit:cover;display:block}
+.vsl-vtl-body{padding:16px 18px}
+.vsl-vtl-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.vsl-vtl-date{font-family:${monoFont};font-size:.76rem;font-weight:700;color:var(--vtl-item-accent,var(--vtl-accent))}
+.vsl-vtl-badge{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.72}
+.vsl-vtl-title{margin:0 0 4px;font-size:1.05rem}
+.vsl-vtl-sub{margin:0 0 8px;font-size:.84rem;opacity:.75;font-weight:600}
+.vsl-vtl-desc{margin:0;font-size:.9rem;opacity:.88;line-height:1.58}
+.vsl-vtl-link{display:inline-flex;align-items:center;gap:4px;margin-top:10px;font-size:.82rem;font-weight:600;color:var(--vtl-item-accent,var(--vtl-accent));text-decoration:none}
+.vsl-vtl-link:hover{text-decoration:underline}
+.vsl-vtl-node{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:999px;background:var(--vtl-item-accent,var(--vtl-accent));color:#fff;font-family:${monoFont};font-size:.72rem;font-weight:700;box-shadow:0 0 0 4px var(--canvas)}
+/* Visual Timeline Layout 1: Alternating Spine */
+.vsl-vtl-alternating .vsl-vtl-track{position:relative;display:flex;flex-direction:column;gap:26px;padding:8px 0}
+.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%);background:rgba(37,99,235,.32);background:color-mix(in srgb,var(--vtl-accent) 32%,transparent)}
+.vsl-vtl-alternating .vsl-vtl-item{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:36px;align-items:start}
+.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card{grid-column:1}
+.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:2}
+.vsl-vtl-alternating .vsl-vtl-node{position:absolute;left:50%;top:18px;transform:translateX(-50%);z-index:2}
+/* Visual Timeline Layout 2: Horizontal Rail */
+.vsl-vtl-horizontal-cards .vsl-vtl-track{position:relative;display:flex;gap:18px;overflow-x:auto;padding:16px 6px 14px;scroll-snap-type:x mandatory;scrollbar-width:thin}
+.vsl-vtl-horizontal-cards .vsl-vtl-item{flex:0 0 min(300px,82vw);scroll-snap-align:start;position:relative;padding-top:24px}
+.vsl-vtl-horizontal-cards.has-progress .vsl-vtl-item::before{content:"";position:absolute;left:0;right:-18px;top:15px;height:2px;background:rgba(37,99,235,.28);background:color-mix(in srgb,var(--vtl-accent) 28%,transparent)}
+.vsl-vtl-horizontal-cards .vsl-vtl-item:last-child::before{right:0}
+.vsl-vtl-horizontal-cards .vsl-vtl-node{position:absolute;left:16px;top:0;z-index:2}
+.vsl-vtl-horizontal-cards .vsl-vtl-card{border-top:3px solid var(--vtl-item-accent,var(--vtl-accent));height:100%}
+/* Visual Timeline Layout 3: Vertical Showcase */
+.vsl-vtl-vertical-showcase .vsl-vtl-track{position:relative;display:flex;flex-direction:column;gap:22px;padding-left:44px}
+.vsl-vtl-vertical-showcase.has-progress .vsl-vtl-track::before{content:"";position:absolute;left:14px;top:8px;bottom:8px;width:2px;background:rgba(37,99,235,.3);background:color-mix(in srgb,var(--vtl-accent) 30%,transparent)}
+.vsl-vtl-vertical-showcase .vsl-vtl-item{position:relative}
+.vsl-vtl-vertical-showcase .vsl-vtl-node{position:absolute;left:-44px;top:18px;z-index:2}
+.vsl-vtl-vertical-showcase .vsl-vtl-card{display:grid;grid-template-columns:240px 1fr;align-items:stretch}
+.vsl-vtl-vertical-showcase .vsl-vtl-media img{height:100%;min-height:170px}
+/* Visual Timeline Layout 4: Compact Roadmap */
+.vsl-vtl-compact-roadmap .vsl-vtl-track{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+.vsl-vtl-compact-roadmap .vsl-vtl-item{position:relative;padding-top:16px}
+.vsl-vtl-compact-roadmap .vsl-vtl-node{position:absolute;left:16px;top:0;z-index:2}
+.vsl-vtl-compact-roadmap .vsl-vtl-card{padding-top:14px;height:100%}
+/* Optional Entry CAPTCHA Gate */
+.vsl-captcha-gate{margin:28px 0}
+.vsl-captcha-card{max-width:540px;margin:0 auto;padding:24px;border-radius:calc(var(--radius) * 1.2);background:var(--surface);border:var(--border);box-shadow:var(--shadow)}
+.vsl-captcha-head{display:flex;align-items:flex-start;gap:14px;margin-bottom:18px}
+.vsl-captcha-icon{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:10px;background:rgba(37,99,235,.14);background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);flex-shrink:0}
+.vsl-captcha-title{margin:0 0 4px;font-size:1.15rem}
+.vsl-captcha-desc{margin:0;font-size:.88rem;opacity:.78;line-height:1.5}
+.vsl-captcha-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
+.vsl-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.vsl-captcha-challenge-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:var(--radius);border:var(--border);background:var(--canvas);margin-bottom:12px}
+.vsl-captcha-prompt{font-family:${monoFont};font-size:1.15rem;font-weight:700;letter-spacing:.04em}
+.vsl-captcha-refresh{padding:6px 10px;border-radius:var(--radius);border:var(--border);background:var(--surface);color:var(--ink);font:inherit;font-size:.78rem;font-weight:600;cursor:pointer}
+.vsl-captcha-refresh:hover{border-color:var(--accent);color:var(--accent)}
+.vsl-captcha-input-row{display:flex;gap:8px;flex-wrap:wrap}
+.vsl-captcha-input{flex:1;min-width:160px;padding:10px 12px;border-radius:var(--radius);border:var(--border);background:var(--canvas);color:var(--ink);font-family:${monoFont};font-size:.92rem}
+.vsl-captcha-submit{padding:10px 18px;border-radius:var(--radius);border:none;background:var(--accent);color:#fff;font:inherit;font-size:.86rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.vsl-captcha-submit:hover{filter:brightness(1.06)}
+.vsl-captcha-status{margin:10px 0 0;font-size:.82rem;min-height:1.2em}
+.vsl-captcha-status.is-error{color:#dc2626}
+.vsl-captcha-status.is-ok{color:#059669}
+.vsl-captcha-slider-wrap{display:flex;flex-direction:column;gap:10px}
+.vsl-captcha-slider-label{font-size:.8rem;opacity:.78}
+.vsl-captcha-slider-track{position:relative;height:46px;border-radius:999px;border:var(--border);background:var(--canvas);overflow:hidden;user-select:none;touch-action:none;display:flex;align-items:center;justify-content:center}
+.vsl-captcha-slider-fill{position:absolute;left:0;top:0;bottom:0;width:44px;background:rgba(37,99,235,.22);background:color-mix(in srgb,var(--accent) 22%,transparent);pointer-events:none}
+.vsl-captcha-slider-thumb{position:absolute;left:3px;top:3px;width:38px;height:38px;border-radius:999px;border:none;background:var(--accent);color:#fff;font-weight:700;font-size:1rem;cursor:grab;z-index:2;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(2,6,23,.2)}
+.vsl-captcha-slider-thumb:active{cursor:grabbing}
+.vsl-captcha-slider-hint{font-size:.82rem;font-weight:600;opacity:.68;pointer-events:none;z-index:1}
+.vsl-captcha-noscript{margin-top:12px;font-size:.84rem;color:#b45309;text-align:center}
 .vsl-array-list{display:grid;gap:8px;padding:16px;background:var(--surface);border-radius:var(--radius);border:var(--border)}
 .vsl-array-list>div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid rgba(15,23,42,.06);padding-bottom:6px}
 .vsl-array-list dt{font-weight:600}
@@ -574,7 +784,7 @@ footer a{color:#cbd5e1;text-decoration:none}
 .vsl-add-btn:hover{filter:brightness(1.06)}
 .vsl-add-btn:disabled{opacity:.45;cursor:not-allowed}
 .vsl-add-btn.added{background:#059669}
-.vsl-cart-backdrop,.vsl-checkout-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);z-index:80;display:none}
+.vsl-cart-backdrop,.vsl-checkout-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.58);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);z-index:80;display:none}
 .vsl-cart-backdrop.open{display:flex;justify-content:flex-end}
 .vsl-checkout-backdrop.open{display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto}
 .vsl-cart-drawer{width:min(430px,100vw);height:100%;background:var(--canvas);color:var(--ink);border-left:var(--border);display:flex;flex-direction:column;box-shadow:-20px 0 50px rgba(15,23,42,.25)}
@@ -612,14 +822,32 @@ footer a{color:#cbd5e1;text-decoration:none}
 .vsl-receipt-box{padding:16px;border-radius:var(--radius);background:rgba(5,150,105,.09);border:1px solid rgba(5,150,105,.32);margin-bottom:14px}
 .vsl-btn-secondary{padding:10px 14px;border-radius:var(--radius);border:var(--border);background:transparent;color:var(--ink);font:inherit;font-size:.84rem;font-weight:600;cursor:pointer}
 .vsl-modal-actions{display:flex;justify-content:space-between;gap:10px;margin-top:12px;flex-wrap:wrap}
-.vsl-entry-tags{margin-top:36px;padding-top:18px;border-top:1px solid color-mix(in srgb,var(--ink,#0f172a) 14%,transparent);display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.vsl-entry-tags{margin-top:36px;padding-top:18px;border-top:1px solid var(--muted-line,rgba(15,23,42,.12));border-top-color:color-mix(in srgb,var(--ink,#0f172a) 14%,transparent);display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .vsl-entry-tags-label{font-family:var(--font-mono,monospace);font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.65}
 .vsl-entry-tags-list{display:flex;flex-wrap:wrap;gap:8px}
+.vsl-post-nav{margin-top:44px;padding-top:24px;border-top:1px solid var(--muted-line,rgba(15,23,42,.12));border-top-color:color-mix(in srgb,var(--ink,#0f172a) 14%,transparent);display:flex;flex-direction:column;gap:18px}
+.vsl-post-nav-arrows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.vsl-post-nav-card{display:flex;flex-direction:column;gap:4px;padding:16px 18px;border-radius:var(--radius,10px);background:var(--surface,#fff);border:var(--border,1px solid rgba(15,23,42,.12));text-decoration:none;color:var(--ink,#0f172a);transition:border-color .18s ease,transform .18s ease,box-shadow .18s ease}
+.vsl-post-nav-card.is-next{text-align:right;align-items:flex-end}
+.vsl-post-nav-card:not(.is-disabled):hover{border-color:var(--accent,#2563eb);transform:translateY(-2px);box-shadow:0 8px 20px rgba(15,23,42,.08)}
+.vsl-post-nav-card.is-disabled{opacity:.42;cursor:default;pointer-events:none}
+.vsl-post-nav-dir{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono,monospace);font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--accent,#2563eb)}
+.vsl-post-nav-card.is-disabled .vsl-post-nav-dir{color:var(--ink,#0f172a)}
+.vsl-post-nav-title{font-size:.96rem;font-weight:600;line-height:1.35;color:var(--ink,#0f172a)}
+.vsl-post-nav-pages{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.vsl-post-nav-pages-list{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
+.vsl-post-nav-num{display:inline-flex;align-items:center;justify-content:center;min-width:36px;height:36px;padding:0 10px;border-radius:var(--radius,8px);border:var(--border,1px solid rgba(15,23,42,.14));background:var(--surface,#fff);color:var(--ink,#0f172a);text-decoration:none;font-size:.84rem;font-weight:600;font-variant-numeric:tabular-nums;transition:border-color .16s ease,background .16s ease,color .16s ease}
+.vsl-post-nav-num:hover:not(.is-current):not(.is-disabled){border-color:var(--accent,#2563eb);color:var(--accent,#2563eb)}
+.vsl-post-nav-num.is-current{background:var(--accent,#2563eb);border-color:var(--accent,#2563eb);color:#ffffff;font-weight:700}
+.vsl-post-nav-num.is-disabled{opacity:.38;pointer-events:none}
+.vsl-post-nav-ellipsis{padding:0 4px;opacity:.55;font-size:.86rem}
+.vsl-post-nav-counter{font-family:var(--font-mono,monospace);font-size:.76rem;opacity:.68;font-variant-numeric:tabular-nums}
 ${scrollCss}
 ${postCardCss}
 ${buildSitePluginsCss(state.plugins)}
-@media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}}
+@media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
+  return optimizeCss(rawCss);
 }
 
 function buildStaticRuntimeScript(state: CmsStateBundle): string {
@@ -627,15 +855,76 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
 
-  return `(function(){
+  const runtimeJs = `(function(){
   var cfg = ${JSON.stringify(scroll)};
   var depth = document.documentElement.getAttribute('data-depth') || '';
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var raf = window.requestAnimationFrame || function(fn){ return setTimeout(fn, 16); };
+
+  // Cross-browser safe NodeList/Array iterator (works on older Safari & Edge)
+  function each(list, fn){
+    if (!list) return;
+    for (var i = 0; i < list.length; i++) fn(list[i], i);
+  }
+
+  // Pause continuous CSS animations when tab is hidden (0% background GPU/CPU)
+  function syncVisibilityState(){
+    document.documentElement.classList.toggle('vsl-tab-hidden', Boolean(document.hidden));
+  }
+  if ('hidden' in document) {
+    document.addEventListener('visibilitychange', syncVisibilityState);
+    syncVisibilityState();
+  }
+
+  // Unified rAF-coalesced scroll & debounced resize scheduler (zero forced layout thrashing)
+  var cachedDocHeight = 0;
+  var cachedWinHeight = 0;
+  var scrollJobs = [];
+  var resizeJobs = [];
+  var scrollScheduled = false;
+  var resizeTimer = 0;
+
+  function measureViewport(){
+    cachedWinHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    cachedDocHeight = Math.max(
+      document.documentElement.scrollHeight || 0,
+      document.body ? document.body.scrollHeight : 0
+    );
+  }
+  measureViewport();
+
+  function runScrollJobs(){
+    scrollScheduled = false;
+    var top = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+    for (var i = 0; i < scrollJobs.length; i++) {
+      scrollJobs[i](top, cachedDocHeight, cachedWinHeight);
+    }
+  }
+  function onGlobalScroll(){
+    if (!scrollScheduled && scrollJobs.length) {
+      scrollScheduled = true;
+      raf(runScrollJobs);
+    }
+  }
+  function onGlobalResize(){
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function(){
+      measureViewport();
+      for (var i = 0; i < resizeJobs.length; i++) resizeJobs[i]();
+      if (scrollJobs.length) runScrollJobs();
+    }, 120);
+  }
+  window.addEventListener('scroll', onGlobalScroll, { passive: true });
+  window.addEventListener('resize', onGlobalResize, { passive: true });
+  window.addEventListener('load', function(){
+    measureViewport();
+    if (scrollJobs.length) runScrollJobs();
+  }, { passive: true });
 
   // 0. Generated Website Light & Dark Theme Switcher
   var themeToggleBtns = document.querySelectorAll('[data-vsl-site-theme-toggle]');
   function syncThemeToggleUI(mode){
-    themeToggleBtns.forEach(function(btn){
+    each(themeToggleBtns, function(btn){
       var isDark = mode === 'dark';
       btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
       btn.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
@@ -656,7 +945,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   if (themeToggleBtns.length) {
     var initTheme = document.documentElement.getAttribute('data-theme') || 'light';
     syncThemeToggleUI(initTheme);
-    themeToggleBtns.forEach(function(btn){
+    each(themeToggleBtns, function(btn){
       btn.addEventListener('click', function(){
         var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
         applySiteTheme(cur === 'dark' ? 'light' : 'dark', true);
@@ -664,13 +953,13 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     });
   }
 
-  // 1. Scroll Animator & Reading Progress Bar
+  // 1. Scroll Animator & Compositor-Only Reading Progress Bar
   if (cfg.enabled && !reduce) {
     document.documentElement.classList.add('vsl-scroll-ready');
     var nodes = document.querySelectorAll('[data-vsl-scroll]');
     if ('IntersectionObserver' in window && nodes.length) {
       var io = new IntersectionObserver(function(entries){
-        entries.forEach(function(entry){
+        each(entries, function(entry){
           var el = entry.target;
           var delay = Number(el.getAttribute('data-vsl-delay') || 0);
           if (entry.isIntersecting) {
@@ -682,27 +971,25 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
           }
         });
       }, { threshold: 0.12 });
-      nodes.forEach(function(n){ io.observe(n); });
+      each(nodes, function(n){ io.observe(n); });
     } else {
-      nodes.forEach(function(n){ n.classList.add('vsl-in-view'); });
+      each(nodes, function(n){ n.classList.add('vsl-in-view'); });
     }
 
     var bar = cfg.progressBar ? document.querySelector('.vsl-scroll-progress') : null;
     var parallaxEls = cfg.parallaxEnabled ? document.querySelectorAll('[data-vsl-parallax]') : [];
-    var onScroll = function(){
-      var top = window.scrollY || document.documentElement.scrollTop || 0;
-      var max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      var pct = Math.min(100, Math.max(0, (top / max) * 100));
-      if (bar) bar.style.width = pct.toFixed(2) + '%';
-      if (parallaxEls.length && cfg.parallaxIntensity > 0) {
-        var shift = Math.min(48, (top * cfg.parallaxIntensity) / 140);
-        parallaxEls.forEach(function(img){
-          img.style.transform = 'translate3d(0,' + shift.toFixed(1) + 'px,0) scale(1.06)';
-        });
-      }
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    if (bar || (parallaxEls.length && cfg.parallaxIntensity > 0)) {
+      scrollJobs.push(function(top, docH, winH){
+        var max = Math.max(1, docH - winH);
+        var ratio = Math.min(1, Math.max(0, top / max));
+        if (bar) bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+        if (parallaxEls.length && cfg.parallaxIntensity > 0) {
+          var shift = Math.min(48, (top * cfg.parallaxIntensity) / 140);
+          var tf = 'translate3d(0,' + shift.toFixed(1) + 'px,0) scale(1.06)';
+          each(parallaxEls, function(img){ img.style.transform = tf; });
+        }
+      });
+    }
   }
 
   // 2. Built-In Website Search Engine (inline bootstrap + live JSON fallback + magnifying glass trigger)
@@ -1737,40 +2024,374 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     });
   }
 
-  // 11. "Top to the Page" plugin (visible only when reaching page bottom; click scrolls to top, nothing else)
+  // 11. "Top to the Page" plugin (coalesced into shared rAF scroll loop; click scrolls to top)
   var topPageBtn = document.querySelector('[data-vsl-top-page]');
   if (topPageBtn) {
     var bottomThreshold = Math.max(40, Number(topPageBtn.getAttribute('data-threshold')) || 220);
-    function updateTopPageVisibility(){
-      var scrollY = window.scrollY || window.pageYOffset || 0;
-      var docHeight = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
-      var atBottom = scrollY > 60 && (scrollY + window.innerHeight >= docHeight - bottomThreshold);
-      topPageBtn.classList.toggle('vsl-top-visible', atBottom);
-    }
-    window.addEventListener('scroll', updateTopPageVisibility, { passive: true });
-    window.addEventListener('resize', updateTopPageVisibility, { passive: true });
-    updateTopPageVisibility();
+    var lastTopVisible = false;
+    scrollJobs.push(function(scrollY, docHeight, winHeight){
+      var atBottom = scrollY > 60 && (scrollY + winHeight >= docHeight - bottomThreshold);
+      if (atBottom !== lastTopVisible) {
+        lastTopVisible = atBottom;
+        topPageBtn.classList.toggle('vsl-top-visible', atBottom);
+      }
+    });
     topPageBtn.addEventListener('click', function(){
-      window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+      try {
+        window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+      } catch (_e) {
+        window.scrollTo(0, 0);
+      }
     });
   }
 
-  // 12. "Ticker" scrolling news banner speed calibration
-  document.querySelectorAll('[data-vsl-ticker]').forEach(function(bar){
-    var speed = Math.max(15, Number(bar.getAttribute('data-speed')) || 70);
-    var track = bar.querySelector('.vsl-ticker-track');
-    if (!track) return;
-    function syncTickerDuration(){
-      var halfWidth = track.scrollWidth / 2;
-      if (halfWidth > 0) {
-        var durSec = Math.max(4, halfWidth / speed);
-        track.style.setProperty('--vsl-ticker-dur', durSec.toFixed(2) + 's');
+  if (scrollJobs.length) runScrollJobs();
+
+  // 12. "Ticker" scrolling news banner (debounced calibration + off-screen GPU pause)
+  var tickerBars = document.querySelectorAll('[data-vsl-ticker]');
+  if (tickerBars.length) {
+    var tickerIo = ('IntersectionObserver' in window) ? new IntersectionObserver(function(entries){
+      each(entries, function(entry){
+        entry.target.classList.toggle('vsl-ticker-paused', !entry.isIntersecting);
+      });
+    }, { threshold: 0.01 }) : null;
+
+    each(tickerBars, function(bar){
+      var speed = Math.max(15, Number(bar.getAttribute('data-speed')) || 70);
+      var track = bar.querySelector('.vsl-ticker-track');
+      if (!track) return;
+      function syncTickerDuration(){
+        var halfWidth = track.scrollWidth / 2;
+        if (halfWidth > 0) {
+          var durSec = Math.max(4, halfWidth / speed);
+          track.style.setProperty('--vsl-ticker-dur', durSec.toFixed(2) + 's');
+        }
+      }
+      syncTickerDuration();
+      resizeJobs.push(syncTickerDuration);
+      if (tickerIo) tickerIo.observe(bar);
+    });
+  }
+
+  // 13. 3D Flip-Flop Post Cards click/button toggle
+  each(document.querySelectorAll('[data-vsl-flip-toggle]'), function(btn){
+    btn.addEventListener('click', function(ev){
+      ev.preventDefault();
+      ev.stopPropagation();
+      var card = btn.closest ? btn.closest('.vsl-flip-card') : null;
+      if (card) card.classList.toggle('vsl-flipped');
+    });
+  });
+  each(document.querySelectorAll('.vsl-flip-card[data-flip-trigger="click"]'), function(card){
+    card.addEventListener('click', function(ev){
+      if (ev.target && ev.target.closest && ev.target.closest('a,button')) return;
+      card.classList.toggle('vsl-flipped');
+    });
+  });
+
+  // 14. Delegated GPU-Composited Chart Tooltips (Sankey, Chord, World Map — 3 listeners total)
+  var chartTipEl = null;
+  var chartTipActiveEl = null;
+  var tipRafPending = false;
+  var tipClientX = 0;
+  var tipClientY = 0;
+  function getChartTipEl(){
+    if (!chartTipEl) {
+      chartTipEl = document.createElement('div');
+      chartTipEl.className = 'vsl-chart-tooltip';
+      chartTipEl.setAttribute('role', 'tooltip');
+      document.body.appendChild(chartTipEl);
+    }
+    return chartTipEl;
+  }
+  function paintChartTip(){
+    tipRafPending = false;
+    if (!chartTipEl || !chartTipActiveEl) return;
+    var tx = Math.max(8, Math.min((window.innerWidth || 1024) - 290, tipClientX + 14));
+    var ty = Math.max(8, tipClientY - 38);
+    chartTipEl.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
+  }
+  function findTipTarget(node){
+    var cur = node;
+    while (cur && cur !== document) {
+      if (cur.getAttribute && cur.getAttribute('data-vsl-tip')) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  var chartTipDelegated = false;
+  function wireChartTooltips(){
+    if (chartTipDelegated) return;
+    if (!document.querySelector('[data-vsl-tip]')) return;
+    chartTipDelegated = true;
+    document.addEventListener('mouseover', function(ev){
+      var target = findTipTarget(ev.target);
+      if (!target) return;
+      var tip = target.getAttribute('data-vsl-tip');
+      if (!tip) return;
+      chartTipActiveEl = target;
+      var box = getChartTipEl();
+      box.textContent = tip;
+      tipClientX = ev.clientX || 0;
+      tipClientY = ev.clientY || 0;
+      paintChartTip();
+      box.classList.add('visible');
+    }, { passive: true });
+    document.addEventListener('mousemove', function(ev){
+      if (!chartTipActiveEl) return;
+      tipClientX = ev.clientX || 0;
+      tipClientY = ev.clientY || 0;
+      if (!tipRafPending) {
+        tipRafPending = true;
+        raf(paintChartTip);
+      }
+    }, { passive: true });
+    document.addEventListener('mouseout', function(ev){
+      if (!chartTipActiveEl) return;
+      var related = findTipTarget(ev.relatedTarget);
+      if (related === chartTipActiveEl) return;
+      chartTipActiveEl = null;
+      if (chartTipEl) chartTipEl.classList.remove('visible');
+    }, { passive: true });
+  }
+  wireChartTooltips();
+
+  // 15. Visual Timeline Horizontal Rail Controls (with legacy Safari scrollLeft fallback)
+  function wireVisualTimelines(root){
+    var scope = root || document;
+    each(scope.querySelectorAll('[data-vsl-visual-timeline]'), function(sec){
+      if (sec.getAttribute('data-vsl-vtl-bound') === '1') return;
+      sec.setAttribute('data-vsl-vtl-bound', '1');
+      var track = sec.querySelector('[data-vsl-vtl-track]');
+      var prevBtn = sec.querySelector('[data-vsl-vtl-prev]');
+      var nextBtn = sec.querySelector('[data-vsl-vtl-next]');
+      function shiftTrack(dx){
+        if (!track) return;
+        try {
+          if (track.scrollBy) track.scrollBy({ left: dx, behavior: reduce ? 'auto' : 'smooth' });
+          else track.scrollLeft += dx;
+        } catch (_e) {
+          track.scrollLeft += dx;
+        }
+      }
+      if (track && prevBtn) prevBtn.addEventListener('click', function(){ shiftTrack(-330); });
+      if (track && nextBtn) nextBtn.addEventListener('click', function(){ shiftTrack(330); });
+    });
+  }
+  wireVisualTimelines(document);
+
+  // 16. Optional Entry CAPTCHA Gate (Math, SVG Visual Code, Interactive Slider — zero cookies, strict CSP)
+  function captchaRand(max){
+    var bound = Math.max(1, max);
+    if (window.crypto && window.crypto.getRandomValues) {
+      var u = new Uint32Array(1);
+      window.crypto.getRandomValues(u);
+      return u[0] % bound;
+    }
+    return Math.floor(Math.random() * bound);
+  }
+  function decodeBase64Utf8(b64){
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(bytes);
+    return decodeURIComponent(escape(bin));
+  }
+  function buildVisualCodeSvgDoc(code, difficulty){
+    var W = 220, H = 64;
+    var noise = difficulty === 'easy' ? 3 : difficulty === 'hard' ? 8 : 5;
+    var cols = ['#1e3a8a','#0f766e','#7c2d12','#4c1d95','#be123c','#0f172a'];
+    var parts = ['<rect x="0" y="0" width="' + W + '" height="' + H + '" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>'];
+    for (var i = 0; i < noise; i++) {
+      parts.push('<line x1="' + captchaRand(W) + '" y1="' + captchaRand(H) + '" x2="' + captchaRand(W) + '" y2="' + captchaRand(H) + '" stroke="' + cols[captchaRand(cols.length)] + '" stroke-opacity="0.22" stroke-width="' + (1 + captchaRand(2)) + '"/>');
+    }
+    var step = (W - 36) / code.length;
+    for (var j = 0; j < code.length; j++) {
+      var x = Math.round(22 + j * step + captchaRand(5));
+      var y = Math.round(38 + (captchaRand(13) - 6));
+      var rot = captchaRand(34) - 17;
+      parts.push('<text x="' + x + '" y="' + y + '" font-family="ui-monospace,monospace" font-size="25" font-weight="800" fill="' + cols[captchaRand(cols.length)] + '" transform="rotate(' + rot + ' ' + x + ' ' + y + ')">' + code[j] + '</text>');
+    }
+    var svgStr = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Verification code">' + parts.join('') + '</svg>';
+    var parsed = new DOMParser().parseFromString(svgStr, 'image/svg+xml');
+    return parsed.documentElement;
+  }
+
+  document.querySelectorAll('[data-vsl-captcha-gate]').forEach(function(gate){
+    var cid = gate.getAttribute('data-captcha-id') || '';
+    var mode = gate.getAttribute('data-captcha-mode') || 'math';
+    var diff = gate.getAttribute('data-captcha-difficulty') || 'medium';
+    var remember = gate.getAttribute('data-captcha-remember') === 'true';
+    var target = document.querySelector('[data-vsl-captcha-target="' + cid + '"]');
+    var payloadEl = gate.querySelector('.vsl-captcha-payload');
+    var form = gate.querySelector('[data-vsl-captcha-form]');
+    var promptEl = gate.querySelector('[data-vsl-captcha-prompt]');
+    var inputEl = gate.querySelector('[data-vsl-captcha-input]');
+    var hpEl = gate.querySelector('[data-vsl-captcha-hp]');
+    var refreshBtn = gate.querySelector('[data-vsl-captcha-refresh]');
+    var statusEl = gate.querySelector('[data-vsl-captcha-status]');
+    if (!target || !payloadEl) return;
+
+    function unlockGate(){
+      try {
+        var parsed = JSON.parse(payloadEl.textContent || '{}');
+        var html = parsed && parsed.htmlB64 ? decodeBase64Utf8(parsed.htmlB64) : '';
+        var frag = document.createRange().createContextualFragment(html);
+        target.replaceChildren(frag);
+        target.hidden = false;
+        gate.hidden = true;
+        if (remember) {
+          try { sessionStorage.setItem('vsl-captcha-ok:' + cid, '1'); } catch (_e) {}
+        }
+        wireChartTooltips(target);
+        wireVisualTimelines(target);
+      } catch (_err) {
+        if (statusEl) {
+          statusEl.textContent = 'Unable to decode protected content.';
+          statusEl.className = 'vsl-captcha-status is-error';
+        }
       }
     }
-    syncTickerDuration();
-    window.addEventListener('resize', syncTickerDuration, { passive: true });
+
+    if (remember) {
+      try {
+        if (sessionStorage.getItem('vsl-captcha-ok:' + cid) === '1') {
+          unlockGate();
+          return;
+        }
+      } catch (_e) {}
+    }
+
+    var expectedAnswer = '';
+    var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+    function rollChallenge(){
+      if (statusEl) {
+        statusEl.textContent = '';
+        statusEl.className = 'vsl-captcha-status';
+      }
+      if (inputEl) inputEl.value = '';
+      if (mode === 'math' && promptEl) {
+        if (diff === 'easy') {
+          var a = 2 + captchaRand(8), b = 1 + captchaRand(8);
+          expectedAnswer = String(a + b);
+          promptEl.textContent = a + ' + ' + b + ' = ?';
+        } else if (diff === 'hard') {
+          var ha = 3 + captchaRand(7), hb = 3 + captchaRand(7), hc = 1 + captchaRand(9);
+          expectedAnswer = String(ha * hb + hc);
+          promptEl.textContent = '(' + ha + ' × ' + hb + ') + ' + hc + ' = ?';
+        } else {
+          var ma = 6 + captchaRand(14), mb = 2 + captchaRand(11);
+          if (captchaRand(2) === 1 && ma > mb) {
+            expectedAnswer = String(ma - mb);
+            promptEl.textContent = ma + ' − ' + mb + ' = ?';
+          } else {
+            expectedAnswer = String(ma + mb);
+            promptEl.textContent = ma + ' + ' + mb + ' = ?';
+          }
+        }
+      } else if (mode === 'visual-code' && promptEl) {
+        var len = diff === 'easy' ? 4 : diff === 'hard' ? 7 : 5;
+        var code = '';
+        for (var i = 0; i < len; i++) code += alphabet[captchaRand(alphabet.length)];
+        expectedAnswer = code;
+        promptEl.replaceChildren(document.importNode(buildVisualCodeSvgDoc(code, diff), true));
+      }
+    }
+
+    if (mode === 'slider') {
+      var track = gate.querySelector('[data-vsl-captcha-slider-track]');
+      var fill = gate.querySelector('[data-vsl-captcha-slider-fill]');
+      var thumb = gate.querySelector('[data-vsl-captcha-slider-thumb]');
+      var hint = gate.querySelector('[data-vsl-captcha-slider-hint]');
+      if (track && thumb) {
+        var pct = 0;
+        var dragging = false;
+        function applySlider(nextPct){
+          pct = Math.max(0, Math.min(100, nextPct));
+          var maxPx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
+          var leftPx = 3 + (maxPx * pct) / 100;
+          thumb.style.left = leftPx + 'px';
+          if (fill) fill.style.width = (leftPx + thumb.offsetWidth / 2) + 'px';
+          thumb.setAttribute('aria-valuenow', String(Math.round(pct)));
+          if (pct >= 92) {
+            if (hpEl && hpEl.value) return;
+            dragging = false;
+            if (hint) hint.textContent = 'Verified ✓';
+            if (statusEl) {
+              statusEl.textContent = 'Verified! Unlocking content…';
+              statusEl.className = 'vsl-captcha-status is-ok';
+            }
+            setTimeout(unlockGate, 180);
+          }
+        }
+        function pctFromClientX(clientX){
+          var rect = track.getBoundingClientRect();
+          var maxPx = Math.max(1, rect.width - thumb.offsetWidth - 6);
+          return ((clientX - rect.left - thumb.offsetWidth / 2) / maxPx) * 100;
+        }
+        thumb.addEventListener('pointerdown', function(ev){
+          dragging = true;
+          if (thumb.setPointerCapture) {
+            try { thumb.setPointerCapture(ev.pointerId); } catch (_e) {}
+          }
+        });
+        window.addEventListener('pointermove', function(ev){
+          if (!dragging) return;
+          applySlider(pctFromClientX(ev.clientX));
+        });
+        window.addEventListener('pointerup', function(){
+          if (!dragging) return;
+          dragging = false;
+          if (pct < 92) applySlider(0);
+        });
+        thumb.addEventListener('keydown', function(ev){
+          if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            applySlider(pct + 20);
+          } else if (ev.key === 'End' || ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            applySlider(100);
+          } else if (ev.key === 'ArrowLeft' || ev.key === 'Home') {
+            ev.preventDefault();
+            applySlider(0);
+          }
+        });
+      }
+    } else {
+      rollChallenge();
+      if (refreshBtn) refreshBtn.addEventListener('click', rollChallenge);
+      if (form) {
+        form.addEventListener('submit', function(ev){
+          ev.preventDefault();
+          if (hpEl && hpEl.value) {
+            if (statusEl) {
+              statusEl.textContent = 'Verification rejected.';
+              statusEl.className = 'vsl-captcha-status is-error';
+            }
+            return;
+          }
+          var val = inputEl ? String(inputEl.value || '').trim().toUpperCase() : '';
+          if (!val || val !== expectedAnswer.toUpperCase()) {
+            if (statusEl) {
+              statusEl.textContent = 'Incorrect answer — please try the new challenge.';
+              statusEl.className = 'vsl-captcha-status is-error';
+            }
+            rollChallenge();
+            if (inputEl) inputEl.focus();
+            return;
+          }
+          if (statusEl) {
+            statusEl.textContent = 'Verified! Unlocking content…';
+            statusEl.className = 'vsl-captcha-status is-ok';
+          }
+          unlockGate();
+        });
+      }
+    }
   });
 })();`;
+  return optimizeJs(runtimeJs);
 }
 
 interface PageRenderContext {
@@ -1980,6 +2601,8 @@ function buildHtmlDocument(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="${escapeHtml(modes.light.canvas)}" />
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
   <meta name="generator" content="Verselio Flat-File CMS" />
@@ -1989,12 +2612,13 @@ function buildHtmlDocument(
   <link rel="stylesheet" href="${depthPrefix}assets/style.css${vQuery}" />
 </head>
 <body>
+  <a class="vsl-skip-link" href="#main-content">Skip to content</a>
   ${progressHtml}
   ${pluginInjections.topTickerHtml}
   <header class="site-header">
     <div class="container row">
       <a class="brand" href="${depthPrefix}index.html">${escapeHtml(state.siteSettings.siteName)}</a>
-      <nav>${navLinks}<a href="${depthPrefix}search.html">Search</a></nav>
+      <nav aria-label="Primary navigation">${navLinks}<a href="${depthPrefix}search.html">Search</a></nav>
       <div class="site-actions">
         <div class="vsl-search-box">
           <input type="search" class="search-input" placeholder="Search site... (/)" aria-label="Search website" data-vsl-search-input="true" autocomplete="off" />
@@ -2006,7 +2630,7 @@ function buildHtmlDocument(
       </div>
     </div>
   </header>
-  <main class="container">
+  <main id="main-content" class="container">
     ${bodyHtml}
   </main>
   <footer class="site-footer">
@@ -2029,9 +2653,7 @@ function buildHtmlDocument(
 </body>
 </html>`;
 
-  return state.cmsSettings.minifyStaticHtml
-    ? html.replace(/>\s+</g, '><').replace(/\n\s+/g, '\n')
-    : html;
+  return state.cmsSettings.minifyStaticHtml ? optimizeHtml(html) : html;
 }
 
 export interface StaticBuildArtifacts {
@@ -2139,7 +2761,7 @@ export async function buildStaticSiteZip(
       type: 'gallery',
     })),
   ];
-  addText('search-index.json', JSON.stringify(searchIndex, null, 2));
+  addText('search-index.json', JSON.stringify(searchIndex));
   const searchIndexInlineJson = safeInlineJson(searchIndex);
   const docOpts = { searchIndexJson: searchIndexInlineJson, buildStamp, mapAssetUrl };
   const searchIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
@@ -2182,24 +2804,40 @@ export async function buildStaticSiteZip(
     .join(';');
   const leadSlug = lead ? safeExportSlug(lead.slug, lead.id) : '';
   const heroHtml = lead
-    ? `<section class="hero"${revealAttr}><div><p class="meta">Featured Essay · ${escapeHtml(lead.monthFolder)}</p><h1>${escapeHtml(lead.title)}</h1><p>${escapeHtml(lead.excerpt)}</p><a class="btn" href="posts/${escapeHtml(leadSlug)}.html">Read Essay</a></div>${lead.heroImage ? `<div class="vsl-fx-wrap"><img src="${escapeHtml(mapAssetUrl(lead.heroImage))}" alt="${escapeHtml(lead.title)}" data-vsl-parallax="true"${leadStyle ? ` style="${escapeHtml(leadStyle)}"` : ''} /></div>` : ''}</section>`
+    ? `<section class="hero"${revealAttr}><div><p class="meta">Featured Essay · ${escapeHtml(lead.monthFolder)}</p><h1>${escapeHtml(lead.title)}</h1><p>${escapeHtml(lead.excerpt)}</p><a class="btn" href="posts/${escapeHtml(leadSlug)}.html">Read Essay</a></div>${lead.heroImage ? `<div class="vsl-fx-wrap"><img src="${escapeHtml(mapAssetUrl(lead.heroImage))}" alt="${escapeHtml(lead.title)}" fetchpriority="high" decoding="async" data-vsl-parallax="true"${leadStyle ? ` style="${escapeHtml(leadStyle)}"` : ''} /></div>` : ''}</section>`
     : '';
 
-  const isHorizontalCard = cardCfg.layout === 'horizontal-left' || cardCfg.layout === 'horizontal-right';
-  const isOverlayCard = cardCfg.layout === 'overlay';
+  const isDiagonalCard = cardCfg.layout === 'diagonal-split' || cardCfg.layout === 'diagonal-dark';
+  const isHorizontalCard =
+    cardCfg.layout === 'horizontal-left' || cardCfg.layout === 'horizontal-right' || isDiagonalCard;
+  const isOverlayCard = cardCfg.layout === 'overlay' || cardCfg.layout === 'numbered-cover';
+  const isNumberedCard = cardCfg.layout === 'numbered-cover';
+  const isKnockoutCard = cardCfg.layout === 'inset-knockout';
+  const isMaterialAvatarCard = cardCfg.layout === 'material-avatar';
+  const isTeaserThumbCard = cardCfg.layout === 'teaser-thumb';
+  const isMirrorCard = cardCfg.layout === 'mirror-reflect';
+  const isFlipCard = isFlipFlopAnimation(cardCfg.animation);
+
   const tiltAttr =
-    cardCfg.effect3d === 'tilt-subtle' ||
-    cardCfg.effect3d === 'tilt-deep' ||
-    cardCfg.effect3d === 'parallax-depth'
+    !isFlipCard &&
+    (cardCfg.effect3d === 'tilt-subtle' ||
+      cardCfg.effect3d === 'tilt-deep' ||
+      cardCfg.effect3d === 'parallax-depth')
       ? ` data-vsl-tilt="${escapeHtml(cardCfg.effect3d)}"`
       : '';
-  const parallaxCardCls = cardCfg.effect3d === 'parallax-depth' ? ' vsl-3d-parallax-depth' : '';
+  const parallaxCardCls =
+    !isFlipCard && cardCfg.effect3d === 'parallax-depth' ? ' vsl-3d-parallax-depth' : '';
   const anchorSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="3"/><line x1="12" y1="22" x2="12" y2="8"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/></svg>`;
   const heartSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`;
+  const safeCssBgUrl = (rawUrl: string): string => {
+    const cleaned = sanitizeMediaUrl(rawUrl).replace(/["'()\\<>]/g, '');
+    return cleaned ? `url('${escapeHtml(cleaned)}')` : 'none';
+  };
 
   const postCards = publishedPosts
     .map((p, idx) => {
       const pSlug = safeExportSlug(p.slug, p.id);
+      const mappedHero = p.heroImage ? mapAssetUrl(p.heroImage) : '';
       const mediaFx = p.heroImage ? mediaByUrl.get(p.heroImage)?.effects : undefined;
       const fx = mediaFx ? buildImageFilterCss(mediaFx) : 'none';
       const clip = mediaFx ? buildGeometricClipPath(mediaFx.geometricMask) : 'none';
@@ -2211,32 +2849,52 @@ export async function buildStaticSiteZip(
         .join(';');
       const delayAttr = scrollCfg.enabled ? ` data-vsl-delay="${Math.min(360, idx * scrollCfg.staggerMs)}"` : '';
       const author = authorsById.get(p.authorId);
+      const authorName = author?.name || 'Editorial';
+      const authorInitials = authorName
+        .split(/\s+/)
+        .map((w) => w[0] || '')
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
       const metaParts: string[] = [];
       if (cardCfg.showDate) metaParts.push(escapeHtml(p.monthFolder));
-      if (cardCfg.showAuthor) metaParts.push(escapeHtml(author?.name || 'Editorial'));
+      if (cardCfg.showAuthor) metaParts.push(escapeHtml(authorName));
       if (cardCfg.showReadingTime) metaParts.push(`${estimateReadingMinutes(p)} min read`);
 
+      const altReverseCls =
+        isDiagonalCard &&
+        (cardCfg.imageShape === 'diagonal-right' ? idx % 2 === 0 : idx % 2 === 1)
+          ? ' vsl-alt-reverse'
+          : '';
+
       const topOrnament =
-        cardCfg.accentOrnament === 'top-bar' && !isOverlayCard
+        cardCfg.accentOrnament === 'top-bar' && !isOverlayCard && !isMirrorCard
           ? `<div class="vsl-card-ornament-top" aria-hidden="true"></div>`
           : '';
       const bottomOrnament =
-        cardCfg.accentOrnament === 'bottom-bar' && !isOverlayCard
+        cardCfg.accentOrnament === 'bottom-bar' && !isOverlayCard && !isMirrorCard
           ? `<div class="vsl-card-ornament-bottom" aria-hidden="true"></div>`
           : '';
       const cornerIdx =
-        cardCfg.accentOrnament === 'corner-index'
+        cardCfg.accentOrnament === 'corner-index' && !isNumberedCard
           ? `<span class="vsl-card-index">${String(idx + 1).padStart(2, '0')}</span>`
           : '';
       const glareHtml =
-        cardCfg.specularGlare && cardCfg.effect3d !== 'none'
+        !isFlipCard && cardCfg.specularGlare && cardCfg.effect3d !== 'none'
           ? `<div class="vsl-card-glare" aria-hidden="true"></div>`
           : '';
-      const mediaHtml = p.heroImage
-        ? `<a class="vsl-card-media" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mapAssetUrl(p.heroImage))}" alt="${escapeHtml(p.title)}"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></a>`
-        : '';
+      const mediaHtml =
+        mappedHero && !isTeaserThumbCard
+          ? `<a class="vsl-card-media" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></a>`
+          : '';
       const sepHtml =
-        cardCfg.separatorStyle !== 'none' && !isOverlayCard && !isHorizontalCard && p.heroImage
+        cardCfg.separatorStyle !== 'none' &&
+        !isOverlayCard &&
+        !isMirrorCard &&
+        !isKnockoutCard &&
+        !isHorizontalCard &&
+        !isTeaserThumbCard &&
+        mappedHero
           ? `<div class="vsl-card-sep vsl-card-sep-${escapeHtml(cardCfg.separatorStyle)}" aria-hidden="true"></div>`
           : '';
 
@@ -2251,7 +2909,7 @@ export async function buildStaticSiteZip(
                 `<button type="button" class="vsl-star-btn${s <= Math.round(baseAvg) ? ' active' : ''}" data-star="${s}" aria-label="Vote ${s} star${s > 1 ? 's' : ''}">★</button>`
             )
             .join('')}<span class="vsl-star-score">${baseAvg.toFixed(1)} (${baseCount})</span></div>`
-        : `<a style="color:var(--accent);font-weight:600;text-decoration:none;font-size:.86rem" href="posts/${escapeHtml(pSlug)}.html">Read article →</a>`;
+        : `<a style="color:var(--vsl-card-accent,var(--accent));font-weight:600;text-decoration:none;font-size:.86rem" href="posts/${escapeHtml(pSlug)}.html">Read article →</a>`;
 
       const heartBtnHtml = cardCfg.showHeartLike
         ? `<button type="button" class="vsl-heart-btn" data-vsl-heart-btn="true" data-post-id="${escapeHtml(p.id)}" data-likes="${likesCount}" aria-pressed="false" aria-label="Like ${escapeHtml(p.title)}" title="Like this post">${heartSvg}<span class="vsl-heart-count">${likesCount}</span></button>`
@@ -2262,16 +2920,22 @@ export async function buildStaticSiteZip(
         ? `<button type="button" class="vsl-copy-link-btn" data-vsl-copy-link="${escapeHtml(canonicalPostUrl)}" aria-label="Copy link to ${escapeHtml(p.title)}" title="Copy post link">${anchorSvg}<span>Link</span></button>`
         : '';
 
-      const rightActions = [heartBtnHtml, copyBtnHtml].filter(Boolean).join('');
+      const flipBtnHtml = isFlipCard
+        ? `<button type="button" class="vsl-flip-toggle-btn" data-vsl-flip-toggle="true" aria-label="Flip ${escapeHtml(p.title)}">Flip</button>`
+        : '';
+
+      const rightActions = [flipBtnHtml, heartBtnHtml, copyBtnHtml].filter(Boolean).join('');
       const rightWrap = rightActions ? `<div style="display:inline-flex;align-items:center;gap:6px">${rightActions}</div>` : '';
 
       const cardCopyHtml = cardCfg.showFullContent
         ? `<div class="vsl-card-full-content">${
             p.paywall.enabled
               ? `<p>${escapeHtml(p.paywall.previewExcerpt || p.excerpt)}</p>`
-              : renderEntryBodyHtml(p, state.animations, state.galleries, state.media, {
-                  resolveAssetUrl: (u) => mapAssetUrl(u, ''),
-                })
+              : p.captcha?.enabled
+                ? `<p>${escapeHtml(p.excerpt)}</p><p class="meta">Human verification required — open post to view full content.</p>`
+                : renderEntryBodyHtml(p, state.animations, state.galleries, state.media, {
+                    resolveAssetUrl: (u) => mapAssetUrl(u, ''),
+                  })
           }</div>`
         : `<p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p>`;
 
@@ -2286,7 +2950,47 @@ export async function buildStaticSiteZip(
               .join('')}</div>`
           : '';
 
-      return `<article class="vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${topOrnament}${cornerIdx}${glareHtml}${mediaHtml}${sepHtml}<div class="vsl-card-body">${metaParts.length ? `<span class="meta">${metaParts.join(' · ')}</span>` : ''}<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>${cardCopyHtml}${cardTagsHtml}<div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>${bottomOrnament}</article>`;
+      // Special layout: Inset Knockout Panel
+      let cardInnerHtml: string;
+      if (isKnockoutCard) {
+        const bgRule = mappedHero ? `background-image:${safeCssBgUrl(mappedHero)}` : '';
+        cardInnerHtml = `${mediaHtml}<div class="vsl-knockout-panel"><h3 class="vsl-knockout-title" style="${bgRule}"><a href="posts/${escapeHtml(pSlug)}.html" style="color:inherit;text-decoration:none">${escapeHtml(p.title)}</a></h3>${cardCopyHtml}${cardTagsHtml}<div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>`;
+      } else {
+        const materialHeadHtml = isMaterialAvatarCard
+          ? `<div class="vsl-material-head"><span class="vsl-material-avatar" aria-hidden="true">${escapeHtml(authorInitials)}</span><div><div style="font-weight:700;font-size:.82rem">${escapeHtml(authorName)}</div><div class="meta" style="font-size:.72rem">${escapeHtml(p.monthFolder)}</div></div></div>`
+          : '';
+        const teaserTopHtml = isTeaserThumbCard
+          ? `<div class="vsl-teaser-top"><div style="min-width:0;flex:1"><h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3><div class="meta">${escapeHtml(cleanCardTags[0] || p.monthFolder)}</div></div>${mappedHero ? `<a class="vsl-teaser-thumb" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async" /></a>` : ''}</div>`
+          : '';
+        const diagonalBarHtml = isDiagonalCard
+          ? `<div class="vsl-card-accent-bar-inline" aria-hidden="true"></div>`
+          : '';
+        const bodyTitleHtml = isTeaserThumbCard
+          ? ''
+          : `<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>`;
+        cardInnerHtml = `${topOrnament}${cornerIdx}${glareHtml}${materialHeadHtml}${teaserTopHtml}${mediaHtml}${sepHtml}<div class="vsl-card-body">${metaParts.length && !isMaterialAvatarCard ? `<span class="meta">${metaParts.join(' · ')}</span>` : ''}${bodyTitleHtml}${diagonalBarHtml}${cardCopyHtml}${cardTagsHtml}<div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>${bottomOrnament}`;
+      }
+
+      if (isFlipCard) {
+        const flipBackTags = cleanCardTags
+          .slice(0, 4)
+          .map((t) => `<a class="vsl-tag-chip" href="search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`)
+          .join('');
+        return `<div class="vsl-flip-card" data-flip-trigger="${escapeHtml(cardCfg.flipTrigger || 'hover')}"${revealAttr}${delayAttr}><div class="vsl-flip-inner"><article class="vsl-flip-front vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${altReverseCls}">${cardInnerHtml}</article><div class="vsl-flip-back"><div><div class="meta">${escapeHtml(p.monthFolder)} · ${escapeHtml(authorName)}</div><h3 class="vsl-card-title" style="margin-top:8px"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3><p class="vsl-card-excerpt" style="margin-top:8px">${escapeHtml(p.excerpt)}</p>${flipBackTags ? `<div class="vsl-card-tags" style="margin-top:10px">${flipBackTags}</div>` : ''}</div><div class="vsl-card-footer"><a style="color:var(--vsl-card-accent,var(--accent));font-weight:700;text-decoration:none" href="posts/${escapeHtml(pSlug)}.html">Open Article →</a><button type="button" class="vsl-flip-toggle-btn" data-vsl-flip-toggle="true">Front</button></div></div></div></div>`;
+      }
+
+      const articleHtml = `<article class="vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${altReverseCls}${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${cardInnerHtml}</article>`;
+
+      if (isNumberedCard) {
+        return `<div class="vsl-numbered-wrap"><div class="vsl-numbered-index">${String(idx + 1).padStart(2, '0')}</div>${articleHtml}</div>`;
+      }
+
+      if (isMirrorCard) {
+        const reflBg = mappedHero ? `background-image:${safeCssBgUrl(mappedHero)}` : '';
+        return `<div class="vsl-mirror-wrap">${articleHtml}${mappedHero ? `<div class="vsl-mirror-reflection" style="${reflBg}" aria-hidden="true"></div>` : ''}</div>`;
+      }
+
+      return articleHtml;
     })
     .join('');
 
@@ -2322,17 +3026,41 @@ export async function buildStaticSiteZip(
   );
 
   // Individual Post Pages (with resolveAssetUrl so gallery/image/flex_gallery/mosaic/timeline images & videos bundle cleanly)
-  for (const post of publishedPosts) {
+  const postNavRefs = publishedPosts.map((p) => ({
+    id: p.id,
+    slug: safeExportSlug(p.slug, p.id),
+    title: p.title,
+    monthFolder: p.monthFolder,
+  }));
+
+  for (let postIdx = 0; postIdx < publishedPosts.length; postIdx++) {
+    const post = publishedPosts[postIdx];
     const pSlug = safeExportSlug(post.slug, post.id);
-    const heroImg = post.heroImage ? `<img src="${escapeHtml(mapAssetUrl(post.heroImage, '../'))}" alt="${escapeHtml(post.title)}" style="width:100%;max-height:420px;object-fit:cover;margin-bottom:24px" />` : '';
-    const bodyContent = post.paywall.enabled
+    const heroImg = post.heroImage ? `<img src="${escapeHtml(mapAssetUrl(post.heroImage, '../'))}" alt="${escapeHtml(post.title)}" fetchpriority="high" decoding="async" style="width:100%;max-height:420px;object-fit:cover;margin-bottom:24px" />` : '';
+    const rawBodyContent = post.paywall.enabled
       ? `<p>${escapeHtml(post.paywall.previewExcerpt || post.excerpt)}</p><aside class="vsl-callout" style="padding:20px;border:1px solid var(--accent);border-radius:var(--radius)"><h3>Premium Edition — $${post.paywall.price.toFixed(2)} ${escapeHtml(post.paywall.currency)}</h3><p>Unlock this publication with PayPal (${escapeHtml(post.paywall.paypalReceiver)}).</p></aside>`
       : renderEntryBodyHtml(post, state.animations, state.galleries, state.media, {
           resolveAssetUrl: (u) => mapAssetUrl(u, '../'),
         });
 
     const postEndTagsHtml = renderEntryEndTagsHtml(post, '../');
-    const postHtml = `<article class="prose"><p class="meta">${escapeHtml(post.monthFolder)}</p><h1>${escapeHtml(post.title)}</h1>${heroImg}${bodyContent}${postEndTagsHtml}</article>`;
+    const gatedPostBody = buildEntryCaptchaGateHtml(
+      post,
+      `${rawBodyContent}${postEndTagsHtml}`,
+      post.captcha
+    );
+    const navEnabled =
+      typeof post.showPostNavigation === 'boolean'
+        ? post.showPostNavigation
+        : state.siteSettings.postNavigationEnabled !== false;
+    const postNavHtml = navEnabled
+      ? renderPostNavigationHtml(postNavRefs, postIdx, {
+          style: state.siteSettings.postNavigationStyle || 'both',
+          showTitles: state.siteSettings.postNavigationShowTitles !== false,
+          resolveHref: (entry) => `${entry.slug}.html`,
+        })
+      : '';
+    const postHtml = `<article class="prose"><p class="meta">${escapeHtml(post.monthFolder)}</p><h1>${escapeHtml(post.title)}</h1>${heroImg}${gatedPostBody}</article>${postNavHtml}`;
     addText(
       `posts/${pSlug}.html`,
       buildHtmlDocument(
@@ -2351,9 +3079,15 @@ export async function buildStaticSiteZip(
     if (page.slug === 'index') continue;
     const filename = page.is404 ? '404.html' : `${safeExportSlug(page.slug, page.id)}.html`;
     const pageEndTagsHtml = renderEntryEndTagsHtml(page, '');
-    const pageHtml = `<article class="prose"><h1>${escapeHtml(page.title)}</h1>${renderEntryBodyHtml(page, state.animations, state.galleries, state.media, {
+    const rawPageBody = renderEntryBodyHtml(page, state.animations, state.galleries, state.media, {
       resolveAssetUrl: (u) => mapAssetUrl(u, ''),
-    })}${pageEndTagsHtml}</article>`;
+    });
+    const gatedPageBody = buildEntryCaptchaGateHtml(
+      page,
+      `${rawPageBody}${pageEndTagsHtml}`,
+      page.captcha
+    );
+    const pageHtml = `<article class="prose"><h1>${escapeHtml(page.title)}</h1>${gatedPageBody}</article>`;
     addText(
       filename,
       buildHtmlDocument(
@@ -2393,7 +3127,7 @@ export async function buildStaticSiteZip(
       })),
     gateways: getEnabledGatewayList(state.paymentGateways),
   };
-  addText('store-data.json', JSON.stringify(storePublicData, null, 2));
+  addText('store-data.json', JSON.stringify(storePublicData));
 
   // Interactive Store Page with Variant Selection, Shopping Cart Drawer & 3-Step Payment Modal
   const productCards = activeProducts
@@ -2417,7 +3151,7 @@ export async function buildStaticSiteZip(
             .join('')}</div>`
         : '';
 
-      return `<article class="card vsl-product-card" data-vsl-product-card="true" data-product-id="${escapeHtml(prod.id)}" data-selected-size="${escapeHtml(defaultSize)}" data-selected-option="${escapeHtml(defaultOption)}">${prod.image ? `<img src="${escapeHtml(mapAssetUrl(prod.image))}" alt="${escapeHtml(prod.title)}" />` : ''}<span class="vsl-stock-pill" data-vsl-stock-pill="true">${prod.stock > 0 ? `${prod.stock} in stock` : 'Out of stock'}</span><div class="card-body"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><h3 style="margin:0">${escapeHtml(prod.title)}</h3><strong style="white-space:nowrap">$${prod.price.toFixed(2)} ${escapeHtml(prod.currency)}</strong></div><p style="margin:0;font-size:.9rem;opacity:.8">${escapeHtml(prod.description)}</p>${sizeChips}${optionChips}<div class="vsl-product-actions" style="margin-top:auto"><div class="vsl-qty-stepper"><button type="button" data-vsl-card-qty-dec="true" aria-label="Decrease quantity for ${escapeHtml(prod.title)}">−</button><span data-vsl-card-qty="true">1</span><button type="button" data-vsl-card-qty-inc="true" aria-label="Increase quantity for ${escapeHtml(prod.title)}">+</button></div><button type="button" class="vsl-add-btn" data-vsl-add-to-cart="true" aria-label="Add ${escapeHtml(prod.title)} to cart"${prod.stock <= 0 ? ' disabled' : ''}>${prod.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}</button></div></div></article>`;
+      return `<article class="card vsl-product-card" data-vsl-product-card="true" data-product-id="${escapeHtml(prod.id)}" data-selected-size="${escapeHtml(defaultSize)}" data-selected-option="${escapeHtml(defaultOption)}">${prod.image ? `<img src="${escapeHtml(mapAssetUrl(prod.image))}" alt="${escapeHtml(prod.title)}" loading="lazy" decoding="async" />` : ''}<span class="vsl-stock-pill" data-vsl-stock-pill="true">${prod.stock > 0 ? `${prod.stock} in stock` : 'Out of stock'}</span><div class="card-body"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><h3 style="margin:0">${escapeHtml(prod.title)}</h3><strong style="white-space:nowrap">$${prod.price.toFixed(2)} ${escapeHtml(prod.currency)}</strong></div><p style="margin:0;font-size:.9rem;opacity:.8">${escapeHtml(prod.description)}</p>${sizeChips}${optionChips}<div class="vsl-product-actions" style="margin-top:auto"><div class="vsl-qty-stepper"><button type="button" data-vsl-card-qty-dec="true" aria-label="Decrease quantity for ${escapeHtml(prod.title)}">−</button><span data-vsl-card-qty="true">1</span><button type="button" data-vsl-card-qty-inc="true" aria-label="Increase quantity for ${escapeHtml(prod.title)}">+</button></div><button type="button" class="vsl-add-btn" data-vsl-add-to-cart="true" aria-label="Add ${escapeHtml(prod.title)} to cart"${prod.stock <= 0 ? ' disabled' : ''}>${prod.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}</button></div></div></article>`;
     })
     .join('');
 

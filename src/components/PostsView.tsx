@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { CmsStateBundle, EntryStatus, PostCardDesignConfig, PostEntry } from '../types/cms';
+import type { CmsStateBundle, EntryStatus, PostCardDesignConfig, PostCardTemplate, PostEntry } from '../types/cms';
 import { normalizePostCardDesign, sortPostsByOrder } from '../utils/postCardDesign';
 import { EntryEditor } from './EntryEditor';
 import { PostCardDesigner } from './PostCardDesigner';
@@ -193,6 +193,11 @@ export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onSt
     api.buildStaticSite().catch(() => {});
   };
 
+  const handleSaveCardTemplates = async (templates: PostCardTemplate[]) => {
+    const res = await api.saveCollection('postCardTemplates', templates);
+    onStateChange(res.state);
+  };
+
   if (editing) {
     return (
       <EntryEditor
@@ -299,9 +304,13 @@ export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onSt
         )}
       </div>
 
-      {/* Mode 3: Full Post Card Designer */}
+      {/* Mode 3: Full Post Card Library (50+) & Creator */}
       {viewMode === 'designer' ? (
-        <PostCardDesigner state={state} onSaveDesign={handleSaveCardDesign} />
+        <PostCardDesigner
+          state={state}
+          onSaveDesign={handleSaveCardDesign}
+          onSaveTemplates={handleSaveCardTemplates}
+        />
       ) : (
         <>
           {/* Filter Tabs + Search */}

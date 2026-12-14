@@ -25,13 +25,17 @@ import {
   Film,
   Play,
   FileJson2,
+  ShieldCheck,
 } from 'lucide-react';
 import type {
   BaseEntry,
+  CaptchaChallengeMode,
+  CaptchaDifficulty,
   CmsStateBundle,
   ContentBlock,
   ContentBlockType,
   EditorMode,
+  EntryCaptchaConfig,
   EntryRevision,
   EntryStatus,
   PageEntry,
@@ -45,6 +49,7 @@ import {
   slugify,
 } from '../utils/blueprints';
 import { isVideoUrl, markdownToSafeHtml } from '../utils/content';
+import { normalizeEntryCaptcha } from '../utils/captcha';
 import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
 import { buildGeometricClipPath } from '../utils/masks';
 import { buildSingleEntryJson } from '../utils/jsonExport';
@@ -58,6 +63,10 @@ import {
   OsmMapBlockEditor,
   TimelineBlockEditor,
 } from './RichBlockEditors';
+import {
+  VisualTimelineBlockEditor,
+  createDefaultVisualTimelineData,
+} from './VisualTimelineBlockEditor';
 
 interface EntryEditorProps {
   kind: 'post' | 'page';
@@ -77,8 +86,9 @@ const BLOCK_OPTIONS: Array<{ type: ContentBlockType; label: string; pluginId?: s
   { type: 'flex_gallery', label: 'Flex Gallery', pluginId: 'plg-flex-gallery' },
   { type: 'grid_mosaic', label: 'Grid Mosaic', pluginId: 'plg-grid-mosaic' },
   { type: 'timeline', label: 'Timeline', pluginId: 'plg-timeline' },
+  { type: 'visual_timeline', label: 'Visual Timeline' },
   { type: 'map', label: 'OpenStreetMap', pluginId: 'plg-osm-map' },
-  { type: 'charts', label: 'Charts (Chart.js)', pluginId: 'plg-charts' },
+  { type: 'charts', label: 'Charts & Maps', pluginId: 'plg-charts' },
   { type: 'media', label: 'Plyr Audio/Video' },
   { type: 'quote', label: 'Quote' },
   { type: 'code', label: 'Code' },
@@ -212,7 +222,9 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                             },
                           ],
                         }
-                      : type === 'map'
+                      : type === 'visual_timeline'
+                        ? createDefaultVisualTimelineData(state.media)
+                        : type === 'map'
                         ? {
                             mapLat: state.globals.map?.lat ?? 47.3724,
                             mapLng: state.globals.map?.lng ?? 8.5423,
@@ -1195,6 +1207,14 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       />
                     )}
 
+                    {block.type === 'visual_timeline' && (
+                      <VisualTimelineBlockEditor
+                        data={block.data}
+                        media={state.media}
+                        onChange={(patch) => updateBlock(block.id, patch)}
+                      />
+                    )}
+
                     {block.type === 'map' && (
                       <OsmMapBlockEditor
                         data={block.data}
@@ -1525,6 +1545,26 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       className="accent-blue-600 w-3.5 h-3.5"
                     />
                   </label>
+                  {kind === 'post' && (
+                    <label className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <span>Show Next / Previous &amp; page-number navigation</span>
+                      <input
+                        type="checkbox"
+                        checked={
+                          typeof (draft as PostEntry).showPostNavigation === 'boolean'
+                            ? Boolean((draft as PostEntry).showPostNavigation)
+                            : state.siteSettings.postNavigationEnabled !== false
+                        }
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            showPostNavigation: e.target.checked,
+                          }))
+                        }
+                        className="accent-blue-600 w-3.5 h-3.5"
+                      />
+                    </label>
+                  )}
                 </div>
 
                 <div>
@@ -1539,6 +1579,127 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                     <input type="file" onChange={handleCustomFileAttach} className="hidden" />
                   </label>
                 </div>
+
+                {/* Optional CAPTCHA Gate (available for both Posts and Pages) */}
+                {(() => {
+                  const captchaCfg = normalizeEntryCaptcha(draft.captcha);
+                  const updateCaptcha = (patch: Partial<EntryCaptchaConfig>) => {
+                    setField('captcha', { ...captchaCfg, ...patch });
+                  };
+                  return (
+                    <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                      <label className="flex items-center justify-between text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                        <span className="flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          Protect this {kind} with CAPTCHA
+                        </span>
+                        <input
+                          type="checkbox"
+                          aria-label={`Protect this ${kind} with CAPTCHA`}
+                          checked={captchaCfg.enabled}
+                          onChange={(e) => updateCaptcha({ enabled: e.target.checked })}
+                          className="accent-blue-600 w-3.5 h-3.5"
+                        />
+                      </label>
+                      {captchaCfg.enabled && (
+                        <div className="space-y-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                Challenge Mode
+                              </label>
+                              <select
+                                aria-label="CAPTCHA challenge mode"
+                                value={captchaCfg.mode}
+                                onChange={(e) =>
+                                  updateCaptcha({
+                                    mode: e.target.value as CaptchaChallengeMode,
+                                  })
+                                }
+                                className="w-full px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                              >
+                                <option value="math">Math Puzzle</option>
+                                <option value="visual-code">Visual Code (SVG)</option>
+                                <option value="slider">Slide to Verify</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                Difficulty
+                              </label>
+                              <select
+                                aria-label="CAPTCHA difficulty"
+                                value={captchaCfg.difficulty}
+                                onChange={(e) =>
+                                  updateCaptcha({
+                                    difficulty: e.target.value as CaptchaDifficulty,
+                                  })
+                                }
+                                className="w-full px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                              >
+                                <option value="easy">Easy</option>
+                                <option value="medium">Medium</option>
+                                <option value="hard">Hard</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                              Gate Heading
+                            </label>
+                            <input
+                              type="text"
+                              value={captchaCfg.title}
+                              onChange={(e) => updateCaptcha({ title: e.target.value })}
+                              placeholder="Human Verification Required"
+                              className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                              Prompt Message
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={captchaCfg.description}
+                              onChange={(e) => updateCaptcha({ description: e.target.value })}
+                              placeholder="Complete this quick challenge to view the full content."
+                              className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          {captchaCfg.mode !== 'slider' && (
+                            <div>
+                              <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                Submit Button Label
+                              </label>
+                              <input
+                                type="text"
+                                value={captchaCfg.buttonLabel}
+                                onChange={(e) => updateCaptcha({ buttonLabel: e.target.value })}
+                                placeholder="Verify & Unlock Content"
+                                className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          )}
+                          <label className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                            <span>Remember unlock in browser session</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(captchaCfg.rememberSession)}
+                              onChange={(e) =>
+                                updateCaptcha({ rememberSession: e.target.checked })
+                              }
+                              className="accent-blue-600 w-3.5 h-3.5"
+                            />
+                          </label>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200 dark:border-slate-800">
+                            Zero-cookie static HTML5 challenge ({captchaCfg.mode === 'math' ? 'arithmetic equation' : captchaCfg.mode === 'visual-code' ? 'distorted SVG characters' : 'interactive drag/keyboard slider'}).
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {isPost && (
                   <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">

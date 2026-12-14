@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   FileText,
@@ -26,22 +26,65 @@ import {
 import { api, type AuthStatusResponse } from './api/client';
 import type { CmsStateBundle, UserAccount, UserGroup } from './types/cms';
 import { AuthGate } from './components/AuthGate';
-import { CommandPalette } from './components/CommandPalette';
-import { DashboardView } from './components/DashboardView';
-import { PostsView } from './components/PostsView';
-import { PagesView } from './components/PagesView';
-import { MediaView } from './components/MediaView';
-import { TaxonomiesView } from './components/TaxonomiesView';
-import { SiteStructureView } from './components/SiteStructureView';
-import { StoreView } from './components/StoreView';
-import { ThemeDesignerView } from './components/ThemeDesignerView';
-import { AnimatorView } from './components/AnimatorView';
-import { ToolsAndExportView } from './components/ToolsAndExportView';
-import { SystemAdminView } from './components/SystemAdminView';
 import { ConnectionDiagnosticsPanel, SystemAuditLogView } from './components/SystemAuditLogView';
-import { LivePreviewModal } from './components/LivePreviewModal';
 import { OfflineIndicator, PWAInstallButton } from './components/CrossPlatformInstall';
 import { usePWAInstall } from './hooks/usePWAInstall';
+
+// Lazy-loaded studio sections & modals keep initial parse/compile CPU and memory minimal
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const PostsView = lazy(() =>
+  import('./components/PostsView').then((m) => ({ default: m.PostsView }))
+);
+const PagesView = lazy(() =>
+  import('./components/PagesView').then((m) => ({ default: m.PagesView }))
+);
+const MediaView = lazy(() =>
+  import('./components/MediaView').then((m) => ({ default: m.MediaView }))
+);
+const TaxonomiesView = lazy(() =>
+  import('./components/TaxonomiesView').then((m) => ({ default: m.TaxonomiesView }))
+);
+const SiteStructureView = lazy(() =>
+  import('./components/SiteStructureView').then((m) => ({ default: m.SiteStructureView }))
+);
+const StoreView = lazy(() =>
+  import('./components/StoreView').then((m) => ({ default: m.StoreView }))
+);
+const ThemeDesignerView = lazy(() =>
+  import('./components/ThemeDesignerView').then((m) => ({ default: m.ThemeDesignerView }))
+);
+const AnimatorView = lazy(() =>
+  import('./components/AnimatorView').then((m) => ({ default: m.AnimatorView }))
+);
+const ToolsAndExportView = lazy(() =>
+  import('./components/ToolsAndExportView').then((m) => ({ default: m.ToolsAndExportView }))
+);
+const SystemAdminView = lazy(() =>
+  import('./components/SystemAdminView').then((m) => ({ default: m.SystemAdminView }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const LivePreviewModal = lazy(() =>
+  import('./components/LivePreviewModal').then((m) => ({ default: m.LivePreviewModal }))
+);
+
+const SectionLoadingFallback: React.FC = () => (
+  <div className="space-y-6" role="status" aria-label="Loading workspace section">
+    <div className="h-8 w-56 rounded-lg bg-slate-200/70 dark:bg-slate-800/70" />
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {[0, 1, 2, 3].map((i) => (
+        <div
+          key={i}
+          className="h-28 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+        />
+      ))}
+    </div>
+    <div className="h-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900" />
+  </div>
+);
 
 type SectionId =
   | 'dashboard'
@@ -197,8 +240,13 @@ export default function App() {
     if (!sessionUser || locked || !cmsState) return;
     const timeoutMs = Math.max(1, cmsState.securitySettings.inactivityLockMinutes) * 60 * 1000;
     let timer = setTimeout(lockNow, timeoutMs);
+    let lastResetAt = Date.now();
 
+    // Throttle timer resets to at most once every 15s to eliminate continuous mousemove CPU churn
     const reset = () => {
+      const now = Date.now();
+      if (now - lastResetAt < 15000) return;
+      lastResetAt = now;
       clearTimeout(timer);
       timer = setTimeout(lockNow, timeoutMs);
     };
@@ -350,13 +398,21 @@ export default function App() {
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-      <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <button
           type="button"
           onClick={() => handleNavigate('dashboard')}
-          className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-2.5 font-display text-[17px] font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
         >
-          Verselio
+          <span
+            aria-hidden="true"
+            className="w-6 h-6 rounded-md bg-slate-900 dark:bg-blue-600 text-white inline-flex items-center justify-center shrink-0"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path d="M2.5 3.5L8 13L13.5 3.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <span>Verselio</span>
         </button>
         <div className="flex items-center gap-1">
           <button
@@ -382,7 +438,7 @@ export default function App() {
       <nav aria-label="Control panel navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.heading}>
-            <div className="px-3 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+            <div className="px-3 mb-1.5 text-[11px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
               {group.heading}
             </div>
             <div className="space-y-0.5">
@@ -393,6 +449,7 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => handleNavigate(item.id)}
                     className={`w-full flex items-center gap-2.5 px-3 py-2.5 sm:py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                       active
@@ -449,10 +506,10 @@ export default function App() {
         </aside>
       )}
 
-      {/* Mobile & Tablet Slide-Over Drawer */}
+      {/* Mobile & Tablet Slide-Over Drawer (opaque backdrop avoids costly full-screen GPU blur) */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-slate-950/50 backdrop-blur-xs flex"
+          className="fixed inset-0 z-50 lg:hidden bg-slate-950/60 flex"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div className="w-72 max-w-[85vw] h-full" onClick={(e) => e.stopPropagation()}>
@@ -463,8 +520,8 @@ export default function App() {
 
       {/* Main Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Single-Row Top Bar (compact 48px on mobile, 56px on md+) */}
-        <header className="h-12 md:h-14 pt-safe sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Clean Single-Row Top Bar (solid surface eliminates sticky GPU backdrop-filter readback) */}
+        <header className="h-12 md:h-14 pt-safe sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -542,69 +599,71 @@ export default function App() {
 
         {/* Main Viewport Container — Fluid across mobile, tablet, desktop & 4K displays */}
         <main className="flex-1 w-full max-w-[1600px] 2xl:max-w-[1840px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-5 sm:py-8 pb-20 md:pb-8">
-          {section === 'dashboard' && (
-            <DashboardView
-              state={cmsState}
-              onNavigate={handleNavigate}
-              onExportZip={() => api.downloadProtectedFile('/api/export/zip', 'verselio-static-site.zip')}
-            />
-          )}
-          {section === 'posts' && (
-            <PostsView
-              state={cmsState}
-              initialOpenId={openItemId}
-              onStateChange={(next) => {
-                setCmsState(next);
-                setOpenItemId(undefined);
-              }}
-            />
-          )}
-          {section === 'pages' && (
-            <PagesView
-              state={cmsState}
-              initialOpenId={openItemId}
-              onStateChange={(next) => {
-                setCmsState(next);
-                setOpenItemId(undefined);
-              }}
-            />
-          )}
-          {section === 'media' && (
-            <MediaView state={cmsState} onStateChange={setCmsState} />
-          )}
-          {section === 'taxonomies' && (
-            <TaxonomiesView state={cmsState} onStateChange={setCmsState} />
-          )}
-          {section === 'structure' && (
-            <SiteStructureView state={cmsState} onStateChange={setCmsState} />
-          )}
-          {section === 'store' && (
-            <StoreView state={cmsState} onStateChange={setCmsState} />
-          )}
-          {section === 'themes' && (
-            <ThemeDesignerView state={cmsState} onStateChange={setCmsState} />
-          )}
-          {section === 'animator' && (
-            <AnimatorView state={cmsState} onStateChange={setCmsState} />
-          )}
-          {section === 'tools' && (
-            <ToolsAndExportView
-              state={cmsState}
-              onStateChange={setCmsState}
-              onOpenPreview={() => setPreviewOpen(true)}
-            />
-          )}
-          {section === 'system' && (
-            <SystemAdminView state={cmsState} onStateChange={setCmsState} />
-          )}
-          {section === 'audit' && <SystemAuditLogView />}
+          <Suspense fallback={<SectionLoadingFallback />}>
+            {section === 'dashboard' && (
+              <DashboardView
+                state={cmsState}
+                onNavigate={handleNavigate}
+                onExportZip={() => api.downloadProtectedFile('/api/export/zip', 'verselio-static-site.zip')}
+              />
+            )}
+            {section === 'posts' && (
+              <PostsView
+                state={cmsState}
+                initialOpenId={openItemId}
+                onStateChange={(next) => {
+                  setCmsState(next);
+                  setOpenItemId(undefined);
+                }}
+              />
+            )}
+            {section === 'pages' && (
+              <PagesView
+                state={cmsState}
+                initialOpenId={openItemId}
+                onStateChange={(next) => {
+                  setCmsState(next);
+                  setOpenItemId(undefined);
+                }}
+              />
+            )}
+            {section === 'media' && (
+              <MediaView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'taxonomies' && (
+              <TaxonomiesView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'structure' && (
+              <SiteStructureView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'store' && (
+              <StoreView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'themes' && (
+              <ThemeDesignerView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'animator' && (
+              <AnimatorView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'tools' && (
+              <ToolsAndExportView
+                state={cmsState}
+                onStateChange={setCmsState}
+                onOpenPreview={() => setPreviewOpen(true)}
+              />
+            )}
+            {section === 'system' && (
+              <SystemAdminView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'audit' && <SystemAuditLogView />}
+          </Suspense>
         </main>
       </div>
 
-      {/* Mobile Thumb-Zone Bottom Bar (44px+ hitboxes, compact 56px height) */}
+      {/* Mobile Thumb-Zone Bottom Bar (44px+ hitboxes, solid surface for zero GPU blur) */}
       <nav
         aria-label="Mobile quick navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-4"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 pb-safe bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-4"
       >
         {(
           [
@@ -619,6 +678,7 @@ export default function App() {
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => handleNavigate(item.id)}
               className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
                 active
@@ -641,20 +701,28 @@ export default function App() {
         </button>
       </nav>
 
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        state={cmsState}
-        onNavigate={handleNavigate}
-      />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            onClose={() => setPaletteOpen(false)}
+            state={cmsState}
+            onNavigate={handleNavigate}
+          />
+        </Suspense>
+      )}
 
-      <LivePreviewModal
-        open={previewOpen}
-        onClose={() => {
-          setPreviewOpen(false);
-          api.fetchState().then(setCmsState).catch(() => {});
-        }}
-      />
+      {previewOpen && (
+        <Suspense fallback={null}>
+          <LivePreviewModal
+            open={previewOpen}
+            onClose={() => {
+              setPreviewOpen(false);
+              api.fetchState().then(setCmsState).catch(() => {});
+            }}
+          />
+        </Suspense>
+      )}
       <OfflineIndicator />
     </div>
   );

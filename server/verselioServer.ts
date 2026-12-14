@@ -35,6 +35,7 @@ import type {
   PageEntry,
   PermissionKey,
   PluginItem,
+  PostCardTemplate,
   PostEntry,
   StoreCoupon,
   StoreOrder,
@@ -884,6 +885,9 @@ export async function startVerselioServer(
       heroImage: input.heroImage || '',
       categoryIds: input.categoryIds || [],
       tags: input.tags || [],
+      showTagsAtEnd: input.showTagsAtEnd,
+      showPostNavigation: input.showPostNavigation,
+      captcha: input.captcha,
       authorId: input.authorId || store.getState().authors[0]?.id || 'auth-claire',
       blueprintId: input.blueprintId || 'bp-editorial',
       customFields: input.customFields || {},
@@ -942,6 +946,7 @@ export async function startVerselioServer(
         post.order = idx;
       });
     });
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ state: nextState });
   });
 
@@ -1140,6 +1145,8 @@ export async function startVerselioServer(
       heroImage: input.heroImage || '',
       categoryIds: input.categoryIds || [],
       tags: input.tags || [],
+      showTagsAtEnd: input.showTagsAtEnd,
+      captcha: input.captcha,
       authorId: input.authorId || store.getState().authors[0]?.id || 'auth-claire',
       blueprintId: input.blueprintId || 'bp-standard-page',
       customFields: input.customFields || {},
@@ -1159,6 +1166,7 @@ export async function startVerselioServer(
     const nextState = store.updateState((s) => {
       s.pages.push(page);
     }, true);
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ page, state: nextState });
   });
 
@@ -1174,6 +1182,7 @@ export async function startVerselioServer(
       }
       s.pages.sort((a, b) => a.order - b.order);
     });
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ state: nextState });
   });
 
@@ -1306,6 +1315,7 @@ export async function startVerselioServer(
         };
       });
     });
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ state: nextState });
   });
 
@@ -1324,6 +1334,7 @@ export async function startVerselioServer(
       res.status(404).json({ error: 'Media item not found' });
       return;
     }
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ state: nextState });
   });
 
@@ -1345,6 +1356,7 @@ export async function startVerselioServer(
       paymentGateways: 'manage_store',
       orders: 'manage_store',
       themes: 'manage_themes',
+      postCardTemplates: 'manage_themes',
       animations: 'manage_themes',
       plugins: 'manage_plugins',
       groups: 'manage_users',
@@ -1383,6 +1395,7 @@ export async function startVerselioServer(
         case 'paymentGateways': s.paymentGateways = payload; break;
         case 'orders': s.orders = payload; break;
         case 'themes': s.themes = payload as ThemeConfig[]; break;
+        case 'postCardTemplates': s.postCardTemplates = Array.isArray(payload) ? (payload as PostCardTemplate[]) : (s.postCardTemplates ?? []); break;
         case 'animations': s.animations = payload as AnimationProject[]; break;
         case 'plugins': s.plugins = payload as PluginItem[]; break;
         case 'groups': s.groups = payload as UserGroup[]; break;
@@ -1398,6 +1411,11 @@ export async function startVerselioServer(
       'themes',
       'plugins',
       'galleries',
+      'categories',
+      'tags',
+      'authors',
+      'animations',
+      'postCardTemplates',
       'products',
       'coupons',
       'paymentGateways',
@@ -1429,6 +1447,7 @@ export async function startVerselioServer(
   app.post('/api/backups/:id/restore', requireAuth('manage_backups'), (req, res) => {
     try {
       const state = store.restoreBackup(req.params.id);
+      void buildStaticSiteZip(state, store.dirs.publicBuild).catch(() => {});
       res.json({ state });
     } catch (err) {
       res.status(404).json({ error: (err as Error).message });
@@ -1488,6 +1507,7 @@ export async function startVerselioServer(
       s.pages.push(...parsed.importedPages);
     }, true);
 
+    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({
       importedPostsCount: parsed.importedPosts.length,
       importedPagesCount: parsed.importedPages.length,
@@ -1599,7 +1619,14 @@ export async function startVerselioServer(
         !styleContent.includes(':root[data-theme="dark"]') ||
         !styleContent.includes('.vsl-gallery-play-badge') ||
         !styleContent.includes('.vsl-card-full-content') ||
-        !styleContent.includes('.vsl-entry-tags');
+        !styleContent.includes('.vsl-entry-tags') ||
+        !styleContent.includes('.vsl-flip-inner') ||
+        !styleContent.includes('.vsl-visual-timeline') ||
+        !styleContent.includes('.vsl-captcha-gate') ||
+        !styleContent.includes('.vsl-worldmap-sphere') ||
+        !styleContent.includes('.vsl-worldmap-card') ||
+        !styleContent.includes('.vsl-post-nav') ||
+        !styleContent.includes('.vsl-skip-link');
       const storeOutdated =
         !fs.existsSync(storePath) ||
         !fs.readFileSync(storePath, 'utf8').includes('vsl-store-bootstrap');
@@ -1607,9 +1634,13 @@ export async function startVerselioServer(
         !fs.existsSync(indexPath) ||
         !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-site-theme-toggle');
       const fxPath = path.join(store.dirs.publicBuild, 'assets', 'site-fx.js');
+      const fxContent = fs.existsSync(fxPath) ? fs.readFileSync(fxPath, 'utf8') : '';
       const fxOutdated =
-        !fs.existsSync(fxPath) ||
-        !fs.readFileSync(fxPath, 'utf8').includes('data-vsl-top-page');
+        !fxContent ||
+        !fxContent.includes('data-vsl-top-page') ||
+        !fxContent.includes('data-vsl-flip-toggle') ||
+        !fxContent.includes('data-vsl-captcha-gate') ||
+        !fxContent.includes('vsl-tab-hidden');
       const needsBuild =
         !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
