@@ -23,6 +23,11 @@ export interface ExportFeatureManifest {
   hasAssetTicker: boolean;
   hasStockTicker: boolean;
   hasPixelImage: boolean;
+  hasChromaticImage: boolean;
+  hasBackgroundBlock: boolean;
+  hasLampEffect: boolean;
+  hasPin3d: boolean;
+  hasDisintegratingGallery: boolean;
   hasCtaRipple: boolean;
   hasQrCode: boolean;
   hasCharts: boolean;
@@ -55,7 +60,13 @@ export interface ExportFeatureManifest {
 function collectBlocksRecursive(
   blocks: ContentBlock[] | undefined,
   acc: Set<ContentBlockType>,
-  flags: { resizable: boolean; packeryMasonry: boolean; pixelImage: boolean; ctaRipple: boolean }
+  flags: {
+    resizable: boolean;
+    packeryMasonry: boolean;
+    pixelImage: boolean;
+    chromaticImage: boolean;
+    ctaRipple: boolean;
+  }
 ) {
   if (!Array.isArray(blocks)) return;
   for (const b of blocks) {
@@ -67,6 +78,9 @@ function collectBlocksRecursive(
     }
     if (b.type === 'image' && b.data?.pixelAnimation?.enabled) {
       flags.pixelImage = true;
+    }
+    if (b.type === 'image' && b.data?.chromaticEffect?.enabled) {
+      flags.chromaticImage = true;
     }
     if (b.type === 'cta_button' && b.data?.ctaButton?.rippleEffect) {
       flags.ctaRipple = true;
@@ -101,7 +115,13 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const allPublished = [...publishedPosts, ...publishedPages];
 
   const blockSet = new Set<ContentBlockType>();
-  const flags = { resizable: false, packeryMasonry: false, pixelImage: false, ctaRipple: false };
+  const flags = {
+    resizable: false,
+    packeryMasonry: false,
+    pixelImage: false,
+    chromaticImage: false,
+    ctaRipple: false,
+  };
   for (const entry of allPublished) {
     collectBlocksRecursive(entry.blocks, blockSet, flags);
   }
@@ -123,6 +143,11 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const hasAssetTicker = blockSet.has('asset_ticker');
   const hasStockTicker = blockSet.has('stock_ticker');
   const hasPixelImage = flags.pixelImage;
+  const hasChromaticImage = flags.chromaticImage;
+  const hasBackgroundBlock = blockSet.has('background');
+  const hasLampEffect = blockSet.has('lamp_effect');
+  const hasPin3d = blockSet.has('pin_3d');
+  const hasDisintegratingGallery = blockSet.has('disintegrating_gallery');
   const hasCtaRipple = flags.ctaRipple;
   const hasQrCode = blockSet.has('qr_code');
   const hasCharts = blockSet.has('charts');
@@ -370,6 +395,51 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedCssBytes: 320,
       estimatedJsBytes: 540,
     },
+    {
+      id: 'mod-background-block',
+      label: 'Background Studio (Video, Shaders, Grids & Ripple)',
+      kind: 'block',
+      included: hasBackgroundBlock,
+      reason: hasBackgroundBlock ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 3800,
+      estimatedJsBytes: 3400,
+    },
+    {
+      id: 'mod-lamp-effect',
+      label: 'Lamp Effect Conic Spotlight Section',
+      kind: 'block',
+      included: hasLampEffect,
+      reason: hasLampEffect ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1650,
+      estimatedJsBytes: 420,
+    },
+    {
+      id: 'mod-chromatic-image',
+      label: 'Chromatic Image RGB Aberration & 3D Tilt',
+      kind: 'feature',
+      included: hasChromaticImage,
+      reason: hasChromaticImage ? 'Enabled on published Picture block' : 'No published image uses Chromatic Effect — omitted',
+      estimatedCssBytes: 1280,
+      estimatedJsBytes: 980,
+    },
+    {
+      id: 'mod-pin-3d',
+      label: '3D Pin Perspective Hover Card',
+      kind: 'block',
+      included: hasPin3d,
+      reason: hasPin3d ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 2240,
+      estimatedJsBytes: 0,
+    },
+    {
+      id: 'mod-disintegrating-gallery',
+      label: 'Disintegrating Canvas Particle Gallery',
+      kind: 'block',
+      included: hasDisintegratingGallery,
+      reason: hasDisintegratingGallery ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1320,
+      estimatedJsBytes: 4100,
+    },
   ];
 
   let estimatedSavedBytes = 0;
@@ -405,6 +475,11 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasAssetTicker,
     hasStockTicker,
     hasPixelImage,
+    hasChromaticImage,
+    hasBackgroundBlock,
+    hasLampEffect,
+    hasPin3d,
+    hasDisintegratingGallery,
     hasCtaRipple,
     hasQrCode,
     hasCharts,

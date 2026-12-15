@@ -109,6 +109,21 @@ import {
   createDefaultPollBlock,
   createDefaultTabsBlock,
 } from '../utils/interactiveBlocks';
+import {
+  BackgroundBlockEditor,
+  ChromaticImageControls,
+  DisintegratingGalleryBlockEditor,
+  LampEffectBlockEditor,
+  Pin3dBlockEditor,
+} from './VisualBlocksEditors';
+import {
+  normalizeBackgroundBlock,
+  normalizeChromaticImage,
+  normalizeDisintegratingGallery,
+  normalizeHeroParallax,
+  normalizeLampEffect,
+  normalizePin3d,
+} from '../utils/visualBlocks';
 
 interface EntryEditorProps {
   kind: 'post' | 'page';
@@ -134,6 +149,9 @@ const BLOCK_OPTIONS: Array<{
   { type: 'array_list', label: 'Key-Value List', group: 'Core' },
   { type: 'infinite_scroll', label: 'Infinite Scroll Posts', group: 'Core' },
   { type: 'hr_separator', label: 'HR Separator', group: 'Layout & UI' },
+  { type: 'background', label: 'Background Studio', group: 'Layout & UI' },
+  { type: 'lamp_effect', label: 'Lamp Effect', group: 'Layout & UI' },
+  { type: 'pin_3d', label: '3D Pin Card', group: 'Layout & UI' },
   { type: 'layout_grid', label: 'Rows & Columns', group: 'Layout & UI' },
   { type: 'resizable_box', label: 'Resizable Box', group: 'Layout & UI' },
   { type: 'tabs', label: 'Tabbed Sections', group: 'Layout & UI' },
@@ -145,6 +163,7 @@ const BLOCK_OPTIONS: Array<{
   { type: 'gallery', label: 'Media Gallery', group: 'Media & Embeds' },
   { type: 'flex_gallery', label: 'Flex Gallery', group: 'Media & Embeds', pluginId: 'plg-flex-gallery' },
   { type: 'grid_mosaic', label: 'Grid Mosaic', group: 'Media & Embeds', pluginId: 'plg-grid-mosaic' },
+  { type: 'disintegrating_gallery', label: 'Disintegrating Gallery', group: 'Media & Embeds' },
   { type: 'flickity_slider', label: 'Flickity Slider', group: 'Media & Embeds' },
   { type: 'music_player', label: 'Music Player', group: 'Media & Embeds' },
   { type: 'media', label: 'Plyr Audio/Video', group: 'Media & Embeds' },
@@ -327,7 +346,30 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                     ? { tabsBlock: createDefaultTabsBlock() }
                                                     : type === 'poll'
                                                       ? { pollBlock: createDefaultPollBlock() }
-                                                      : type === 'media'
+                                                      : type === 'background'
+                                                        ? { backgroundBlock: normalizeBackgroundBlock() }
+                                                        : type === 'lamp_effect'
+                                                          ? { lampEffect: normalizeLampEffect() }
+                                                          : type === 'pin_3d'
+                                                            ? {
+                                                                pin3d: normalizePin3d({
+                                                                  imageUrl: visualMedia[0]?.url || '',
+                                                                }),
+                                                              }
+                                                            : type === 'disintegrating_gallery'
+                                                              ? {
+                                                                  disintegratingGallery:
+                                                                    normalizeDisintegratingGallery({
+                                                                      items: visualMedia.slice(0, 4).map((m, idx) => ({
+                                                                        id: `dg-${Date.now()}-${idx}`,
+                                                                        url: m.url,
+                                                                        title: m.title,
+                                                                        subtitle: m.caption || '',
+                                                                        alt: m.alt || m.title,
+                                                                      })),
+                                                                    }),
+                                                                }
+                                                              : type === 'media'
                                                         ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
                                                         : type === 'quote'
                                                           ? { text: '', author: '' }
@@ -1009,62 +1051,103 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                             )}
                           </div>
 
-                          {block.data.url && (
-                            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-48 bg-slate-100 dark:bg-slate-950 p-1 flex justify-center">
-                              {pixelCfg.enabled ? (
-                                <div
-                                  key={`${block.id}-${replayTick}-${pixelCfg.gridPreset}`}
-                                  className="relative w-full h-40 overflow-hidden rounded"
-                                  style={{
-                                    clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
-                                  }}
-                                >
+                          <ChromaticImageControls
+                            value={block.data.chromaticEffect}
+                            onChange={(chromaticEffect) => updateBlock(block.id, { chromaticEffect })}
+                          />
+
+                          {block.data.url && (() => {
+                            const chrCfg = block.data.chromaticEffect?.enabled
+                              ? normalizeChromaticImage(block.data.chromaticEffect)
+                              : null;
+                            return (
+                              <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-48 bg-slate-100 dark:bg-slate-950 p-1 flex justify-center">
+                                {chrCfg ? (
+                                  <div className="relative w-full h-40 overflow-hidden rounded bg-slate-950">
+                                    <img
+                                      src={block.data.url}
+                                      alt={block.data.alt || block.data.caption || 'Chromatic preview'}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover opacity-55"
+                                    />
+                                    <img
+                                      src={block.data.url}
+                                      alt=""
+                                      aria-hidden="true"
+                                      referrerPolicy="no-referrer"
+                                      className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-75 pointer-events-none"
+                                      style={{
+                                        transform: `translate3d(-${chrCfg.intensity}px, 0, 0)`,
+                                        filter: 'saturate(2.6) hue-rotate(-24deg)',
+                                      }}
+                                    />
+                                    <img
+                                      src={block.data.url}
+                                      alt=""
+                                      aria-hidden="true"
+                                      referrerPolicy="no-referrer"
+                                      className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-75 pointer-events-none"
+                                      style={{
+                                        transform: `translate3d(${chrCfg.intensity}px, 0, 0)`,
+                                        filter: 'saturate(2.6) hue-rotate(196deg)',
+                                      }}
+                                    />
+                                  </div>
+                                ) : pixelCfg.enabled ? (
+                                  <div
+                                    key={`${block.id}-${replayTick}-${pixelCfg.gridPreset}`}
+                                    className="relative w-full h-40 overflow-hidden rounded"
+                                    style={{
+                                      clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                                    }}
+                                  >
+                                    <img
+                                      src={block.data.url}
+                                      alt={block.data.alt || block.data.caption || 'Block image'}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover opacity-0"
+                                    />
+                                    {previewTiles.map((tile, idx) => (
+                                      <div
+                                        key={idx}
+                                        className="absolute inset-0 vsl-admin-pixel-tile"
+                                        style={{
+                                          clipPath: tile.clipPath,
+                                          animationDelay: `${tile.delayMs}ms`,
+                                        }}
+                                      >
+                                        <img
+                                          src={block.data.url}
+                                          alt=""
+                                          aria-hidden="true"
+                                          referrerPolicy="no-referrer"
+                                          className={`w-full h-full object-cover ${
+                                            pixelCfg.grayscaleAnimation ? 'vsl-admin-pixel-color' : ''
+                                          }`}
+                                          style={{
+                                            filter: filterCss === 'none' ? undefined : filterCss,
+                                            animationDelay: `${Math.round(tile.delayMs * 0.6)}ms`,
+                                            animationDuration: `${pixelCfg.colorRevealMs}ms`,
+                                          }}
+                                        />
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
                                   <img
                                     src={block.data.url}
                                     alt={block.data.alt || block.data.caption || 'Block image'}
                                     referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover opacity-0"
+                                    style={{
+                                      filter: filterCss === 'none' ? undefined : filterCss,
+                                      clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                                    }}
+                                    className="w-full h-36 object-cover rounded"
                                   />
-                                  {previewTiles.map((tile, idx) => (
-                                    <div
-                                      key={idx}
-                                      className="absolute inset-0 vsl-admin-pixel-tile"
-                                      style={{
-                                        clipPath: tile.clipPath,
-                                        animationDelay: `${tile.delayMs}ms`,
-                                      }}
-                                    >
-                                      <img
-                                        src={block.data.url}
-                                        alt=""
-                                        aria-hidden="true"
-                                        referrerPolicy="no-referrer"
-                                        className={`w-full h-full object-cover ${
-                                          pixelCfg.grayscaleAnimation ? 'vsl-admin-pixel-color' : ''
-                                        }`}
-                                        style={{
-                                          filter: filterCss === 'none' ? undefined : filterCss,
-                                          animationDelay: `${Math.round(tile.delayMs * 0.6)}ms`,
-                                          animationDuration: `${pixelCfg.colorRevealMs}ms`,
-                                        }}
-                                      />
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <img
-                                  src={block.data.url}
-                                  alt={block.data.alt || block.data.caption || 'Block image'}
-                                  referrerPolicy="no-referrer"
-                                  style={{
-                                    filter: filterCss === 'none' ? undefined : filterCss,
-                                    clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
-                                  }}
-                                  className="w-full h-36 object-cover rounded"
-                                />
-                              )}
-                            </div>
-                          )}
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })()}
@@ -1686,6 +1769,38 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       />
                     )}
 
+                    {block.type === 'background' && (
+                      <BackgroundBlockEditor
+                        value={block.data.backgroundBlock}
+                        onChange={(backgroundBlock) => updateBlock(block.id, { backgroundBlock })}
+                      />
+                    )}
+
+                    {block.type === 'lamp_effect' && (
+                      <LampEffectBlockEditor
+                        value={block.data.lampEffect}
+                        onChange={(lampEffect) => updateBlock(block.id, { lampEffect })}
+                      />
+                    )}
+
+                    {block.type === 'pin_3d' && (
+                      <Pin3dBlockEditor
+                        value={block.data.pin3d}
+                        media={state.media}
+                        onChange={(pin3d) => updateBlock(block.id, { pin3d })}
+                      />
+                    )}
+
+                    {block.type === 'disintegrating_gallery' && (
+                      <DisintegratingGalleryBlockEditor
+                        value={block.data.disintegratingGallery}
+                        media={state.media}
+                        onChange={(disintegratingGallery) =>
+                          updateBlock(block.id, { disintegratingGallery })
+                        }
+                      />
+                    )}
+
                     {block.type === 'custom_file' && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
@@ -1922,12 +2037,103 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       ))}
                   </select>
                   {draft.heroImage && (
-                    <img
-                      src={draft.heroImage}
-                      alt="Hero preview"
-                      referrerPolicy="no-referrer"
-                      className="mt-2 w-full h-28 object-cover rounded-lg border border-slate-200 dark:border-slate-800"
-                    />
+                    <>
+                      <img
+                        src={draft.heroImage}
+                        alt="Hero preview"
+                        referrerPolicy="no-referrer"
+                        className="mt-2 w-full h-28 object-cover rounded-lg border border-slate-200 dark:border-slate-800"
+                      />
+                      {(() => {
+                        const hp = normalizeHeroParallax(draft.heroParallax);
+                        return (
+                          <div className="mt-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2 text-xs">
+                            <label className="flex items-center justify-between gap-2 cursor-pointer font-medium text-slate-700 dark:text-slate-200">
+                              <span>Hero Image Parallax</span>
+                              <input
+                                type="checkbox"
+                                checked={hp.enabled}
+                                onChange={(e) =>
+                                  setField(
+                                    'heroParallax',
+                                    normalizeHeroParallax({ ...hp, enabled: e.target.checked })
+                                  )
+                                }
+                              />
+                            </label>
+                            {hp.enabled && (
+                              <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                                <label className="block space-y-0.5">
+                                  <span className="flex justify-between text-[11px] text-slate-500">
+                                    <span>Parallax Intensity</span>
+                                    <span className="font-mono tabular-nums">{hp.intensity}%</span>
+                                  </span>
+                                  <input
+                                    type="range"
+                                    min={5}
+                                    max={50}
+                                    value={hp.intensity}
+                                    onChange={(e) =>
+                                      setField(
+                                        'heroParallax',
+                                        normalizeHeroParallax({
+                                          ...hp,
+                                          intensity: Number(e.target.value),
+                                        })
+                                      )
+                                    }
+                                    className="w-full accent-blue-600"
+                                  />
+                                </label>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <label className="space-y-0.5">
+                                    <span className="text-[11px] text-slate-500">Direction</span>
+                                    <select
+                                      value={hp.direction}
+                                      onChange={(e) =>
+                                        setField(
+                                          'heroParallax',
+                                          normalizeHeroParallax({
+                                            ...hp,
+                                            direction: e.target.value as 'up' | 'down',
+                                          })
+                                        )
+                                      }
+                                      className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                    >
+                                      <option value="up">Scroll Up</option>
+                                      <option value="down">Scroll Down</option>
+                                    </select>
+                                  </label>
+                                  <label className="space-y-0.5">
+                                    <span className="text-[11px] text-slate-500">
+                                      Scale ({hp.scale.toFixed(2)}x)
+                                    </span>
+                                    <input
+                                      type="range"
+                                      min={1.04}
+                                      max={1.3}
+                                      step={0.02}
+                                      value={hp.scale}
+                                      onChange={(e) =>
+                                        setField(
+                                          'heroParallax',
+                                          normalizeHeroParallax({
+                                            ...hp,
+                                            scale: Number(e.target.value),
+                                          })
+                                        )
+                                      }
+                                      className="w-full accent-blue-600 mt-1"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </>
                   )}
                 </div>
 

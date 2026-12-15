@@ -40,6 +40,16 @@ import {
   sanitizeStreamUrl,
 } from './musicPlayer';
 import {
+  buildAnimRasterCssFilter,
+  normalizeAnimDrawPath,
+  normalizeBackgroundBlock,
+  normalizeChromaticImage,
+  normalizeDisintegratingGallery,
+  normalizeLampEffect,
+  normalizePin3d,
+  sanitizeSvgPathData,
+} from './visualBlocks';
+import {
   SHARE_NETWORK_META,
   SHARE_NETWORK_SVGS,
   buildShareHref,
@@ -183,35 +193,90 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
   const shapes: string[] = [];
 
   project.layers.forEach((layer, idx) => {
+    if (layer.hidden) return;
     const kfs = [...layer.keyframes].sort((a, b) => a.timeMs - b.timeMs);
     const animName = `${safeId}-l${idx}`;
+    const layerOpacity =
+      typeof layer.layerOpacity === 'number'
+        ? Math.max(0, Math.min(1, layer.layerOpacity))
+        : 1;
+    const filterCss = buildAnimRasterCssFilter(layer.rasterEffects);
+    const blendMode =
+      layer.blendMode && ['normal', 'multiply', 'screen', 'overlay'].includes(layer.blendMode)
+        ? layer.blendMode
+        : 'normal';
+    const drawCfg = layer.drawPath?.enabled ? normalizeAnimDrawPath(layer.drawPath) : null;
+
     if (kfs.length >= 2) {
       const stops = kfs.map((kf) => {
         const pct = Math.min(100, Math.max(0, Math.round((kf.timeMs / Math.max(1, project.durationMs)) * 100)));
-        return `${pct}% { transform: translate(${kf.x}px, ${kf.y}px) scale(${kf.scale}) rotate(${kf.rotation}deg); opacity: ${kf.opacity}; }`;
+        const effOp = Number((Math.max(0, Math.min(1, kf.opacity)) * layerOpacity).toFixed(3));
+        return `${pct}% { transform: translate(${kf.x}px, ${kf.y}px) scale(${kf.scale}) rotate(${kf.rotation}deg); opacity: ${effOp}; }`;
       });
       styles.push(`@keyframes ${animName} { ${stops.join(' ')} }`);
       styles.push(`.${animName} { transform-box: fill-box; transform-origin: center; animation: ${animName} ${project.durationMs}ms ease-in-out infinite alternate; }`);
     }
 
+    let drawClass = '';
+    if (drawCfg) {
+      drawClass = `${animName}-draw`;
+      const L = drawCfg.dashLength;
+      if (drawCfg.mode === 'reverse') {
+        styles.push(`@keyframes ${drawClass} { 0% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: ${L}; } }`);
+        styles.push(`.${drawClass} { stroke-dasharray: ${L}; stroke-dashoffset: 0; animation: ${drawClass} ${project.durationMs}ms ease-in-out infinite alternate; }`);
+      } else if (drawCfg.mode === 'draw-in') {
+        styles.push(`@keyframes ${drawClass} { 0% { stroke-dashoffset: ${L}; } 75%, 100% { stroke-dashoffset: 0; } }`);
+        styles.push(`.${drawClass} { stroke-dasharray: ${L}; stroke-dashoffset: ${L}; animation: ${drawClass} ${project.durationMs}ms ease-out infinite; }`);
+      } else {
+        styles.push(`@keyframes ${drawClass} { 0% { stroke-dashoffset: ${L}; } 45%, 65% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -${L}; } }`);
+        styles.push(`.${drawClass} { stroke-dasharray: ${L}; stroke-dashoffset: ${L}; animation: ${drawClass} ${project.durationMs}ms ease-in-out infinite; }`);
+      }
+    }
+
     const first = kfs[0] ?? { x: 40, y: 40, scale: 1, rotation: 0, opacity: 1 };
-    const baseStyle = kfs.length < 2
-      ? `style="transform: translate(${first.x}px, ${first.y}px) scale(${first.scale}) rotate(${first.rotation}deg); opacity: ${first.opacity};"`
-      : '';
+    const staticStyleParts: string[] = [];
+    if (kfs.length < 2) {
+      const effOp = Number((Math.max(0, Math.min(1, first.opacity)) * layerOpacity).toFixed(3));
+      staticStyleParts.push(`transform:translate(${first.x}px,${first.y}px) scale(${first.scale}) rotate(${first.rotation}deg)`);
+      staticStyleParts.push(`opacity:${effOp}`);
+    }
+    if (filterCss !== 'none') staticStyleParts.push(`filter:${filterCss}`);
+    if (blendMode !== 'normal') staticStyleParts.push(`mix-blend-mode:${blendMode}`);
+    const groupStyleAttr = staticStyleParts.length > 0 ? ` style="${escapeHtml(staticStyleParts.join(';'))}"` : '';
 
     const safeFill = escapeHtml(sanitizeCssColor(layer.fill, '#2563eb'));
-    const safeStroke = escapeHtml(sanitizeCssColor(layer.stroke, 'none'));
+    const safeStroke = escapeHtml(sanitizeCssColor(layer.stroke, drawCfg ? '#38bdf8' : 'none'));
+    const strokeW = drawCfg ? drawCfg.strokeWidth : 2;
+    const strokeCapAttr = drawCfg ? ` stroke-linecap="${drawCfg.lineCap}" stroke-linejoin="round"` : '';
+    const innerClassAttr = drawClass ? ` class="${drawClass}"` : '';
 
+    let innerEl = '';
     if (layer.shape === 'circle') {
-      shapes.push(`<circle class="${animName}" ${baseStyle} cx="${layer.width / 2}" cy="${layer.height / 2}" r="${Math.min(layer.width, layer.height) / 2}" fill="${safeFill}" stroke="${safeStroke}" stroke-width="2" />`);
+      innerEl = `<circle${innerClassAttr} cx="${layer.width / 2}" cy="${layer.height / 2}" r="${Math.min(layer.width, layer.height) / 2}" fill="${drawCfg ? 'none' : safeFill}" stroke="${safeStroke}" stroke-width="${strokeW}"${strokeCapAttr} />`;
     } else if (layer.shape === 'polygon') {
       const w = layer.width;
       const h = layer.height;
-      shapes.push(`<polygon class="${animName}" ${baseStyle} points="${w / 2},0 ${w},${h} 0,${h}" fill="${safeFill}" stroke="${safeStroke}" stroke-width="2" />`);
+      innerEl = `<polygon${innerClassAttr} points="${w / 2},0 ${w},${h} 0,${h}" fill="${drawCfg ? 'none' : safeFill}" stroke="${safeStroke}" stroke-width="${strokeW}"${strokeCapAttr} />`;
+    } else if (layer.shape === 'path') {
+      const dStr = escapeHtml(sanitizeSvgPathData(layer.pathData));
+      const strokeCol = safeStroke === 'none' ? safeFill : safeStroke;
+      const ghostPath = drawCfg
+        ? `<path d="${dStr}" fill="none" stroke="${strokeCol}" stroke-opacity="0.16" stroke-width="${strokeW}"${strokeCapAttr} />`
+        : '';
+      innerEl = `${ghostPath}<path${innerClassAttr} d="${dStr}" fill="${drawCfg ? 'none' : safeFill}" stroke="${strokeCol}" stroke-width="${strokeW}"${strokeCapAttr} />`;
+    } else if (layer.shape === 'image' && layer.imageUrl) {
+      const safeImg = escapeHtml(sanitizeMediaUrl(layer.imageUrl));
+      if (safeImg) {
+        innerEl = `<image href="${safeImg}" x="0" y="0" width="${layer.width}" height="${layer.height}" preserveAspectRatio="xMidYMid slice" />`;
+      }
     } else if (layer.shape === 'text') {
-      shapes.push(`<text class="${animName}" ${baseStyle} x="0" y="${layer.height / 2}" fill="${safeFill}" font-size="22" font-weight="600">${escapeHtml(layer.text || layer.name)}</text>`);
+      innerEl = `<text x="0" y="${layer.height / 2}" fill="${safeFill}" font-size="22" font-weight="600">${escapeHtml(layer.text || layer.name)}</text>`;
     } else {
-      shapes.push(`<rect class="${animName}" ${baseStyle} x="0" y="0" width="${layer.width}" height="${layer.height}" rx="10" fill="${safeFill}" stroke="${safeStroke}" stroke-width="2" />`);
+      innerEl = `<rect${innerClassAttr} x="0" y="0" width="${layer.width}" height="${layer.height}" rx="10" fill="${drawCfg ? 'none' : safeFill}" stroke="${safeStroke}" stroke-width="${strokeW}"${strokeCapAttr} />`;
+    }
+
+    if (innerEl) {
+      shapes.push(`<g class="${animName}"${groupStyleAttr}>${innerEl}</g>`);
     }
   });
 
@@ -573,11 +638,18 @@ export function renderBlocksToStaticHtml(
           const pixelCfg = d.pixelAnimation?.enabled
             ? normalizePixelImageConfig(d.pixelAnimation)
             : null;
+          const chromaticCfg = d.chromaticEffect?.enabled
+            ? normalizeChromaticImage(d.chromaticEffect)
+            : null;
           const wrapClasses = [
             'vsl-fx-wrap',
             clipCss !== 'none' ? 'vsl-fx-masked' : '',
             pixelCfg ? 'vsl-pixel-img-wrap' : '',
             pixelCfg?.grayscaleAnimation ? 'has-pixel-gray' : '',
+            chromaticCfg ? 'vsl-chromatic-wrap' : '',
+            chromaticCfg?.trigger === 'always' ? 'is-chromatic-always' : '',
+            chromaticCfg?.displacementWave ? 'has-chromatic-wave' : '',
+            chromaticCfg?.glowOnHover ? 'has-chromatic-glow' : '',
             getImageHoverClass(fx?.hoverEffect),
             getImageFrameClass(fx?.frame),
           ]
@@ -589,6 +661,17 @@ export function renderBlocksToStaticHtml(
               ? `<span style="position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 ${Math.round(fx.vignette * 1.4)}px rgba(0,0,0,${(fx.vignette / 100).toFixed(2)})"></span>`
               : '';
           const imgSrc = escapeHtml(mapUrl(d.url));
+          if (chromaticCfg && imgSrc) {
+            const rad = (chromaticCfg.angleDeg * Math.PI) / 180;
+            const dx = (Math.cos(rad) * chromaticCfg.intensity).toFixed(1);
+            const dy = (Math.sin(rad) * chromaticCfg.intensity).toFixed(1);
+            const chrAttrs = ` data-vsl-chromatic="true" data-chromatic-trigger="${escapeHtml(chromaticCfg.trigger)}" data-chromatic-intensity="${chromaticCfg.intensity}" data-chromatic-tilt="${chromaticCfg.tilt3d ? 'true' : 'false'}" style="--vsl-chr-i:${chromaticCfg.intensity}px;--vsl-chr-dx:${dx}px;--vsl-chr-dy:${dy}px"`;
+            const rgbChannels =
+              `<span class="vsl-chr-layer is-r" aria-hidden="true"><img src="${imgSrc}" alt="" loading="lazy" decoding="async"${imgStyle} /></span>` +
+              `<span class="vsl-chr-layer is-g" aria-hidden="true"><img src="${imgSrc}" alt="" loading="lazy" decoding="async"${imgStyle} /></span>` +
+              `<span class="vsl-chr-layer is-b" aria-hidden="true"><img src="${imgSrc}" alt="" loading="lazy" decoding="async"${imgStyle} /></span>`;
+            return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}${chrAttrs}><img class="vsl-chr-base" src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${rgbChannels}${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+          }
           if (pixelCfg && imgSrc) {
             const tiles = computePixelImageTiles(pixelCfg, block.id || imgSrc);
             const tilesHtml = tiles
@@ -1797,6 +1880,206 @@ export function renderBlocksToStaticHtml(
       <div class="vsl-st-group" aria-hidden="true">${itemsHtml}</div>
     </div>
   </div>
+</section>`;
+        }
+
+        case 'background': {
+          const cfg = normalizeBackgroundBlock(d.backgroundBlock);
+          const safeId = `vsl-bg-${(block.id || 'canvas').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+          const animClass = cfg.animated ? ' is-animated' : '';
+          const interClass = cfg.interactive ? ' is-interactive' : '';
+          const durSec = Number((12 / Math.max(0.25, cfg.animationSpeed)).toFixed(2));
+          const styleVars = [
+            `--vsl-bg-base:${cfg.baseColor}`,
+            `--vsl-bg-c1:${cfg.primaryColor}`,
+            `--vsl-bg-c2:${cfg.secondaryColor}`,
+            `--vsl-bg-c3:${cfg.tertiaryColor}`,
+            `--vsl-bg-scale:${cfg.patternScale}px`,
+            `--vsl-bg-pop:${cfg.patternOpacity}`,
+            `--vsl-bg-scrim:${cfg.overlayOpacity}`,
+            `--vsl-bg-h:${cfg.heightPx}px`,
+            `--vsl-bg-rad:${cfg.borderRadiusPx}px`,
+            `--vsl-bg-ink:${cfg.textColor}`,
+            `--vsl-bg-dur:${durSec}s`,
+          ].join(';');
+
+          let bgLayerHtml = '';
+          if (cfg.variant === 'video') {
+            const safeVid = cfg.videoUrl ? escapeHtml(mapUrl(cfg.videoUrl)) : '';
+            const safePoster = cfg.videoPosterUrl ? escapeHtml(mapUrl(cfg.videoPosterUrl)) : '';
+            bgLayerHtml = safeVid
+              ? `<video class="vsl-bg-video" src="${safeVid}"${safePoster ? ` poster="${safePoster}"` : ''} autoplay playsinline${cfg.videoMuted ? ' muted' : ''}${cfg.videoLoop ? ' loop' : ''} preload="metadata"></video>`
+              : `<div class="vsl-bg-layer vsl-bg-video-fallback" aria-hidden="true"></div>`;
+          } else if (
+            cfg.variant === 'dot-distortion-shader' ||
+            cfg.variant === 'ribbon-gradient-shader' ||
+            cfg.variant === 'line-gradient-shader'
+          ) {
+            const shaderPayload = JSON.stringify({
+              variant: cfg.variant,
+              animated: cfg.animated,
+              speed: cfg.animationSpeed,
+              interactive: cfg.interactive,
+              base: cfg.baseColor,
+              c1: cfg.primaryColor,
+              c2: cfg.secondaryColor,
+              c3: cfg.tertiaryColor,
+              scale: cfg.patternScale,
+              opacity: cfg.patternOpacity,
+            })
+              .replace(/</g, '\\u003c')
+              .replace(/>/g, '\\u003e')
+              .replace(/&/g, '\\u0026');
+            bgLayerHtml = `<div class="vsl-bg-layer vsl-bg-fallback-${escapeHtml(cfg.variant)}" aria-hidden="true"></div><canvas class="vsl-bg-canvas" data-vsl-bg-canvas="true" aria-hidden="true"></canvas><script type="application/json" class="vsl-bg-shader-cfg">${shaderPayload}</script>`;
+          } else if (cfg.variant === 'spotlight-shader') {
+            bgLayerHtml = `<div class="vsl-bg-layer vsl-bg-spotlight" aria-hidden="true"><span class="vsl-bg-spot-cone"></span><span class="vsl-bg-spot-orb"></span></div>`;
+          } else if (cfg.variant === 'ripple-boxes') {
+            const cells = Array.from({ length: 72 }, (_, i) => `<span class="vsl-bg-rbox" data-rbox="${i}"></span>`).join('');
+            bgLayerHtml = `<div class="vsl-bg-layer vsl-bg-ripple-grid" data-vsl-bg-ripple-grid="true" aria-hidden="true">${cells}</div>`;
+          } else if (cfg.variant === 'noise-grid') {
+            bgLayerHtml = `<div class="vsl-bg-layer vsl-bg-pat-grid" aria-hidden="true"></div><svg class="vsl-bg-noise-svg" aria-hidden="true"><filter id="${safeId}-nf"><feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch"/></filter><rect width="100%" height="100%" filter="url(#${safeId}-nf)" opacity="0.24"/></svg>`;
+          } else if (cfg.variant === 'solid-color' || cfg.variant === 'blank') {
+            bgLayerHtml = '';
+          } else {
+            bgLayerHtml = `<div class="vsl-bg-layer vsl-bg-pat-${escapeHtml(cfg.variant)}" aria-hidden="true"></div>`;
+          }
+
+          const scrimHtml =
+            cfg.overlayOpacity > 0 && cfg.variant !== 'blank'
+              ? `<div class="vsl-bg-scrim" aria-hidden="true"></div>`
+              : '';
+
+          const safeCtaHref = cfg.ctaUrl ? sanitizeUrl(cfg.ctaUrl) : '';
+          const ctaHtml =
+            cfg.ctaLabel && safeCtaHref
+              ? `<div class="vsl-bg-actions"><a class="vsl-bg-cta" href="${escapeHtml(safeCtaHref)}">${escapeHtml(cfg.ctaLabel)}</a></div>`
+              : '';
+          const contentHtml =
+            cfg.heading || cfg.subtitle || ctaHtml
+              ? `<div class="vsl-bg-content vsl-bg-align-${escapeHtml(cfg.textAlign)}">${cfg.heading ? `<h2 class="vsl-bg-title">${escapeHtml(cfg.heading)}</h2>` : ''}${cfg.subtitle ? `<p class="vsl-bg-sub">${escapeHtml(cfg.subtitle)}</p>` : ''}${ctaHtml}</div>`
+              : '';
+
+          return `<section class="vsl-bg-block vsl-bg-v-${escapeHtml(cfg.variant)}${animClass}${interClass}" data-vsl-background="true" data-bg-variant="${escapeHtml(cfg.variant)}" style="${styleVars}"${scrollAttr}>${bgLayerHtml}${scrimHtml}${contentHtml}</section>`;
+        }
+
+        case 'lamp_effect': {
+          const cfg = normalizeLampEffect(d.lampEffect);
+          const safeHref = cfg.ctaUrl ? sanitizeUrl(cfg.ctaUrl) : '';
+          const styleVars = [
+            `--vsl-lamp-c1:${cfg.lampColor}`,
+            `--vsl-lamp-c2:${cfg.secondaryGlowColor}`,
+            `--vsl-lamp-bg:${cfg.bgColor}`,
+            `--vsl-lamp-ink:${cfg.textColor}`,
+            `--vsl-lamp-w:${cfg.beamWidthPct}%`,
+            `--vsl-lamp-h:${cfg.heightPx}px`,
+          ].join(';');
+          const ctaHtml =
+            cfg.ctaLabel && safeHref
+              ? `<div class="vsl-lamp-actions"><a class="vsl-lamp-cta" href="${escapeHtml(safeHref)}">${escapeHtml(cfg.ctaLabel)}</a></div>`
+              : '';
+          return `<section class="vsl-lamp-block${cfg.animateOnScroll ? '' : ' is-lit'}" data-vsl-lamp="true" data-lamp-scroll="${cfg.animateOnScroll ? 'true' : 'false'}" style="${styleVars}"${scrollAttr}>
+  <div class="vsl-lamp-stage" aria-hidden="true">
+    <div class="vsl-lamp-cone is-left"></div>
+    <div class="vsl-lamp-cone is-right"></div>
+    <div class="vsl-lamp-orb"></div>
+    <div class="vsl-lamp-bar"></div>
+    <div class="vsl-lamp-mask-top"></div>
+    <div class="vsl-lamp-mask-bottom"></div>
+  </div>
+  <div class="vsl-lamp-content vsl-lamp-align-${escapeHtml(cfg.textAlign)}">
+    ${cfg.badgeText ? `<p class="vsl-lamp-kicker">${escapeHtml(cfg.badgeText)}</p>` : ''}
+    <h2 class="vsl-lamp-title">${escapeHtml(cfg.heading)}</h2>
+    ${cfg.subtitle ? `<p class="vsl-lamp-sub">${escapeHtml(cfg.subtitle)}</p>` : ''}
+    ${ctaHtml}
+  </div>
+</section>`;
+        }
+
+        case 'pin_3d': {
+          const cfg = normalizePin3d(d.pin3d);
+          const safeHref = sanitizeUrl(cfg.href) || '#';
+          const targetAttr = cfg.openInNewTab ? ' target="_blank" rel="noopener noreferrer"' : '';
+          const mappedImg = cfg.imageUrl ? escapeHtml(mapUrl(cfg.imageUrl)) : '';
+          const ringsHtml = cfg.showPulseRings
+            ? `<span class="vsl-pin3d-ring is-r1"></span><span class="vsl-pin3d-ring is-r2"></span><span class="vsl-pin3d-ring is-r3"></span>`
+            : '';
+          const metricHtml =
+            cfg.metricLabel || cfg.metricValue
+              ? `<div class="vsl-pin3d-metric"><span>${escapeHtml(cfg.metricLabel || '')}</span><strong>${escapeHtml(cfg.metricValue || '')}</strong></div>`
+              : '';
+          const mediaHtml = mappedImg
+            ? `<div class="vsl-pin3d-media"><img src="${mappedImg}" alt="${escapeHtml(cfg.title)}" loading="lazy" decoding="async" /></div>`
+            : `<div class="vsl-pin3d-media is-art" aria-hidden="true"></div>`;
+
+          return `<div class="vsl-pin3d-wrap vsl-pin3d-align-${escapeHtml(cfg.align)}"${scrollAttr}>
+  <a class="vsl-pin3d-container vsl-pin3d-theme-${escapeHtml(cfg.theme)}" data-vsl-pin3d="true" href="${escapeHtml(safeHref)}"${targetAttr} style="--vsl-pin-accent:${cfg.accentColor};--vsl-pin-tilt:${cfg.tiltAngleDeg}deg">
+    <div class="vsl-pin3d-beacon" aria-hidden="true">
+      <span class="vsl-pin3d-badge">${escapeHtml(cfg.pinLabel)}</span>
+      <span class="vsl-pin3d-beam"></span>
+      <span class="vsl-pin3d-dot"></span>
+      ${ringsHtml}
+    </div>
+    <div class="vsl-pin3d-stage">
+      <article class="vsl-pin3d-card">
+        <div class="vsl-pin3d-head">
+          <h3>${escapeHtml(cfg.title)}</h3>
+          ${metricHtml}
+        </div>
+        <p>${escapeHtml(cfg.description)}</p>
+        ${mediaHtml}
+      </article>
+    </div>
+  </a>
+</div>`;
+        }
+
+        case 'disintegrating_gallery': {
+          const cfg = normalizeDisintegratingGallery(d.disintegratingGallery);
+          const resolvedItems = cfg.items
+            .filter((it) => Boolean(it.url))
+            .map((it) => ({
+              id: it.id,
+              url: mapUrl(it.url),
+              title: it.title,
+              subtitle: it.subtitle || '',
+              alt: it.alt || it.title,
+            }))
+            .filter((it) => Boolean(it.url));
+
+          const payload = JSON.stringify({
+            items: resolvedItems,
+            mode: cfg.mode,
+            particleSize: cfg.particleSize,
+            scatterSpread: cfg.scatterSpread,
+            edgeThresholdPct: cfg.edgeThresholdPct,
+            speed: cfg.speed,
+            direction: cfg.direction,
+            heightPx: cfg.heightPx,
+            cardWidthPx: cfg.cardWidthPx,
+            gapPx: cfg.gapPx,
+            bgColor: cfg.bgColor,
+            accentColor: cfg.accentColor,
+            showCaptions: cfg.showCaptions,
+            pauseOnHover: cfg.pauseOnHover,
+          })
+            .replace(/</g, '\\u003c')
+            .replace(/>/g, '\\u003e')
+            .replace(/&/g, '\\u0026');
+
+          const fallbackStrip = resolvedItems
+            .map(
+              (it) =>
+                `<figure class="vsl-dg-fallback-card"><img src="${escapeHtml(it.url)}" alt="${escapeHtml(it.alt)}" loading="lazy" decoding="async" />${cfg.showCaptions ? `<figcaption><strong>${escapeHtml(it.title)}</strong>${it.subtitle ? `<span>${escapeHtml(it.subtitle)}</span>` : ''}</figcaption>` : ''}</figure>`
+            )
+            .join('');
+
+          return `<section class="vsl-dg-block" data-vsl-disintegrating-gallery="true" data-dg-mode="${escapeHtml(cfg.mode)}" style="--vsl-dg-bg:${cfg.bgColor};--vsl-dg-accent:${cfg.accentColor};--vsl-dg-h:${cfg.heightPx}px"${scrollAttr}>
+  ${cfg.heading || cfg.subtitle ? `<div class="vsl-dg-header"><div>${cfg.heading ? `<h3>${escapeHtml(cfg.heading)}</h3>` : ''}${cfg.subtitle ? `<p>${escapeHtml(cfg.subtitle)}</p>` : ''}</div><div class="vsl-dg-controls"><button type="button" class="vsl-dg-btn" data-dg-action="prev" aria-label="Previous gallery frame">‹</button><button type="button" class="vsl-dg-btn" data-dg-action="toggle" aria-label="Pause or resume disintegration">Pause</button><button type="button" class="vsl-dg-btn" data-dg-action="next" aria-label="Next gallery frame">›</button></div></div>` : `<div class="vsl-dg-controls is-floating"><button type="button" class="vsl-dg-btn" data-dg-action="prev" aria-label="Previous gallery frame">‹</button><button type="button" class="vsl-dg-btn" data-dg-action="toggle" aria-label="Pause or resume disintegration">Pause</button><button type="button" class="vsl-dg-btn" data-dg-action="next" aria-label="Next gallery frame">›</button></div>`}
+  <div class="vsl-dg-stage">
+    <canvas class="vsl-dg-canvas" data-vsl-dg-canvas="true" aria-label="${escapeHtml(cfg.heading || 'Disintegrating Image Gallery')}"></canvas>
+    <div class="vsl-dg-fallback-strip">${fallbackStrip}</div>
+  </div>
+  <script type="application/json" class="vsl-dg-data">${payload}</script>
 </section>`;
         }
 

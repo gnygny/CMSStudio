@@ -1891,7 +1891,7 @@ export async function startVerselioServer(
       const styleContent = fs.existsSync(stylePath) ? fs.readFileSync(stylePath, 'utf8') : '';
       const styleOutdated =
         !styleContent ||
-        !styleContent.includes('vsl-tree-shaken:v4') ||
+        !styleContent.includes('vsl-tree-shaken:v5') ||
         !styleContent.includes(':root[data-theme="dark"]');
       const storeOutdated =
         !fs.existsSync(storePath) ||
@@ -1901,7 +1901,7 @@ export async function startVerselioServer(
         !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-site-theme-toggle');
       const fxPath = path.join(store.dirs.publicBuild, 'assets', 'site-fx.js');
       const fxContent = fs.existsSync(fxPath) ? fs.readFileSync(fxPath, 'utf8') : '';
-      const fxOutdated = !fxContent || !fxContent.includes('vsl-tree-shaken:v4');
+      const fxOutdated = !fxContent || !fxContent.includes('vsl-tree-shaken:v5');
       const needsBuild =
         !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||

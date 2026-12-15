@@ -11,6 +11,7 @@ import {
   resolveThemeColorModes,
 } from '../src/utils/effects';
 import { buildGeometricClipPath } from '../src/utils/masks';
+import { normalizeHeroParallax } from '../src/utils/visualBlocks';
 import { slugify } from '../src/utils/blueprints';
 import {
   buildPostCardCss,
@@ -938,13 +939,15 @@ ${manifest.hasMusicPlayer ? `.vsl-mp-shell{--mp-ink:#ffffff;--mp-sub:rgba(255,25
 .vsl-mp-resize-handle{position:absolute;right:8px;bottom:7px;width:22px;height:22px;border-radius:999px;border:0;background:var(--mp-pill);color:var(--mp-sub);display:inline-flex;align-items:center;justify-content:center;cursor:ew-resize;opacity:.65;transition:opacity .15s ease}
 .vsl-mp-resize-handle:hover{opacity:1}
 .vsl-mp-shell button:focus-visible,.vsl-mp-shell input:focus-visible{outline:2px solid var(--mp-accent,#f43f5e);outline-offset:2px}` : ''}
+.vsl-hero-parallax-stage{position:relative;overflow:hidden;border-radius:var(--radius,12px);margin-bottom:24px}
+.vsl-hero-parallax-stage img{display:block;width:100%;max-height:460px;object-fit:cover;will-change:transform}
 ${scrollCss}
 ${postCardCss}
 ${buildSitePluginsCss(state.plugins)}
 ${buildModernBlocksStaticCss(manifest)}
 @media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-mp-shell.is-wide .vsl-mp-layout{grid-template-columns:1fr}.vsl-mp-shell.is-wide .vsl-mp-queue{border-left:0;padding-left:0;margin-top:14px;padding-top:14px;border-top:1px solid var(--mp-border)}.vsl-mp-glass{padding:16px 16px 34px}.vsl-mp-vol-slider{width:54px}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
-  return `/*vsl-tree-shaken:v4*/\n${optimizeCss(rawCss)}`;
+  return `/*vsl-tree-shaken:v5*/\n${optimizeCss(rawCss)}`;
 }
 
 function buildStaticRuntimeScript(state: CmsStateBundle): string {
@@ -954,7 +957,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
 
   const runtimeJs = `(function(){
-  /*vsl-tree-shaken:v4*/
+  /*vsl-tree-shaken:v5*/
   var vslSiteName = ${JSON.stringify(state.siteSettings.siteName || 'Verselio Store')};
   var cfg = ${JSON.stringify(scroll)};
   var depth = document.documentElement.getAttribute('data-depth') || '';
@@ -1076,12 +1079,20 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       each(nodes, function(n){ n.classList.add('vsl-in-view'); });
     }
 
-    var parallaxEls = cfg.parallaxEnabled ? document.querySelectorAll('[data-vsl-parallax]') : [];
-    if (parallaxEls.length && cfg.parallaxIntensity > 0) {
+    var parallaxEls = document.querySelectorAll('[data-vsl-parallax]');
+    if (parallaxEls.length) {
       scrollJobs.push(function(top){
-        var shift = Math.min(48, (top * cfg.parallaxIntensity) / 140);
-        var tf = 'translate3d(0,' + shift.toFixed(1) + 'px,0) scale(1.06)';
-        each(parallaxEls, function(img){ img.style.transform = tf; });
+        each(parallaxEls, function(img){
+          var customInt = parseFloat(img.getAttribute('data-parallax-intensity') || '');
+          var isPerEntry = !isNaN(customInt) && customInt > 0;
+          if (!isPerEntry && (!cfg.parallaxEnabled || !(cfg.parallaxIntensity > 0))) return;
+          var intensity = isPerEntry ? customInt : cfg.parallaxIntensity;
+          var dir = img.getAttribute('data-parallax-dir') === 'down' ? -1 : 1;
+          var scale = parseFloat(img.getAttribute('data-parallax-scale') || '1.08') || 1.08;
+          var maxShift = Math.max(24, intensity * 2.2);
+          var shift = Math.max(-maxShift, Math.min(maxShift, (top * intensity * dir) / 130));
+          img.style.transform = 'translate3d(0,' + shift.toFixed(1) + 'px,0) scale(' + scale.toFixed(2) + ')';
+        });
       });
     }
   }
@@ -3091,7 +3102,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   });` : ''}
   ${buildModernBlocksRuntimeJs(manifest)}
 })();`;
-  return `/*vsl-tree-shaken:v4*/\n${optimizeJs(runtimeJs)}`;
+  return `/*vsl-tree-shaken:v5*/\n${optimizeJs(runtimeJs)}`;
 }
 
 interface PageRenderContext {
@@ -3543,8 +3554,12 @@ export async function buildStaticSiteZip(
     .filter(Boolean)
     .join(';');
   const leadSlug = lead ? safeExportSlug(lead.slug, lead.id) : '';
+  const leadParallax = lead?.heroParallax?.enabled ? normalizeHeroParallax(lead.heroParallax) : null;
+  const leadParallaxAttrs = leadParallax
+    ? ` data-vsl-parallax="true" data-parallax-intensity="${leadParallax.intensity}" data-parallax-dir="${escapeHtml(leadParallax.direction)}" data-parallax-scale="${leadParallax.scale}"`
+    : ' data-vsl-parallax="true"';
   const heroHtml = lead
-    ? `<section class="hero"${revealAttr}><div><p class="meta">Featured Essay · ${escapeHtml(lead.monthFolder)}</p><h1>${escapeHtml(lead.title)}</h1><p>${escapeHtml(lead.excerpt)}</p><a class="btn" href="posts/${escapeHtml(leadSlug)}.html">Read Essay</a></div>${lead.heroImage ? `<div class="vsl-fx-wrap"><img src="${escapeHtml(mapAssetUrl(lead.heroImage))}" alt="${escapeHtml(lead.title)}" fetchpriority="high" decoding="async" data-vsl-parallax="true"${leadStyle ? ` style="${escapeHtml(leadStyle)}"` : ''} /></div>` : ''}</section>`
+    ? `<section class="hero"${revealAttr}><div><p class="meta">Featured Essay · ${escapeHtml(lead.monthFolder)}</p><h1>${escapeHtml(lead.title)}</h1><p>${escapeHtml(lead.excerpt)}</p><a class="btn" href="posts/${escapeHtml(leadSlug)}.html">Read Essay</a></div>${lead.heroImage ? `<div class="vsl-fx-wrap${leadParallax ? ' vsl-hero-parallax-stage' : ''}" style="margin-bottom:0"><img src="${escapeHtml(mapAssetUrl(lead.heroImage))}" alt="${escapeHtml(lead.title)}" fetchpriority="high" decoding="async"${leadParallaxAttrs}${leadStyle ? ` style="${escapeHtml(leadStyle)}"` : ''} /></div>` : ''}</section>`
     : '';
 
   const isDiagonalCard = cardCfg.layout === 'diagonal-split' || cardCfg.layout === 'diagonal-dark';
@@ -3778,10 +3793,21 @@ export async function buildStaticSiteZip(
     monthFolder: p.monthFolder,
   }));
 
+  const renderEntryHeroImgHtml = (entry: PostEntry | PageEntry, prefix: string): string => {
+    if (!entry.heroImage) return '';
+    const src = escapeHtml(mapAssetUrl(entry.heroImage, prefix));
+    const alt = escapeHtml(entry.title);
+    if (entry.heroParallax?.enabled) {
+      const hp = normalizeHeroParallax(entry.heroParallax);
+      return `<div class="vsl-hero-parallax-stage"><img src="${src}" alt="${alt}" fetchpriority="high" decoding="async" data-vsl-parallax="true" data-parallax-intensity="${hp.intensity}" data-parallax-dir="${escapeHtml(hp.direction)}" data-parallax-scale="${hp.scale}" style="transform:scale(${hp.scale})" /></div>`;
+    }
+    return `<img src="${src}" alt="${alt}" fetchpriority="high" decoding="async" style="width:100%;max-height:420px;object-fit:cover;margin-bottom:24px;border-radius:var(--radius,12px)" />`;
+  };
+
   for (let postIdx = 0; postIdx < publishedPosts.length; postIdx++) {
     const post = publishedPosts[postIdx];
     const pSlug = safeExportSlug(post.slug, post.id);
-    const heroImg = post.heroImage ? `<img src="${escapeHtml(mapAssetUrl(post.heroImage, '../'))}" alt="${escapeHtml(post.title)}" fetchpriority="high" decoding="async" style="width:100%;max-height:420px;object-fit:cover;margin-bottom:24px" />` : '';
+    const heroImg = renderEntryHeroImgHtml(post, '../');
     const rawBodyContent = post.paywall.enabled
       ? `<p>${escapeHtml(post.paywall.previewExcerpt || post.excerpt)}</p><aside class="vsl-callout" style="padding:20px;border:1px solid var(--accent);border-radius:var(--radius)"><h3>Premium Edition — $${post.paywall.price.toFixed(2)} ${escapeHtml(post.paywall.currency)}</h3><p>Unlock this publication with PayPal (${escapeHtml(post.paywall.paypalReceiver)}).</p></aside>`
       : renderEntryBodyHtml(post, state.animations, state.galleries, state.media, {
@@ -3828,6 +3854,7 @@ export async function buildStaticSiteZip(
   for (const page of state.pages.filter((p) => p.status === 'published')) {
     if (page.slug === 'index') continue;
     const filename = page.is404 ? '404.html' : `${safeExportSlug(page.slug, page.id)}.html`;
+    const pageHeroImg = renderEntryHeroImgHtml(page, '');
     const pageEndTagsHtml = renderEntryEndTagsHtml(page, '');
     const rawPageBody = renderEntryBodyHtml(page, state.animations, state.galleries, state.media, {
       resolveAssetUrl: (u) => mapAssetUrl(u, ''),
@@ -3842,7 +3869,7 @@ export async function buildStaticSiteZip(
       `${rawPageBody}${pageEndTagsHtml}`,
       page.captcha
     );
-    const pageHtml = `<article class="prose"><h1>${escapeHtml(page.title)}</h1>${gatedPageBody}</article>`;
+    const pageHtml = `<article class="prose"><h1>${escapeHtml(page.title)}</h1>${pageHeroImg}${gatedPageBody}</article>`;
     addText(
       filename,
       buildHtmlDocument(

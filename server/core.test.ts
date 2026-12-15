@@ -3510,8 +3510,8 @@ test('Flickity Slider, Infinite Scroll (with paywall custom/default picture), Ta
     assert.ok(pageHtml.includes('data-vsl-tabs="true"') && pageHtml.includes('data-tabs-mode="hidden-until-selected"'));
     assert.ok(pageHtml.includes('data-vsl-packery="true"') && pageHtml.includes('data-packery-stamp="true"'));
     assert.ok(pageHtml.includes('data-vsl-poll="true"') && pageHtml.includes('vsl-poll-design-midnight-glass'));
-    assert.ok(styleCss.includes('vsl-tree-shaken:v4') && styleCss.includes('.vsl-flickity') && styleCss.includes('.vsl-poll-design-split-visual'));
-    assert.ok(runtimeJs.includes('vsl-tree-shaken:v4') && runtimeJs.includes('data-vsl-flickity') && runtimeJs.includes('/api/polls/'));
+    assert.ok(styleCss.includes('vsl-tree-shaken:v5') && styleCss.includes('.vsl-flickity') && styleCss.includes('.vsl-poll-design-split-visual'));
+    assert.ok(runtimeJs.includes('vsl-tree-shaken:v5') && runtimeJs.includes('data-vsl-flickity') && runtimeJs.includes('/api/polls/'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -3939,6 +3939,352 @@ test('Security PoC: SSRF private/metadata URLs blocked, unsafe HTML upload rejec
     if (srv) await srv.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Background Block provides all 14 variants, 20 themed presets, SSRF-safe video URL validation, and XSS-safe HTML5 rendering', async () => {
+  const {
+    BACKGROUND_THEME_PRESETS,
+    BACKGROUND_VARIANT_LIST,
+    normalizeBackgroundBlock,
+    sanitizeVideoUrl,
+  } = await import('../src/utils/visualBlocks');
+
+  assert.equal(BACKGROUND_VARIANT_LIST.length, 14, 'Background block must support all 14 requested variants');
+  assert.equal(BACKGROUND_THEME_PRESETS.length, 20, 'Background block must provide 20 ready-made themed presets');
+
+  assert.equal(sanitizeVideoUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeVideoUrl('http://127.0.0.1/secret.mp4'), '');
+  assert.equal(sanitizeVideoUrl('http://169.254.169.254/meta.mp4'), '');
+  assert.equal(sanitizeVideoUrl('https://cdn.example.com/reel.mp4'), 'https://cdn.example.com/reel.mp4');
+  assert.equal(sanitizeVideoUrl('/api/media/local-clip.mp4'), '/api/media/local-clip.mp4');
+
+  const html = renderBlocksToStaticHtml([
+    {
+      id: 'bg-vid',
+      type: 'background',
+      data: {
+        backgroundBlock: normalizeBackgroundBlock({
+          variant: 'video',
+          videoUrl: 'https://cdn.example.com/ambient.mp4',
+          heading: '<script>evil()</script>Studio Film',
+        }),
+      },
+    },
+    {
+      id: 'bg-dot',
+      type: 'background',
+      data: {
+        backgroundBlock: normalizeBackgroundBlock({
+          variant: 'dot-distortion-shader',
+          animated: true,
+          interactive: true,
+        }),
+      },
+    },
+    {
+      id: 'bg-rip',
+      type: 'background',
+      data: {
+        backgroundBlock: normalizeBackgroundBlock({
+          variant: 'ripple-boxes',
+        }),
+      },
+    },
+    {
+      id: 'bg-noise',
+      type: 'background',
+      data: {
+        backgroundBlock: normalizeBackgroundBlock({
+          variant: 'noise-grid',
+        }),
+      },
+    },
+  ]);
+
+  assert.ok(html.includes('<video class="vsl-bg-video" src="https://cdn.example.com/ambient.mp4"'));
+  assert.ok(!html.includes('<script>evil()</script>'), 'Heading text must be HTML-escaped');
+  assert.ok(html.includes('data-vsl-bg-canvas="true"') && html.includes('vsl-bg-shader-cfg'));
+  assert.ok(html.includes('data-vsl-bg-ripple-grid="true"') && html.includes('data-rbox="71"'));
+  assert.ok(html.includes('vsl-bg-noise-svg') && html.includes('feTurbulence'));
+});
+
+test('Hero Image Parallax exports per-entry intensity, direction, and scale for both Posts and Pages', async () => {
+  const { normalizeHeroParallax } = await import('../src/utils/visualBlocks');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-hero-par-'));
+  try {
+    const store = new FlatFileCmsStore(tmpDir);
+    const baseState = store.getState();
+    const imgUrl = baseState.media.find((m) => m.kind === 'image')?.url || baseState.posts[0].heroImage;
+    const parallaxCfg = normalizeHeroParallax({
+      enabled: true,
+      intensity: 34,
+      direction: 'down',
+      scale: 1.18,
+    });
+
+    const testState = {
+      ...baseState,
+      posts: baseState.posts.map((p, idx) =>
+        idx === 0 ? { ...p, heroImage: imgUrl, heroParallax: parallaxCfg } : p
+      ),
+      pages: baseState.pages.map((pg, idx) =>
+        idx === 0
+          ? { ...pg, status: 'published' as const, slug: 'parallax-about', heroImage: imgUrl, heroParallax: parallaxCfg }
+          : pg
+      ),
+    };
+
+    const { zipBuffer } = await buildStaticSiteZip(testState);
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const postSlug = testState.posts[0].slug;
+    const postHtml = (await zip.file(`posts/${postSlug}.html`)?.async('string')) || '';
+    const pageHtml = (await zip.file('parallax-about.html')?.async('string')) || '';
+    const runtimeJs = (await zip.file('assets/site-fx.js')?.async('string')) || '';
+
+    for (const doc of [postHtml, pageHtml]) {
+      assert.ok(doc.includes('vsl-hero-parallax-stage'), 'Exported entry must wrap parallax hero image');
+      assert.ok(doc.includes('data-vsl-parallax="true"'));
+      assert.ok(doc.includes('data-parallax-intensity="34"'));
+      assert.ok(doc.includes('data-parallax-dir="down"'));
+      assert.ok(doc.includes('data-parallax-scale="1.18"'));
+    }
+    assert.ok(runtimeJs.includes('data-parallax-intensity'), 'Static runtime must read per-entry parallax attributes');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Lamp Effect, Chromatic Image, and 3D Pin blocks render semantic HTML5 markup with strict URL and color sanitization', async () => {
+  const { normalizeChromaticImage, normalizeLampEffect, normalizePin3d } = await import(
+    '../src/utils/visualBlocks'
+  );
+
+  const html = renderBlocksToStaticHtml([
+    {
+      id: 'blk-lamp',
+      type: 'lamp_effect',
+      data: {
+        lampEffect: normalizeLampEffect({
+          heading: 'Radiant Editorial Stage',
+          badgeText: 'FEATURED',
+          ctaLabel: 'Explore',
+          ctaUrl: 'javascript:alert(1)',
+          lampColor: '#06b6d4',
+        }),
+      },
+    },
+    {
+      id: 'blk-chr',
+      type: 'image',
+      data: {
+        url: 'https://example.com/photo.jpg',
+        alt: 'Studio architecture',
+        chromaticEffect: normalizeChromaticImage({
+          enabled: true,
+          intensity: 12,
+          trigger: 'hover',
+          tilt3d: true,
+          displacementWave: true,
+        }),
+      },
+    },
+    {
+      id: 'blk-pin',
+      type: 'pin_3d',
+      data: {
+        pin3d: normalizePin3d({
+          pinLabel: 'verselio.studio',
+          href: 'https://verselio.studio/docs',
+          title: '3D Spatial Beacon',
+          theme: 'midnight',
+          tiltAngleDeg: 42,
+        }),
+      },
+    },
+  ]);
+
+  assert.ok(html.includes('data-vsl-lamp="true"') && html.includes('vsl-lamp-cone is-left'));
+  assert.ok(!html.includes('javascript:alert(1)'), 'Unsafe CTA URL must be stripped');
+  assert.ok(
+    html.includes('data-vsl-chromatic="true"') &&
+      html.includes('vsl-chr-layer is-r') &&
+      html.includes('vsl-chr-layer is-b') &&
+      html.includes('has-chromatic-wave')
+  );
+  assert.ok(
+    html.includes('data-vsl-pin3d="true"') &&
+      html.includes('vsl-pin3d-theme-midnight') &&
+      html.includes('vsl-pin3d-ring is-r3')
+  );
+});
+
+test('Disintegrating Gallery and new visual blocks are strictly tree-shaken (0 bytes when unused, full CSS/JS when used)', async () => {
+  const { analyzeExportFeatures } = await import('../src/utils/exportAnalyzer');
+  const {
+    normalizeBackgroundBlock,
+    normalizeChromaticImage,
+    normalizeDisintegratingGallery,
+    normalizeLampEffect,
+    normalizePin3d,
+  } = await import('../src/utils/visualBlocks');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-vis-ts-'));
+  try {
+    const store = new FlatFileCmsStore(tmpDir);
+    const baseState = store.getState();
+
+    const cleanManifest = analyzeExportFeatures(baseState);
+    assert.equal(cleanManifest.hasBackgroundBlock, false);
+    assert.equal(cleanManifest.hasLampEffect, false);
+    assert.equal(cleanManifest.hasChromaticImage, false);
+    assert.equal(cleanManifest.hasPin3d, false);
+    assert.equal(cleanManifest.hasDisintegratingGallery, false);
+
+    const { zipBuffer: cleanZipBuf } = await buildStaticSiteZip(baseState);
+    const cleanZip = await JSZip.loadAsync(cleanZipBuf);
+    const cleanCss = (await cleanZip.file('assets/style.css')?.async('string')) || '';
+    const cleanJs = (await cleanZip.file('assets/site-fx.js')?.async('string')) || '';
+    assert.ok(!cleanCss.includes('.vsl-lamp-block'));
+    assert.ok(!cleanCss.includes('.vsl-pin3d-container'));
+    assert.ok(!cleanCss.includes('.vsl-dg-block'));
+    assert.ok(!cleanJs.includes('data-vsl-disintegrating-gallery'));
+
+    const imgUrl = baseState.media.find((m) => m.kind === 'image')?.url || '/api/media/sample.jpg';
+    const richPage = {
+      ...baseState.pages[0],
+      id: 'pg-visual-suite',
+      slug: 'visual-suite',
+      title: 'Visual Suite Showcase',
+      status: 'published' as const,
+      editorMode: 'blocks' as const,
+      blocks: [
+        { id: 'b1', type: 'background' as const, data: { backgroundBlock: normalizeBackgroundBlock({ variant: 'ripple-boxes' }) } },
+        { id: 'b2', type: 'lamp_effect' as const, data: { lampEffect: normalizeLampEffect() } },
+        { id: 'b3', type: 'image' as const, data: { url: imgUrl, alt: 'Chromatic', chromaticEffect: normalizeChromaticImage({ enabled: true }) } },
+        { id: 'b4', type: 'pin_3d' as const, data: { pin3d: normalizePin3d({ imageUrl: imgUrl }) } },
+        {
+          id: 'b5',
+          type: 'disintegrating_gallery' as const,
+          data: {
+            disintegratingGallery: normalizeDisintegratingGallery({
+              items: [
+                { id: 'i1', url: imgUrl, alt: 'Frame One', title: 'Frame One' },
+                { id: 'i2', url: imgUrl, alt: 'Frame Two', title: 'Frame Two' },
+              ],
+            }),
+          },
+        },
+      ],
+    };
+
+    const richState = { ...baseState, pages: [...baseState.pages, richPage] };
+    const richManifest = analyzeExportFeatures(richState);
+    assert.equal(richManifest.hasBackgroundBlock, true);
+    assert.equal(richManifest.hasLampEffect, true);
+    assert.equal(richManifest.hasChromaticImage, true);
+    assert.equal(richManifest.hasPin3d, true);
+    assert.equal(richManifest.hasDisintegratingGallery, true);
+
+    const { zipBuffer: richZipBuf } = await buildStaticSiteZip(richState);
+    const richZip = await JSZip.loadAsync(richZipBuf);
+    const richHtml = (await richZip.file('visual-suite.html')?.async('string')) || '';
+    const richCss = (await richZip.file('assets/style.css')?.async('string')) || '';
+    const richJs = (await richZip.file('assets/site-fx.js')?.async('string')) || '';
+
+    assert.ok(richHtml.includes('data-vsl-disintegrating-gallery="true"') && richHtml.includes('data-vsl-dg-canvas="true"'));
+    assert.ok(richCss.includes('.vsl-bg-ripple-grid') && richCss.includes('.vsl-lamp-block') && richCss.includes('.vsl-pin3d-card') && richCss.includes('.vsl-chromatic-wrap') && richCss.includes('.vsl-dg-canvas'));
+    assert.ok(richJs.includes('data-vsl-bg-ripple-grid') && richJs.includes('data-vsl-lamp') && richJs.includes('data-vsl-chromatic') && richJs.includes('data-vsl-disintegrating-gallery'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Upgraded Animator Studio exports Transparency, SVG Path, Draw Path keyframes, Raster Effects, Media Image layers, and Align coordinates', async () => {
+  const { renderAnimationToStaticSvg } = await import('../src/utils/content');
+  const {
+    ANIMATOR_PATH_PRESETS,
+    buildAnimRasterCssFilter,
+    computeAlignedCoords,
+    normalizeAnimDrawPath,
+    normalizeAnimRasterEffects,
+    sanitizeSvgPathData,
+  } = await import('../src/utils/visualBlocks');
+
+  const centered = computeAlignedCoords('center-both', { width: 100, height: 60 }, 500, 300, { x: 10, y: 10 });
+  assert.deepEqual(centered, { x: 200, y: 120 });
+  const rightBottom = computeAlignedCoords('right', { width: 80, height: 40 }, 500, 300, { x: 10, y: 20 }, 20);
+  assert.equal(rightBottom.x, 400);
+
+  const safePath = sanitizeSvgPathData('M 0 0 L 100 50" onload="alert(1)');
+  assert.ok(!safePath.includes('"') && !safePath.includes('onload') && !safePath.includes('(') && safePath.startsWith('M 0 0 L 100 50'));
+
+  const filterCss = buildAnimRasterCssFilter(
+    normalizeAnimRasterEffects({ blurPx: 3, glowPx: 12, glowColor: '#38bdf8', contrast: 130 })
+  );
+  assert.ok(filterCss.includes('blur(3px)') && filterCss.includes('contrast(130%)') && filterCss.includes('drop-shadow(0 0 12px #38bdf8)'));
+
+  const svg = renderAnimationToStaticSvg({
+    id: 'anim-pro',
+    name: 'Pro Studio Timeline',
+    width: 600,
+    height: 300,
+    fps: 30,
+    durationMs: 2400,
+    background: '#090d16',
+    triggers: [],
+    updatedAt: new Date().toISOString(),
+    layers: [
+      {
+        id: 'l-path',
+        name: 'Signature Path',
+        shape: 'path',
+        fill: 'none',
+        stroke: '#38bdf8',
+        width: 190,
+        height: 80,
+        pathData: ANIMATOR_PATH_PRESETS[1].d,
+        layerOpacity: 0.75,
+        blendMode: 'screen',
+        drawPath: normalizeAnimDrawPath({ enabled: true, mode: 'draw-loop', strokeWidth: 4, dashLength: 520 }),
+        rasterEffects: normalizeAnimRasterEffects({ glowPx: 10, glowColor: '#38bdf8' }),
+        keyframes: [
+          { timeMs: 0, x: 40, y: 60, scale: 1, rotation: 0, opacity: 0.8 },
+          { timeMs: 2400, x: 200, y: 60, scale: 1, rotation: 0, opacity: 1 },
+        ],
+      },
+      {
+        id: 'l-img',
+        name: 'Photo Asset',
+        shape: 'image',
+        fill: '#ffffff',
+        stroke: '#ffffff',
+        width: 120,
+        height: 80,
+        imageUrl: 'https://example.com/asset.jpg',
+        layerOpacity: 0.9,
+        keyframes: [{ timeMs: 0, x: 12, y: 12, scale: 1, rotation: 0, opacity: 1 }],
+      },
+      {
+        id: 'l-hidden',
+        name: 'Hidden Layer',
+        shape: 'rect',
+        fill: '#ef4444',
+        stroke: '#ef4444',
+        width: 40,
+        height: 40,
+        hidden: true,
+        keyframes: [{ timeMs: 0, x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 }],
+      },
+    ],
+  });
+
+  assert.ok(svg.includes('<path') && svg.includes('d="M 10 64'), 'Exported SVG must render path layer');
+  assert.ok(svg.includes('stroke-dasharray: 520') && svg.includes('stroke-dashoffset: 520'), 'Exported SVG must include draw-path CSS keyframes');
+  assert.ok(svg.includes('drop-shadow(0 0 10px #38bdf8)'), 'Exported SVG must apply raster CSS filter');
+  assert.ok(svg.includes('mix-blend-mode:screen'), 'Exported SVG must apply blend mode');
+  assert.ok(svg.includes('opacity: 0.6') && svg.includes('opacity: 0.75'), 'Exported SVG must apply layerOpacity transparency multiplier');
+  assert.ok(svg.includes('<image href="https://example.com/asset.jpg"'), 'Exported SVG must render selectable Media Library image layers');
+  assert.ok(!svg.includes('#ef4444'), 'Hidden timeline layers must be omitted from static export');
 });
 
 

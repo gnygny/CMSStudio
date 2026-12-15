@@ -163,6 +163,10 @@ export const ALL_EPUB_BLOCK_TYPES: ContentBlockType[] = [
   'infinite_scroll',
   'tabs',
   'poll',
+  'background',
+  'lamp_effect',
+  'pin_3d',
+  'disintegrating_gallery',
 ];
 
 export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
@@ -198,6 +202,10 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   infinite_scroll: 'Infinite Scroll Feeds',
   tabs: 'Tabbed Sections',
   poll: 'Interactive Polls',
+  background: 'Background Canvases',
+  lamp_effect: 'Lamp Effect Banners',
+  pin_3d: '3D Pin Cards',
+  disintegrating_gallery: 'Disintegrating Galleries',
 };
 
 export function createDefaultEpubOptions(

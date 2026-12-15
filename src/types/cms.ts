@@ -33,7 +33,11 @@ export type ContentBlockType =
   | 'flickity_slider'
   | 'infinite_scroll'
   | 'tabs'
-  | 'poll';
+  | 'poll'
+  | 'background'
+  | 'lamp_effect'
+  | 'pin_3d'
+  | 'disintegrating_gallery';
 
 export interface FlexGallerySlide {
   id: string;
@@ -278,6 +282,8 @@ export interface ContentBlock {
     resizableBox?: ResizableBoxConfig;
     // Picture block optional Pixel Image reveal animation
     pixelAnimation?: PixelImageConfig;
+    // Picture block optional Chromatic Image effect
+    chromaticEffect?: ChromaticImageConfig;
     // Bank & Crypto Asset Ticker block
     assetTicker?: AssetTickerConfig;
     // Customizable Stock Ticker marquee block (10 themes)
@@ -290,6 +296,14 @@ export interface ContentBlock {
     tabsBlock?: TabsBlockConfig;
     // Interactive Poll block (10 designs, unique IP vote)
     pollBlock?: PollBlockConfig;
+    // Customizable Background section block (video, shaders, grids, ripple, 20 themes)
+    backgroundBlock?: BackgroundBlockConfig;
+    // Aceternity-inspired Lamp Effect header block
+    lampEffect?: LampEffectConfig;
+    // Aceternity-inspired 3D Pin perspective card block
+    pin3d?: Pin3dConfig;
+    // Aceternity-inspired Disintegrating Gallery block
+    disintegratingGallery?: DisintegratingGalleryConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
@@ -304,6 +318,129 @@ export interface PixelImageConfig {
   maxDelayMs: number; // 400 - 2000
   colorRevealMs: number; // 500 - 2400
   triggerOnScroll: boolean;
+}
+
+export interface ChromaticImageConfig {
+  enabled: boolean;
+  intensity: number; // 2 - 24 px RGB channel split
+  trigger: 'hover' | 'always' | 'scroll';
+  tilt3d: boolean;
+  displacementWave: boolean;
+  angleDeg: number; // -180 to 180
+  glowOnHover: boolean;
+}
+
+export type BackgroundBlockVariant =
+  | 'video'
+  | 'spotlight-shader'
+  | 'ribbon-gradient-shader'
+  | 'dot-distortion-shader'
+  | 'line-gradient-shader'
+  | 'vector-grid'
+  | 'grid-dots'
+  | 'dots-masked'
+  | 'vector-dots'
+  | 'vector-lines'
+  | 'noise-grid'
+  | 'ripple-boxes'
+  | 'solid-color'
+  | 'blank';
+
+export interface BackgroundBlockConfig {
+  variant: BackgroundBlockVariant;
+  presetId?: string;
+  animated: boolean;
+  animationSpeed: number; // 0.25 - 3
+  interactive: boolean;
+  baseColor: string;
+  primaryColor: string;
+  secondaryColor: string;
+  tertiaryColor: string;
+  patternScale: number; // 12 - 96 px
+  patternOpacity: number; // 0.08 - 1
+  overlayOpacity: number; // 0 - 0.85
+  heightPx: number; // 180 - 820
+  borderRadiusPx: number; // 0 - 32
+  videoUrl: string;
+  videoPosterUrl?: string;
+  videoMuted: boolean;
+  videoLoop: boolean;
+  heading: string;
+  subtitle: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  textColor: string;
+  textAlign: 'left' | 'center' | 'right';
+}
+
+export interface LampEffectConfig {
+  heading: string;
+  subtitle: string;
+  badgeText?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  lampColor: string;
+  secondaryGlowColor: string;
+  bgColor: string;
+  textColor: string;
+  beamWidthPct: number; // 35 - 90
+  heightPx: number; // 280 - 720
+  animateOnScroll: boolean;
+  textAlign: 'left' | 'center' | 'right';
+}
+
+export type Pin3dCardTheme = 'obsidian' | 'slate' | 'midnight' | 'emerald' | 'amber' | 'light';
+
+export interface Pin3dConfig {
+  pinLabel: string;
+  href: string;
+  openInNewTab: boolean;
+  title: string;
+  description: string;
+  imageUrl?: string;
+  metricLabel?: string;
+  metricValue?: string;
+  accentColor: string;
+  theme: Pin3dCardTheme;
+  tiltAngleDeg: number; // 20 - 55
+  showPulseRings: boolean;
+  align: 'left' | 'center' | 'right';
+}
+
+export interface DisintegratingGalleryItem {
+  id: string;
+  url: string;
+  title: string;
+  subtitle?: string;
+  alt: string;
+}
+
+export type DisintegratingGalleryMode = 'edge-dissolve' | 'scroll-strip' | 'click-shatter';
+
+export interface DisintegratingGalleryConfig {
+  heading?: string;
+  subtitle?: string;
+  items: DisintegratingGalleryItem[];
+  mode: DisintegratingGalleryMode;
+  particleSize: number; // 3 - 14
+  scatterSpread: number; // 20 - 160
+  edgeThresholdPct: number; // 10 - 40
+  speed: number; // 0.25 - 3
+  direction: 'left' | 'right';
+  heightPx: number; // 260 - 620
+  cardWidthPx: number; // 200 - 440
+  gapPx: number; // 12 - 48
+  bgColor: string;
+  accentColor: string;
+  showCaptions: boolean;
+  pauseOnHover: boolean;
+}
+
+export interface HeroParallaxConfig {
+  enabled: boolean;
+  intensity: number; // 5 - 50
+  direction: 'up' | 'down';
+  scale: number; // 1.04 - 1.3
 }
 
 export interface BlockResizableFrame {
@@ -900,6 +1037,7 @@ export interface BaseEntry {
   contentHtml: string;
   blocks: ContentBlock[];
   heroImage: string;
+  heroParallax?: HeroParallaxConfig;
   categoryIds: string[];
   tags: string[];
   showTagsAtEnd?: boolean;
@@ -1519,15 +1657,44 @@ export interface AnimKeyframe {
   opacity: number;
 }
 
+export interface AnimDrawPathConfig {
+  enabled: boolean;
+  mode: 'draw-in' | 'draw-loop' | 'reverse';
+  strokeWidth: number; // 1 - 14
+  dashLength: number; // 120 - 2000
+  lineCap: 'round' | 'square' | 'butt';
+}
+
+export interface AnimRasterEffects {
+  blurPx: number; // 0 - 16
+  dropShadowX: number; // -20 to 20
+  dropShadowY: number; // -20 to 20
+  dropShadowBlur: number; // 0 - 24
+  dropShadowColor: string;
+  brightness: number; // 50 - 180 (%)
+  contrast: number; // 50 - 180 (%)
+  saturate: number; // 0 - 220 (%)
+  hueRotateDeg: number; // 0 - 360
+  glowPx: number; // 0 - 24
+  glowColor: string;
+}
+
 export interface AnimLayer {
   id: string;
   name: string;
-  shape: 'rect' | 'circle' | 'polygon' | 'text';
+  shape: 'rect' | 'circle' | 'polygon' | 'text' | 'path' | 'image';
   fill: string;
   stroke: string;
   width: number;
   height: number;
   text?: string;
+  pathData?: string;
+  imageUrl?: string;
+  layerOpacity?: number; // 0 - 1 multiplier for transparency
+  hidden?: boolean;
+  blendMode?: 'normal' | 'multiply' | 'screen' | 'overlay';
+  drawPath?: AnimDrawPathConfig;
+  rasterEffects?: AnimRasterEffects;
   keyframes: AnimKeyframe[];
 }
 
