@@ -12,8 +12,13 @@ import {
   Building2,
   Wallet,
   Sparkles,
+  Download,
+  FileText,
+  ShoppingBag,
+  ExternalLink,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { formatInvoiceNumber, triggerInvoicePdfDownload } from '../utils/invoicePdf';
 import type { CmsStateBundle, StoreOrder } from '../types/cms';
 import {
   calculateCartSummary,
@@ -64,10 +69,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [customer, setCustomer] = useState<CheckoutCustomerInfo>({
     customerName: '',
     customerEmail: '',
+    customerPhone: '',
+    customerCompany: '',
+    customerVat: '',
     shippingAddress: '',
     city: '',
     postalCode: '',
     country: 'United States',
+    billingSameAsShipping: true,
+    billingAddress: '',
   });
   const [customerErrors, setCustomerErrors] = useState<Record<string, string>>({});
 
@@ -140,7 +150,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         couponCode: summary.appliedCoupon?.code || undefined,
         customerName: customer.customerName.trim(),
         customerEmail: customer.customerEmail.trim(),
+        customerPhone: customer.customerPhone?.trim() || undefined,
+        customerCompany: customer.customerCompany?.trim() || undefined,
+        customerVat: customer.customerVat?.trim() || undefined,
         shippingAddress: formattedAddress,
+        billingAddress: customer.billingSameAsShipping === false && customer.billingAddress?.trim()
+          ? customer.billingAddress.trim()
+          : formattedAddress,
         gatewayId: activeGatewayId,
         paymentMethodDetail: maskPaymentDetail(paymentInput),
         source: 'admin-storefront',
@@ -160,6 +176,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const renderGatewayIcon = (id: PaymentGatewayId) => {
     if (id === 'stripe') return <CreditCard className="w-4 h-4 shrink-0" />;
+    if (id === 'shopify') return <ShoppingBag className="w-4 h-4 shrink-0" />;
     if (id === 'sepaBank') return <Building2 className="w-4 h-4 shrink-0" />;
     if (id === 'klarna') return <Sparkles className="w-4 h-4 shrink-0" />;
     return <Wallet className="w-4 h-4 shrink-0" />;
@@ -297,6 +314,48 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     {customerErrors.customerEmail && (
                       <p className="text-[11px] text-red-600 mt-1">{customerErrors.customerEmail}</p>
                     )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="chk-phone" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      Phone Number
+                    </label>
+                    <input
+                      id="chk-phone"
+                      type="tel"
+                      value={customer.customerPhone || ''}
+                      onChange={(e) => setCustomer((prev) => ({ ...prev, customerPhone: e.target.value }))}
+                      placeholder="+33 1 42 68 55 00"
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="chk-company" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      Company (Optional)
+                    </label>
+                    <input
+                      id="chk-company"
+                      type="text"
+                      value={customer.customerCompany || ''}
+                      onChange={(e) => setCustomer((prev) => ({ ...prev, customerCompany: e.target.value }))}
+                      placeholder="Atelier Laurent SAS"
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="chk-vat" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      VAT / Tax ID (Optional)
+                    </label>
+                    <input
+                      id="chk-vat"
+                      type="text"
+                      value={customer.customerVat || ''}
+                      onChange={(e) => setCustomer((prev) => ({ ...prev, customerVat: e.target.value }))}
+                      placeholder="FR40123456789"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
                   </div>
                 </div>
 
@@ -617,6 +676,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
                 )}
 
+                {activeGatewayId === 'shopify' && (
+                  <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 space-y-1.5">
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>Shopify Checkout (Shop Pay, Cards &amp; Local Wallets)</span>
+                    </div>
+                    <p className="text-emerald-800 dark:text-emerald-300">
+                      Your order will be recorded with a verified Shopify Checkout handoff link for{' '}
+                      <span className="font-mono font-semibold">
+                        {state.paymentGateways.shopify?.storeDomain || 'configured Shopify domain'}
+                      </span>
+                      , pre-filled with your email and coupon code.
+                    </p>
+                  </div>
+                )}
+
                 {submitError && (
                   <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
                     {submitError}
@@ -697,32 +772,113 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
                   {completedOrder.shippingAddress && (
                     <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                      <div className="text-[11px] text-slate-500">Shipping Address</div>
+                      <div className="text-[11px] text-slate-500">Billing / Shipping Address</div>
                       <div className="text-slate-900 dark:text-white mt-0.5">
                         {completedOrder.shippingAddress}
                       </div>
+                      {completedOrder.customerCompany && (
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {completedOrder.customerCompany}
+                          {completedOrder.customerVat ? ` · VAT ${completedOrder.customerVat}` : ''}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                {/* Verified Shopify Checkout Handoff */}
+                {completedOrder.shopifyCheckoutUrl && (
+                  <div className="p-4 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                        <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>Shopify Checkout Session Ready</span>
+                      </div>
+                      <p className="text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5 truncate max-w-md font-mono">
+                        {completedOrder.shopifyCheckoutUrl}
+                      </p>
+                    </div>
+                    <a
+                      href={completedOrder.shopifyCheckoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
+                    >
+                      <span>Open Shopify Checkout</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                )}
+
+                {/* Instant Digital Product Downloads */}
+                {completedOrder.digitalDownloads && completedOrder.digitalDownloads.length > 0 && (
+                  <div className="p-4 rounded-xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
+                        <Download className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                        <span>Your Digital Downloads Are Ready</span>
+                      </div>
+                      <span className="text-[11px] font-mono text-blue-700 dark:text-blue-300">
+                        {completedOrder.digitalDownloads.length} item(s)
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {completedOrder.digitalDownloads.map((dl) => (
+                        <div
+                          key={dl.productId}
+                          className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-blue-200/70 dark:border-blue-800/70 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {dl.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono truncate">
+                              {dl.fileName}
+                              {dl.summary ? ` · ${dl.summary}` : ''}
+                            </div>
+                          </div>
+                          <a
+                            href={dl.downloadUrl}
+                            download={dl.fileName}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download Item</span>
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      resetAndClose();
-                      onViewOrders();
-                    }}
-                    className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    onClick={() => triggerInvoicePdfDownload(completedOrder, state.siteSettings)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 cursor-pointer"
                   >
-                    View Order in Orders Tab
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Download Invoice PDF ({formatInvoiceNumber(completedOrder)})</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={resetAndClose}
-                    className="px-5 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
-                  >
-                    Continue Shopping
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetAndClose();
+                        onViewOrders();
+                      }}
+                      className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      View Order in Orders Tab
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetAndClose}
+                      className="px-5 py-2 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                    >
+                      Continue Shopping
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

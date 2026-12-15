@@ -18,6 +18,7 @@ import type {
   CategoryItem,
   CmsSettings,
   CmsStateBundle,
+  ContentBlock,
   FontsConfig,
   GalleryCollection,
   GlobalsConfig,
@@ -26,6 +27,8 @@ import type {
   PageEntry,
   PaymentGatewaysConfig,
   PluginItem,
+  PollLedgerEntry,
+  PollOptionItem,
   PostCardTemplate,
   PostEntry,
   SecuritySettings,
@@ -48,6 +51,7 @@ import {
   TOP_TO_PAGE_PLUGIN_ID,
 } from '../src/utils/sitePlugins';
 import { getInitialPostCardTemplates } from '../src/utils/postCardCatalog';
+import { sanitizeSvgMarkup } from '../src/utils/security';
 
 export interface AdminVaultAuth {
   claimed: boolean;
@@ -61,6 +65,7 @@ export interface AdminVaultAuth {
 export interface PaymentSecretsVault {
   stripeSecretKey?: string;
   paypalClientSecret?: string;
+  shopifyStorefrontToken?: string;
   updatedAt?: string;
 }
 
@@ -71,6 +76,9 @@ export interface PaymentSecretsStatus {
   paypalConfigured: boolean;
   paypalHint: string;
   paypalSource: 'vault' | 'env' | 'none';
+  shopifyConfigured: boolean;
+  shopifyHint: string;
+  shopifySource: 'vault' | 'env' | 'none';
   updatedAt?: string;
 }
 
@@ -78,7 +86,7 @@ function maskSecretHint(secret: string): string {
   const trimmed = secret.trim();
   if (!trimmed) return '';
   if (trimmed.length <= 8) return '••••••••';
-  const prefixMatch = trimmed.match(/^(sk_live_|sk_test_|rk_live_|rk_test_)/);
+  const prefixMatch = trimmed.match(/^(sk_live_|sk_test_|rk_live_|rk_test_|shpat_|shpca_)/);
   const prefix = prefixMatch ? prefixMatch[1] : '';
   const tail = trimmed.slice(-4);
   return `${prefix}••••${tail}`;
@@ -252,7 +260,11 @@ export class FlatFileCmsStore {
     }
 
     // Re-encrypt payment secrets vault under the rotated PQ keypair
-    if (existingPaymentSecrets.stripeSecretKey || existingPaymentSecrets.paypalClientSecret) {
+    if (
+      existingPaymentSecrets.stripeSecretKey ||
+      existingPaymentSecrets.paypalClientSecret ||
+      existingPaymentSecrets.shopifyStorefrontToken
+    ) {
       this.savePaymentSecrets(existingPaymentSecrets);
     }
 
@@ -320,6 +332,7 @@ export class FlatFileCmsStore {
     const vault = this.getPaymentSecrets();
     const envStripe = process.env.STRIPE_SECRET_KEY?.trim() || '';
     const envPaypal = process.env.PAYPAL_CLIENT_SECRET?.trim() || '';
+    const envShopify = process.env.SHOPIFY_STOREFRONT_TOKEN?.trim() || '';
 
     const activeStripe = vault.stripeSecretKey?.trim() || envStripe;
     const stripeSource: 'vault' | 'env' | 'none' = vault.stripeSecretKey?.trim()
@@ -335,6 +348,13 @@ export class FlatFileCmsStore {
         ? 'env'
         : 'none';
 
+    const activeShopify = vault.shopifyStorefrontToken?.trim() || envShopify;
+    const shopifySource: 'vault' | 'env' | 'none' = vault.shopifyStorefrontToken?.trim()
+      ? 'vault'
+      : envShopify
+        ? 'env'
+        : 'none';
+
     return {
       stripeConfigured: Boolean(activeStripe),
       stripeHint: activeStripe ? maskSecretHint(activeStripe) : '',
@@ -342,6 +362,9 @@ export class FlatFileCmsStore {
       paypalConfigured: Boolean(activePaypal),
       paypalHint: activePaypal ? maskSecretHint(activePaypal) : '',
       paypalSource,
+      shopifyConfigured: Boolean(activeShopify),
+      shopifyHint: activeShopify ? maskSecretHint(activeShopify) : '',
+      shopifySource,
       updatedAt: vault.updatedAt,
     };
   }
@@ -1105,17 +1128,47 @@ export class FlatFileCmsStore {
       },
       {
         id: 'med-ambient-audio',
-        title: 'Studio Acoustic Field Recording',
-        filename: 'forest-rain-session.wav',
+        title: 'Welcome Home',
+        filename: 'welcome-home-acoustic.wav',
         url: '/api/media/demo-audio',
         kind: 'audio',
         mimeType: 'audio/wav',
-        sizeBytes: 88244,
-        compressedBytes: 31400,
+        sizeBytes: 352844,
+        compressedBytes: 124600,
         category: 'Audio',
-        tags: ['plyr', 'podcast', 'acoustic'],
-        alt: 'Warm harmonic chime field recording for Plyr audio player demonstration',
-        caption: 'Built-in HTML5 Plyr player sample audio',
+        tags: ['music', 'acoustic', 'artist:Said The Sky'],
+        alt: 'Warm harmonic acoustic progression for the Music Player and audio blocks',
+        caption: 'Icarus & I',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-ambient-audio-2',
+        title: 'Studio Acoustic Field Recording',
+        filename: 'studio-acoustic-session.wav',
+        url: '/api/media/demo-audio-2',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 441044,
+        compressedBytes: 158200,
+        category: 'Audio',
+        tags: ['music', 'ambient', 'artist:Claire Vasseur'],
+        alt: 'Atmospheric minor-seventh harmonic sketch from the Verselio Media Library',
+        caption: 'Quiet Structures OST',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-ambient-audio-3',
+        title: 'Midnight Glass & Rain',
+        filename: 'midnight-glass-rain.wav',
+        url: '/api/media/demo-audio-3',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 396944,
+        compressedBytes: 141900,
+        category: 'Audio',
+        tags: ['music', 'electronic', 'artist:Nordic Acoustic Ensemble'],
+        alt: 'Evening shimmer chords recorded for multi-track playlists and radio mixes',
+        caption: 'Field Recordings Vol. I',
         uploadedAt: now,
       },
     ];
@@ -1230,16 +1283,35 @@ export class FlatFileCmsStore {
       },
       {
         id: 'prod-pqc-handbook',
-        title: 'Resilient Static Web Engineering Handbook',
+        title: 'Resilient Static Web Engineering Handbook (Digital)',
         slug: 'resilient-static-web-handbook',
         price: 34,
         currency: 'USD',
         image: DEFAULT_IMAGES.heroDesk,
-        description: 'Practical field manual covering post-quantum flat-file vaults, Nginx/Apache hardening, and zero-cookie compliance.',
-        sizes: ['Softcover Print', 'DRM-Free EPUB'],
-        options: ['Single License', 'Studio 5-Seat Pack'],
-        stock: 95,
+        description: 'Practical field manual covering post-quantum flat-file vaults, Nginx/Apache hardening, and zero-cookie compliance. Instant digital download upon payment.',
+        sizes: ['DRM-Free PDF + EPUB', 'Studio 5-Seat Digital Pack'],
+        options: ['Instant Download', 'Includes Config Templates'],
+        stock: 999,
         linkedPostId: 'post-pq-flatfile',
+        isDigital: true,
+        digitalFileName: 'Resilient-Static-Web-Handbook.pdf',
+        digitalSummary: 'DRM-free PDF edition + Nginx/Apache/Caddy hardened config templates',
+        active: true,
+      },
+      {
+        id: 'prod-digital-starter-kit',
+        title: 'Verselio Editorial Design System & UI Kit (Digital)',
+        slug: 'verselio-editorial-design-kit',
+        price: 29,
+        currency: 'USD',
+        image: DEFAULT_IMAGES.heroArch,
+        description: 'Complete digital typography scale, architectural grid templates, and high-resolution studio textures delivered immediately after checkout.',
+        sizes: ['Single Creator License', 'Agency Team License'],
+        options: ['Instant ZIP / PDF Guide'],
+        stock: 999,
+        isDigital: true,
+        digitalFileName: 'Verselio-Editorial-Design-Kit.pdf',
+        digitalSummary: 'Design tokens reference PDF, Swiss grid layouts, and studio asset license',
         active: true,
       },
     ];
@@ -1256,14 +1328,25 @@ export class FlatFileCmsStore {
       googlePay: { enabled: true, label: 'Google Pay' },
       sepaBank: { enabled: true, ibanMask: 'CH93 •••• •••• 0041', label: 'SEPA Instant Transfer' },
       klarna: { enabled: false, label: 'Klarna Pay Later' },
+      shopify: {
+        enabled: false,
+        storeDomain: '',
+        checkoutMode: 'cart-permalink',
+        defaultVariantId: '',
+        notePrefix: 'Verselio Store',
+        label: 'Shopify Checkout',
+      },
     };
 
     const orders: StoreOrder[] = [
       {
         id: 'ord-1001',
+        invoiceNumber: 'INV-2026-001001',
         createdAt: prevDate,
         customerName: 'Henrik Lindqvist',
         customerEmail: 'henrik@nordicform.se',
+        customerCompany: 'NordicForm Architects AB',
+        shippingAddress: 'Sveavägen 44, 111 34 Stockholm, Sweden',
         items: [{ productId: 'prod-monograph-01', title: 'Minimalist Architecture Monograph / 01', size: 'Collector Slipcase', option: 'Signed by Claire Vasseur', quantity: 1, unitPrice: 68 }],
         couponCode: 'VERSELIO15',
         discount: 10.2,
@@ -1522,6 +1605,7 @@ export class FlatFileCmsStore {
       securitySettings,
       backups: [],
       analytics,
+      pollLedger: {},
     };
   }
 
@@ -1639,6 +1723,7 @@ export class FlatFileCmsStore {
         postCardTemplates: state.postCardTemplates ?? [],
         animations: state.animations,
         analytics: state.analytics,
+        pollLedger: state.pollLedger ?? {},
       },
       comp,
       lvl
@@ -1856,6 +1941,7 @@ export class FlatFileCmsStore {
       postCardTemplates?: PostCardTemplate[];
       animations: AnimationProject[];
       analytics: AnalyticsSnapshot;
+      pollLedger?: Record<string, PollLedgerEntry>;
     }>(safeResolve(this.dirs.data, 'collections.vsl.pq'));
 
     const config = this.readEncryptedFile<{
@@ -1889,7 +1975,17 @@ export class FlatFileCmsStore {
       fonts: collections.fonts,
       products: collections.products,
       coupons: collections.coupons,
-      paymentGateways: collections.paymentGateways,
+      paymentGateways: {
+        ...collections.paymentGateways,
+        shopify: collections.paymentGateways?.shopify ?? {
+          enabled: false,
+          storeDomain: '',
+          checkoutMode: 'cart-permalink',
+          defaultVariantId: '',
+          notePrefix: 'Verselio Store',
+          label: 'Shopify Checkout',
+        },
+      },
       orders: collections.orders,
       themes: themes.length > 0 ? themes : this.createInitialSeedState().themes,
       postCardTemplates: Array.isArray(collections.postCardTemplates)
@@ -1910,6 +2006,7 @@ export class FlatFileCmsStore {
         ...collections.analytics,
         storageStats: this.computeStorageStats(),
       },
+      pollLedger: collections.pollLedger && typeof collections.pollLedger === 'object' ? collections.pollLedger : {},
     };
 
     const migrated = migrateLegacyBranding(bundle);
@@ -2078,12 +2175,212 @@ export class FlatFileCmsStore {
     return this.getState();
   }
 
+  public hashVoterIp(pollId: string, clientIp: string): string {
+    const cleanIp = String(clientIp || 'unknown').trim().toLowerCase().replace(/^::ffff:/, '');
+    return crypto
+      .createHash('sha256')
+      .update(`${this.keyPair.fingerprint}:poll:${pollId}:${cleanIp}`)
+      .digest('hex');
+  }
+
+  public getPollPublicStatus(
+    pollId: string,
+    clientIp: string
+  ): {
+    pollId: string;
+    question: string;
+    counts: Record<string, number>;
+    totalVotes: number;
+    hasVoted: boolean;
+    updatedAt: string;
+  } {
+    const state = this.getState();
+    const entry = state.pollLedger?.[pollId];
+    const ipHash = this.hashVoterIp(pollId, clientIp);
+    const counts = entry?.counts ? { ...entry.counts } : {};
+    const totalVotes = Object.values(counts).reduce((sum, n) => sum + Math.max(0, Number(n) || 0), 0);
+    return {
+      pollId,
+      question: entry?.question || '',
+      counts,
+      totalVotes,
+      hasVoted: Boolean(entry?.voterIpHashes?.includes(ipHash)),
+      updatedAt: entry?.updatedAt || new Date().toISOString(),
+    };
+  }
+
+  public savePollDefinition(
+    pollId: string,
+    question: string,
+    options: PollOptionItem[],
+    resetCounts = false
+  ): { pollId: string; counts: Record<string, number>; totalVotes: number; updatedAt: string } {
+    const cleanId = String(pollId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const now = new Date().toISOString();
+    let countsOut: Record<string, number> = {};
+    this.updateState((s) => {
+      if (!s.pollLedger) s.pollLedger = {};
+      const prev = s.pollLedger[cleanId];
+      const nextCounts: Record<string, number> = {};
+      for (const opt of options) {
+        const oid = String(opt?.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+        if (!oid) continue;
+        nextCounts[oid] = resetCounts ? 0 : Math.max(0, Number(prev?.counts?.[oid]) || 0);
+      }
+      s.pollLedger[cleanId] = {
+        pollId: cleanId,
+        question: String(question || prev?.question || '').slice(0, 200),
+        counts: nextCounts,
+        voterIpHashes: resetCounts ? [] : Array.isArray(prev?.voterIpHashes) ? [...prev.voterIpHashes] : [],
+        createdAt: prev?.createdAt || now,
+        updatedAt: now,
+      };
+      countsOut = { ...nextCounts };
+    });
+    const totalVotes = Object.values(countsOut).reduce((sum, n) => sum + n, 0);
+    return { pollId: cleanId, counts: countsOut, totalVotes, updatedAt: now };
+  }
+
+  public syncPollBlocksIntoLedger(state: CmsStateBundle, blocks: ContentBlock[] | undefined): void {
+    if (!Array.isArray(blocks) || blocks.length === 0) return;
+    if (!state.pollLedger) state.pollLedger = {};
+    const now = new Date().toISOString();
+    const walk = (list: ContentBlock[] | undefined) => {
+      if (!Array.isArray(list)) return;
+      for (const blk of list) {
+        if (!blk) continue;
+        if (blk.type === 'poll' && blk.data?.pollBlock?.pollId) {
+          const p = blk.data.pollBlock;
+          const cleanId = String(p.pollId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+          if (!cleanId) continue;
+          const prev = state.pollLedger![cleanId];
+          const nextCounts: Record<string, number> = {};
+          for (const opt of p.options || []) {
+            nextCounts[opt.id] = Math.max(0, Number(prev?.counts?.[opt.id]) || 0);
+          }
+          state.pollLedger![cleanId] = {
+            pollId: cleanId,
+            question: p.question || prev?.question || '',
+            counts: nextCounts,
+            voterIpHashes: Array.isArray(prev?.voterIpHashes) ? [...prev.voterIpHashes] : [],
+            createdAt: prev?.createdAt || now,
+            updatedAt: now,
+          };
+        }
+        if (blk.type === 'layout_grid' && blk.data?.layoutGrid?.columns) {
+          for (const col of blk.data.layoutGrid.columns) walk(col.blocks);
+        }
+        if (blk.type === 'resizable_box' && blk.data?.resizableBox?.blocks) {
+          walk(blk.data.resizableBox.blocks);
+        }
+        if (blk.type === 'tabs' && blk.data?.tabsBlock?.tabs) {
+          for (const tab of blk.data.tabsBlock.tabs) walk(tab.blocks);
+        }
+      }
+    };
+    walk(blocks);
+  }
+
+  public recordPollVote(
+    pollId: string,
+    optionId: string,
+    clientIp: string,
+    meta?: { question?: string; options?: PollOptionItem[] }
+  ): {
+    accepted: boolean;
+    alreadyVoted: boolean;
+    pollId: string;
+    votedOptionId?: string;
+    counts: Record<string, number>;
+    totalVotes: number;
+    updatedAt: string;
+  } {
+    const cleanPollId = String(pollId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const cleanOptId = String(optionId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    const ipHash = this.hashVoterIp(cleanPollId, clientIp);
+    const now = new Date().toISOString();
+
+    let accepted = false;
+    let alreadyVoted = false;
+    let countsOut: Record<string, number> = {};
+
+    this.updateState((s) => {
+      if (!s.pollLedger) s.pollLedger = {};
+      let entry = s.pollLedger[cleanPollId];
+      if (!entry) {
+        const initCounts: Record<string, number> = {};
+        if (Array.isArray(meta?.options)) {
+          for (const o of meta.options) {
+            const oid = String(o?.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+            if (oid) initCounts[oid] = 0;
+          }
+        }
+        if (!(cleanOptId in initCounts)) initCounts[cleanOptId] = 0;
+        entry = {
+          pollId: cleanPollId,
+          question: String(meta?.question || '').slice(0, 200),
+          counts: initCounts,
+          voterIpHashes: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        s.pollLedger[cleanPollId] = entry;
+      }
+
+      if (entry.voterIpHashes.includes(ipHash)) {
+        alreadyVoted = true;
+        countsOut = { ...entry.counts };
+        return;
+      }
+
+      if (Array.isArray(meta?.options)) {
+        for (const o of meta.options) {
+          const oid = String(o?.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+          if (oid && !(oid in entry.counts)) entry.counts[oid] = 0;
+        }
+      }
+      entry.counts[cleanOptId] = (Number(entry.counts[cleanOptId]) || 0) + 1;
+      entry.voterIpHashes.push(ipHash);
+      entry.updatedAt = now;
+      accepted = true;
+      countsOut = { ...entry.counts };
+    });
+
+    const totalVotes = Object.values(countsOut).reduce((sum, n) => sum + Math.max(0, Number(n) || 0), 0);
+    return {
+      accepted,
+      alreadyVoted,
+      pollId: cleanPollId,
+      votedOptionId: accepted ? cleanOptId : undefined,
+      counts: countsOut,
+      totalVotes,
+      updatedAt: now,
+    };
+  }
+
   public saveUploadedMedia(filename: string, base64Data: string): { url: string; sizeBytes: number } {
     const cleanBase = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const ext = path.extname(cleanBase).toLowerCase();
+    const allowedExtensions = new Set([
+      '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg',
+      '.mp4', '.webm', '.ogg', '.mp3', '.wav', '.m4a', '.flac',
+      '.pdf', '.txt', '.csv', '.json', '.epub', '.zip',
+    ]);
+    if (!ext || !allowedExtensions.has(ext)) {
+      throw new Error(`Unsupported or unsafe file extension "${ext || '(none)'}".`);
+    }
+    const stripped = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+    let buf: Buffer = Buffer.from(stripped, 'base64');
+    const maxBytes = 10 * 1024 * 1024;
+    if (buf.length > maxBytes) {
+      throw new Error('Uploaded file exceeds maximum allowed size (10 MB).');
+    }
+    if (ext === '.svg') {
+      const sanitizedSvg = sanitizeSvgMarkup(buf.toString('utf8'));
+      buf = Buffer.from(sanitizedSvg, 'utf8');
+    }
     const uniqueName = `${Date.now()}_${cleanBase}`;
     const dest = safeResolve(this.dirs.media, uniqueName);
-    const stripped = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
-    const buf = Buffer.from(stripped, 'base64');
     fs.writeFileSync(dest, buf);
     return {
       url: `/api/media/file/${encodeURIComponent(uniqueName)}`,

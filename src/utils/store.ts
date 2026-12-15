@@ -1,4 +1,5 @@
 import type { PaymentGatewaysConfig, StoreCoupon, StoreProduct } from '../types/cms';
+import { sanitizeShopifyDomain } from './security';
 
 export interface CartItem {
   productId: string;
@@ -16,15 +17,20 @@ export interface CartSummary {
   itemCount: number;
 }
 
-export type PaymentGatewayId = 'stripe' | 'paypal' | 'applePay' | 'googlePay' | 'sepaBank' | 'klarna';
+export type PaymentGatewayId = 'stripe' | 'paypal' | 'applePay' | 'googlePay' | 'sepaBank' | 'klarna' | 'shopify';
 
 export interface CheckoutCustomerInfo {
   customerName: string;
   customerEmail: string;
+  customerPhone?: string;
+  customerCompany?: string;
+  customerVat?: string;
   shippingAddress: string;
   city: string;
   postalCode: string;
   country: string;
+  billingSameAsShipping?: boolean;
+  billingAddress?: string;
 }
 
 export interface CheckoutPaymentInput {
@@ -221,7 +227,67 @@ export function getEnabledGatewayList(
       subtitle: 'Split into 3 interest-free installments',
     });
   }
+  if (gateways.shopify?.enabled) {
+    const cleanDomain = sanitizeShopifyDomain(gateways.shopify.storeDomain || '');
+    list.push({
+      id: 'shopify',
+      label: gateways.shopify.label || 'Shopify Checkout',
+      subtitle: cleanDomain ? `Hosted checkout · ${cleanDomain}` : 'Hosted Shopify Shop Pay & cards',
+    });
+  }
   return list;
+}
+
+export function sanitizeShopifyVariantId(raw?: string): string {
+  const clean = String(raw || '').trim();
+  const gidMatch = clean.match(/gid:\/\/shopify\/ProductVariant\/(\d{4,20})$/i);
+  const digits = gidMatch ? gidMatch[1] : clean;
+  return /^\d{4,20}$/.test(digits) ? digits : '';
+}
+
+export function buildShopifyCheckoutUrl(params: {
+  storeDomain?: string;
+  items: Array<{ productId: string; quantity: number; shopifyVariantId?: string }>;
+  products?: StoreProduct[];
+  defaultVariantId?: string;
+  couponCode?: string;
+  customerEmail?: string;
+  orderId?: string;
+  notePrefix?: string;
+}): string | null {
+  const domain = sanitizeShopifyDomain(params.storeDomain || '');
+  if (!domain) return null;
+
+  const fallbackVariant = sanitizeShopifyVariantId(params.defaultVariantId);
+  const productMap = new Map((params.products || []).map((p) => [p.id, p]));
+  const lineParts: string[] = [];
+
+  for (const item of params.items || []) {
+    const qty = Math.max(1, Math.min(99, Math.floor(Number(item.quantity) || 1)));
+    const prod = productMap.get(item.productId);
+    const variantId =
+      sanitizeShopifyVariantId(item.shopifyVariantId) ||
+      sanitizeShopifyVariantId(prod?.shopifyVariantId) ||
+      fallbackVariant;
+    if (variantId) {
+      lineParts.push(`${variantId}:${qty}`);
+    }
+  }
+
+  const query = new URLSearchParams();
+  if (params.couponCode && /^[A-Za-z0-9_-]{2,40}$/.test(params.couponCode.trim())) {
+    query.set('discount', params.couponCode.trim().toUpperCase());
+  }
+  if (params.customerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.customerEmail.trim())) {
+    query.set('checkout[email]', params.customerEmail.trim());
+  }
+  const noteParts = [params.notePrefix?.trim(), params.orderId ? `Order ${params.orderId}` : ''].filter(Boolean);
+  if (noteParts.length > 0) {
+    query.set('note', noteParts.join(' · ').slice(0, 120));
+  }
+  const qs = query.toString();
+  const path = lineParts.length > 0 ? `/cart/${lineParts.join(',')}` : '/cart';
+  return `https://${domain}${path}${qs ? `?${qs}` : ''}`;
 }
 
 export function formatCardNumber(raw: string): string {
@@ -339,5 +405,6 @@ export function maskPaymentDetail(payment: CheckoutPaymentInput): string {
   if (payment.gatewayId === 'applePay') return 'Apple Pay Wallet';
   if (payment.gatewayId === 'googlePay') return 'Google Pay Wallet';
   if (payment.gatewayId === 'klarna') return 'Klarna Pay in 3';
+  if (payment.gatewayId === 'shopify') return 'Shopify Checkout (Shop Pay / Cards)';
   return 'Verified Payment';
 }

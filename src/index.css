@@ -268,6 +268,79 @@ input[type="range"].verselio-range {
   cursor: pointer;
 }
 
+/* Modern component-explorer micro-interactions (compositor-only, zero layout shift) */
+.vsl-modern-card {
+  position: relative;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
+}
+
+.vsl-modern-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.16);
+}
+
+.dark .vsl-modern-card:hover {
+  box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.55);
+}
+
+.vsl-modern-card:active {
+  transform: translateY(0);
+}
+
+.vsl-btn-spring {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.vsl-btn-spring:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.vsl-btn-spring:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+/* MagicUI-inspired Rainbow CTA Button preview inside Admin Editor */
+.vsl-admin-rainbow-btn {
+  background-image: linear-gradient(var(--vsl-cta-bg, #0f172a), var(--vsl-cta-bg, #0f172a)),
+    linear-gradient(90deg, #ff3d77, #ffb800, #00e5a0, #00c2ff, #7c3aed, #ff3d77);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  background-size: 100% 100%, 240% 100%;
+  border: 2px solid transparent !important;
+  animation: vslAdminRainbow 3.2s linear infinite;
+}
+
+@keyframes vslAdminRainbow {
+  0% { background-position: 0% 50%, 0% 50%; }
+  100% { background-position: 0% 50%, 240% 50%; }
+}
+
+/* MagicUI-inspired Pixel Image reveal preview inside Admin Editor */
+.vsl-admin-pixel-tile {
+  opacity: 0;
+  animation: vslAdminPixelReveal var(--vsl-px-dur, 420ms) cubic-bezier(0.22, 1, 0.36, 1) var(--vsl-px-delay, 0ms) forwards;
+}
+
+.vsl-admin-pixel-color {
+  filter: grayscale(100%) contrast(1.06);
+  animation: vslAdminPixelColor var(--vsl-px-color-dur, 1200ms) ease-out var(--vsl-px-delay, 0ms) forwards;
+}
+
+@keyframes vslAdminPixelReveal {
+  0% { opacity: 0; transform: scale(0.985); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes vslAdminPixelColor {
+  0% { filter: grayscale(100%) contrast(1.06); }
+  100% { filter: grayscale(0%) contrast(1); }
+}
+
 /* Smooth reduced-motion respect */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

@@ -24,6 +24,9 @@ export interface PaymentSecretsStatus {
   paypalConfigured: boolean;
   paypalHint: string;
   paypalSource: 'vault' | 'env' | 'none';
+  shopifyConfigured?: boolean;
+  shopifyHint?: string;
+  shopifySource?: 'vault' | 'env' | 'none';
   updatedAt?: string;
 }
 
@@ -405,8 +408,10 @@ export class VerselioClient {
   public savePaymentSecrets(payload: {
     stripeSecretKey?: string;
     paypalClientSecret?: string;
+    shopifyStorefrontToken?: string;
     clearStripe?: boolean;
     clearPaypal?: boolean;
+    clearShopify?: boolean;
   }): Promise<PaymentSecretsStatus> {
     return this.request<PaymentSecretsStatus>('/api/settings/payment-secrets', {
       method: 'PUT',
@@ -525,7 +530,11 @@ export class VerselioClient {
     couponCode?: string;
     customerName: string;
     customerEmail: string;
+    customerPhone?: string;
+    customerCompany?: string;
+    customerVat?: string;
     shippingAddress?: string;
+    billingAddress?: string;
     gatewayId: string;
     paymentMethodDetail?: string;
     source?: 'admin-storefront' | 'public-store';
@@ -534,6 +543,10 @@ export class VerselioClient {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  }
+
+  public getExportAnalysis(): Promise<import('../utils/exportAnalyzer').ExportFeatureManifest> {
+    return this.request('/api/export/analyze');
   }
 
   public rotatePqKeys(): Promise<{ fingerprint: string; state: CmsStateBundle }> {
@@ -639,6 +652,16 @@ export class VerselioClient {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  }
+
+  public async savePoll(
+    pollId: string,
+    payload: { question: string; options: Array<{ id: string; label: string; description?: string }>; resetCounts?: boolean }
+  ): Promise<{ pollId: string; counts: Record<string, number>; totalVotes: number; updatedAt: string }> {
+    return this.request(`/api/polls/${encodeURIComponent(pollId)}/save`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 }
 

@@ -12,13 +12,28 @@ export type ContentBlockType =
   | 'visual_timeline'
   | 'map'
   | 'charts'
+  | 'music_player'
   | 'media'
   | 'quote'
   | 'code'
   | 'callout'
   | 'array_list'
   | 'animation'
-  | 'custom_file';
+  | 'custom_file'
+  | 'hr_separator'
+  | 'responsive_embed'
+  | 'social_embed'
+  | 'cta_button'
+  | 'share_buttons'
+  | 'qr_code'
+  | 'layout_grid'
+  | 'resizable_box'
+  | 'asset_ticker'
+  | 'stock_ticker'
+  | 'flickity_slider'
+  | 'infinite_scroll'
+  | 'tabs'
+  | 'poll';
 
 export interface FlexGallerySlide {
   id: string;
@@ -226,11 +241,15 @@ export interface ContentBlock {
     visualTimelineAccent?: string;
     visualTimelineShowProgress?: boolean;
     visualTimelineItems?: VisualTimelineItem[];
-    // CSS Grid Mosaic Gallery block
+    // CSS Grid Mosaic Gallery block (with optional Packery draggable masonry)
     mosaicTiles?: MosaicTile[];
     mosaicColumns?: 2 | 3 | 4;
     mosaicGapPx?: number;
     mosaicRowHeightPx?: number;
+    mosaicDraggableMasonry?: boolean;
+    mosaicAllowVisitorDrag?: boolean;
+    mosaicStampFirst?: boolean;
+    mosaicShiftPercent?: number;
     // OpenStreetMap block
     mapLat?: number;
     mapLng?: number;
@@ -239,7 +258,580 @@ export interface ContentBlock {
     mapHeightPx?: number;
     // Interactive Charts block
     chartConfig?: ChartBlockConfig;
+    // Reactive Music Player block
+    musicPlayer?: MusicPlayerConfig;
+    // HR Separator block
+    hrSeparator?: HrSeparatorConfig;
+    // Responsive Embed block
+    responsiveEmbed?: ResponsiveEmbedConfig;
+    // Responsive Social Media Embed block
+    socialEmbed?: SocialEmbedConfig;
+    // Action / CTA Button block
+    ctaButton?: CtaButtonConfig;
+    // Sharing Buttons block
+    shareButtons?: ShareButtonsConfig;
+    // Complex QR Code block
+    qrCode?: QrCodeConfig;
+    // Adjustable Responsive Rows & Columns Layout block
+    layoutGrid?: LayoutGridConfig;
+    // Responsive Resizable Wrapper block
+    resizableBox?: ResizableBoxConfig;
+    // Picture block optional Pixel Image reveal animation
+    pixelAnimation?: PixelImageConfig;
+    // Bank & Crypto Asset Ticker block
+    assetTicker?: AssetTickerConfig;
+    // Customizable Stock Ticker marquee block (10 themes)
+    stockTicker?: StockTickerConfig;
+    // Flickity-style Interactive Slider block
+    flickitySlider?: FlickitySliderConfig;
+    // Infinite Scroll Post Reader block (with Paywall card replacement)
+    infiniteScroll?: InfiniteScrollConfig;
+    // Tabbed Content Sections block
+    tabsBlock?: TabsBlockConfig;
+    // Interactive Poll block (10 designs, unique IP vote)
+    pollBlock?: PollBlockConfig;
+    // Optional per-block responsive resizable frame settings
+    blockFrame?: BlockResizableFrame;
   };
+}
+
+export type PixelImageGridPreset = '4x6' | '6x4' | '6x6' | '8x3' | '8x8';
+
+export interface PixelImageConfig {
+  enabled: boolean;
+  gridPreset: PixelImageGridPreset;
+  grayscaleAnimation: boolean;
+  maxDelayMs: number; // 400 - 2000
+  colorRevealMs: number; // 500 - 2400
+  triggerOnScroll: boolean;
+}
+
+export interface BlockResizableFrame {
+  enabled: boolean;
+  widthPct: number; // 25 - 100
+  maxWidthPx?: number;
+  minHeightPx?: number;
+  align: 'left' | 'center' | 'right';
+  interactiveResize: boolean;
+}
+
+export type HrSeparatorStyle =
+  | 'solid'
+  | 'dashed'
+  | 'dotted'
+  | 'double'
+  | 'gradient'
+  | 'fade-center'
+  | 'ornament'
+  | 'wave';
+
+export interface HrSeparatorConfig {
+  style: HrSeparatorStyle;
+  color: string;
+  secondaryColor?: string;
+  thicknessPx: number;
+  widthPct: number;
+  spacingY: number;
+  align: 'left' | 'center' | 'right';
+  label?: string;
+}
+
+export type ResponsiveEmbedAspect = '16/9' | '4/3' | '1/1' | '9/16' | '21/9' | 'custom';
+
+export interface ResponsiveEmbedConfig {
+  url: string;
+  title: string;
+  aspectRatio: ResponsiveEmbedAspect;
+  customHeightPx: number;
+  maxWidthPx: number;
+  rounded: boolean;
+  bordered: boolean;
+  caption?: string;
+}
+
+export type SocialEmbedPlatform =
+  | 'youtube'
+  | 'vimeo'
+  | 'x'
+  | 'instagram'
+  | 'tiktok'
+  | 'linkedin'
+  | 'spotify'
+  | 'soundcloud'
+  | 'mastodon'
+  | 'bluesky';
+
+export interface SocialEmbedConfig {
+  platform: SocialEmbedPlatform;
+  url: string;
+  title?: string;
+  authorHandle?: string;
+  excerpt?: string;
+  aspectRatio: ResponsiveEmbedAspect;
+  compact: boolean;
+  theme: 'auto' | 'light' | 'dark';
+}
+
+export type CtaButtonShape = 'pill' | 'rounded' | 'square' | 'chamfer' | 'soft-tab';
+export type CtaButtonShadow = 'none' | 'soft' | 'medium' | 'deep' | 'glow' | 'hard-offset';
+export type CtaButtonAnimation =
+  | 'none'
+  | 'lift'
+  | 'shimmer'
+  | 'pulse'
+  | 'bounce'
+  | 'slide-arrow'
+  | 'press-3d'
+  | 'border-beam';
+
+export type CtaButtonIcon =
+  | 'none'
+  | 'arrow-right'
+  | 'arrow-up-right'
+  | 'external'
+  | 'download'
+  | 'sparkles'
+  | 'cart'
+  | 'play'
+  | 'rocket'
+  | 'star'
+  | 'heart'
+  | 'zap'
+  | 'shield'
+  | 'lock'
+  | 'mail'
+  | 'calendar'
+  | 'bookmark'
+  | 'send'
+  | 'globe'
+  | 'compass'
+  | 'gift'
+  | 'check-circle'
+  | 'file-text'
+  | 'phone';
+
+export interface CtaButtonConfig {
+  label: string;
+  sublabel?: string;
+  url: string;
+  openInNewTab: boolean;
+  bgColor: string;
+  bgGradientTo?: string;
+  useGradient: boolean;
+  textColor: string;
+  borderColor: string;
+  shape: CtaButtonShape;
+  is3D: boolean;
+  depthColor?: string;
+  shadow: CtaButtonShadow;
+  animation: CtaButtonAnimation;
+  size: 'sm' | 'md' | 'lg' | 'xl';
+  align: 'left' | 'center' | 'right' | 'full';
+  icon: CtaButtonIcon;
+  iconPosition?: 'left' | 'right';
+  rainbowEffect?: boolean;
+  rippleEffect?: boolean;
+  rippleColor?: string;
+}
+
+export type ShareNetworkId =
+  | 'x'
+  | 'linkedin'
+  | 'facebook'
+  | 'mastodon'
+  | 'whatsapp'
+  | 'telegram'
+  | 'reddit'
+  | 'email'
+  | 'copy'
+  | 'native';
+
+export interface ShareButtonsConfig {
+  heading: string;
+  networks: ShareNetworkId[];
+  layout: 'row' | 'pills' | 'icons-only' | 'card';
+  style: 'brand' | 'monochrome' | 'outline' | 'soft';
+  accentColor: string;
+  customUrl?: string;
+  customTitle?: string;
+  showCountsHint?: boolean;
+  transparentPillLogo?: boolean;
+  pillOpacityPct?: number; // 0 - 100
+  align: 'left' | 'center' | 'right';
+}
+
+export type QrPayloadType = 'url' | 'text' | 'wifi' | 'vcard' | 'email' | 'phone' | 'crypto';
+export type QrDotStyle = 'square' | 'rounded' | 'dots' | 'diamond' | 'classy';
+export type QrEyeStyle = 'square' | 'rounded' | 'circle' | 'leaf';
+export type QrAnimationStyle = 'none' | 'scan-laser' | 'float' | 'pulse-ring' | 'shimmer' | 'tilt-3d';
+export type QrFrameStyle = 'none' | 'card' | 'badge-bottom' | 'ticket' | 'minimal-border';
+
+export interface QrCodeConfig {
+  payloadType: QrPayloadType;
+  value: string;
+  wifiSsid?: string;
+  wifiPassword?: string;
+  wifiEncryption?: 'WPA' | 'WEP' | 'nopass';
+  vcardName?: string;
+  vcardOrg?: string;
+  vcardPhone?: string;
+  vcardEmail?: string;
+  vcardUrl?: string;
+  emailSubject?: string;
+  cryptoScheme?: 'bitcoin' | 'ethereum' | 'solana';
+  cryptoAmount?: string;
+  errorCorrection: 'L' | 'M' | 'Q' | 'H';
+  sizePx: number;
+  marginModules: number;
+  fgColor: string;
+  fgGradientTo?: string;
+  useGradient: boolean;
+  bgColor: string;
+  eyeColor: string;
+  dotStyle: QrDotStyle;
+  eyeStyle: QrEyeStyle;
+  logoUrl?: string;
+  logoSizePct: number; // 12 - 28
+  logoRounded: boolean;
+  logoBgColor: string;
+  frameStyle: QrFrameStyle;
+  frameLabel: string;
+  caption?: string;
+  animation: QrAnimationStyle;
+  align: 'left' | 'center' | 'right';
+}
+
+export type LayoutGridPreset = '100' | '50-50' | '66-34' | '34-66' | '33-33-33' | '25-50-25' | '25-25-25-25';
+
+export interface LayoutGridColumn {
+  id: string;
+  weight: number; // relative fr weight (1..12)
+  blocks: ContentBlock[];
+}
+
+export interface LayoutGridConfig {
+  preset: LayoutGridPreset;
+  gapPx: number;
+  paddingPx: number;
+  verticalAlign: 'start' | 'center' | 'stretch';
+  stackBelowPx: 640 | 768 | 960;
+  surface: 'transparent' | 'subtle' | 'bordered' | 'card';
+  backgroundColor?: string;
+  columns: LayoutGridColumn[];
+}
+
+export interface ResizableBoxConfig {
+  title?: string;
+  initialWidthPct: number; // 30 - 100
+  minWidthPx: number;
+  maxWidthPx: number;
+  initialHeightPx: number;
+  align: 'left' | 'center' | 'right';
+  surface: 'card' | 'bordered' | 'subtle' | 'transparent';
+  paddingPx: number;
+  allowVisitorResize: boolean;
+  showSizePresets: boolean;
+  blocks: ContentBlock[];
+}
+
+export type AssetTickerCategory = 'crypto' | 'bank-stablecoin' | 'bank-equity';
+
+export type AssetTickerDesignId =
+  | 'bloomberg-terminal'
+  | 'swiss-private-bank'
+  | 'glass-ribbon'
+  | 'neo-crypto-dark'
+  | 'editorial-broadsheet'
+  | 'minimal-hairline'
+  | 'metallic-vault'
+  | 'ticker-tape-led'
+  | 'bento-market-cards'
+  | 'aurora-quant-deck';
+
+export type AssetTickerAnimation = 'marquee' | 'pulse-ticks' | 'flip-cards' | 'slide-up' | 'none';
+
+export type AssetHistoryPeriod = '24H' | '7D' | '1M' | '3M' | 'YTD' | '1Y' | 'MAX';
+
+export interface AssetTickerItem {
+  id: string;
+  symbol: string;
+  mic?: string; // ISO 10383 Market Identifier Code (e.g., XNYS, XPAR, XLON, XCRY, XSTB)
+  exchangeLabel?: string;
+  name: string;
+  category: AssetTickerCategory;
+  issuer?: string;
+  priceUsd: number;
+  change24hPct: number;
+  marketCapUsd: number;
+  volume24hUsd: number;
+  athUsd: number;
+  circulatingSupply: number;
+  supplyUnit: string;
+  marketRegime: 'bull' | 'bear' | 'neutral';
+  sparkline?: number[];
+  historicalSeries?: Partial<Record<AssetHistoryPeriod, number[]>>;
+}
+
+export interface AssetTickerConfig {
+  title: string;
+  design: AssetTickerDesignId;
+  animation: AssetTickerAnimation;
+  accentColor: string;
+  showCategories: AssetTickerCategory[];
+  showMarketCap: boolean;
+  showVolume24h: boolean;
+  showAth: boolean;
+  showCirculatingSupply: boolean;
+  showBullBearBadge: boolean;
+  showHistoricalChart?: boolean;
+  defaultPeriod?: AssetHistoryPeriod;
+  selectedChartAssetId?: string;
+  enableLiveRefresh: boolean;
+  refreshIntervalSec: number;
+  speedSec: number;
+  compactMode: boolean;
+  assets: AssetTickerItem[];
+}
+
+export type StockTickerThemeId =
+  | 'wall-street-led'
+  | 'bloomberg-amber'
+  | 'swiss-editorial'
+  | 'glass-ribbon'
+  | 'minimal-slate'
+  | 'emerald-desk'
+  | 'obsidian-neon'
+  | 'broadsheet-ink'
+  | 'cobalt-pulse'
+  | 'warm-monograph';
+
+export type StockTickerAssetClass = 'equity' | 'etf' | 'index' | 'commodity' | 'crypto';
+
+export interface StockTickerAssetItem {
+  id: string;
+  symbol: string;
+  name: string;
+  exchange: string;
+  assetClass: StockTickerAssetClass;
+  price: number;
+  change: number;
+  changePct: number;
+  currency?: string;
+}
+
+export interface StockTickerConfig {
+  label?: string;
+  theme: StockTickerThemeId;
+  accentColor: string;
+  direction: 'left' | 'right';
+  speedSec: number; // 10 - 90
+  pauseOnHover: boolean;
+  size: 'compact' | 'normal' | 'large';
+  showAssetName: boolean;
+  showExchange: boolean;
+  showDeltaValue: boolean;
+  showLiveDot: boolean;
+  assets: StockTickerAssetItem[];
+}
+
+export type FlickitySelectorStyle = 'dots' | 'bars' | 'numbers' | 'thumbnails' | 'none';
+export type FlickitySelectorPosition =
+  | 'bottom-inside'
+  | 'bottom-outside'
+  | 'top-inside'
+  | 'left'
+  | 'right';
+
+export interface FlickitySlideItem {
+  id: string;
+  imageUrl: string;
+  alt: string;
+  title?: string;
+  subtitle?: string;
+  linkUrl?: string;
+  linkLabel?: string;
+  badge?: string;
+}
+
+export interface FlickitySliderConfig {
+  title?: string;
+  slides: FlickitySlideItem[];
+  selectorStyle: FlickitySelectorStyle;
+  selectorPosition: FlickitySelectorPosition;
+  parallax: boolean;
+  groupCells: 1 | 2 | 3;
+  autoPlayMs: number; // 0 = off
+  pauseAutoPlayOnHover: boolean;
+  wrapAround: boolean;
+  freeScroll: boolean;
+  fade: boolean;
+  prevNextButtons: boolean;
+  draggable: boolean;
+  cellAlign: 'left' | 'center' | 'right';
+  heightPx: number;
+  gapPx: number;
+  accentColor: string;
+  showCaptionOverlay: boolean;
+}
+
+export type InfiniteScrollLayout = 'cards' | 'editorial' | 'compact';
+
+export interface InfiniteScrollConfig {
+  heading: string;
+  subtitle?: string;
+  postsPerBatch: number;
+  layout: InfiniteScrollLayout;
+  categoryFilter: string; // '' = all categories
+  loadMode: 'auto' | 'button';
+  showExcerpt: boolean;
+  showDate: boolean;
+  showAuthor: boolean;
+  showReadTime: boolean;
+  paywallImageUrl: string; // empty => uses built-in architectural default illustration
+  paywallBadgeLabel: string;
+  paywallHeading: string;
+  paywallDescription: string;
+  paywallButtonLabel: string;
+  endMessage: string;
+  accentColor: string;
+}
+
+export type TabsLayoutStyle = 'underline' | 'pills' | 'boxed' | 'vertical';
+export type TabsVisibilityMode = 'show-selected' | 'collapsible' | 'hidden-until-selected';
+
+export interface TabSectionItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  content: string; // Markdown / plain text content
+  blocks?: ContentBlock[];
+}
+
+export interface TabsBlockConfig {
+  heading?: string;
+  layout: TabsLayoutStyle;
+  visibilityMode: TabsVisibilityMode;
+  defaultActiveIndex: number; // -1 when starting collapsed/hidden
+  allowHideContent: boolean;
+  accentColor: string;
+  tabs: TabSectionItem[];
+}
+
+export type PollDesignId =
+  | 'editorial-card'
+  | 'midnight-glass'
+  | 'swiss-minimal'
+  | 'gradient-aurora'
+  | 'brutalist-ink'
+  | 'emerald-ledger'
+  | 'warm-monograph'
+  | 'cobalt-modern'
+  | 'compact-strip'
+  | 'split-visual';
+
+export type PollBackgroundType = 'none' | 'color' | 'gradient' | 'image';
+
+export type PollIconId =
+  | 'none'
+  | 'bar-chart'
+  | 'vote'
+  | 'sparkles'
+  | 'flame'
+  | 'globe'
+  | 'lightbulb'
+  | 'trophy'
+  | 'heart'
+  | 'message-circle'
+  | 'shield'
+  | 'compass';
+
+export interface PollOptionItem {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface PollBlockConfig {
+  pollId: string;
+  question: string;
+  description?: string;
+  options: PollOptionItem[];
+  voteButtonLabel: string;
+  design: PollDesignId;
+  accentColor: string;
+  icon: PollIconId;
+  backgroundType: PollBackgroundType;
+  backgroundColor: string;
+  backgroundGradientTo: string;
+  backgroundImageUrl?: string;
+  backgroundOverlayOpacity: number; // 0 - 90
+  showTotalVotes: boolean;
+  showPercentages: boolean;
+  oneVotePerIp: boolean;
+  savedAt?: string;
+}
+
+export interface PollLedgerEntry {
+  pollId: string;
+  question: string;
+  options?: PollOptionItem[];
+  counts: Record<string, number>;
+  voterIpHashes: string[];
+  createdAt?: string;
+  updatedAt: string;
+}
+
+export type MusicPlayerMode = 'playlist' | 'single';
+export type MusicPlayerLoopMode = 'off' | 'playlist' | 'track';
+export type MusicPlayerSizePreset = 'compact' | 'standard' | 'wide' | 'full';
+export type RadioStreamProtocol = 'icecast' | 'shoutcast' | 'hls' | 'rtmp' | 'http-stream';
+
+export interface MusicPlayerTrack {
+  id: string;
+  mediaId?: string;
+  title: string;
+  artist: string;
+  album?: string;
+  audioUrl: string;
+  coverUrl?: string;
+  durationSec: number;
+  formatLabel?: string;
+  genre?: string;
+  year?: string;
+  notes?: string;
+}
+
+export interface MusicPlayerRadioConfig {
+  enabled: boolean;
+  stationName: string;
+  streamUrl: string;
+  fallbackHttpUrl?: string;
+  protocol: RadioStreamProtocol;
+  coverUrl?: string;
+  genre?: string;
+  bitrateLabel?: string;
+  description?: string;
+}
+
+export interface MusicPlayerConfig {
+  mode: MusicPlayerMode;
+  playlistTitle: string;
+  tracks: MusicPlayerTrack[];
+  radio: MusicPlayerRadioConfig;
+  backgroundPresetId: string;
+  customBackgroundUrl?: string;
+  customBackgroundColor?: string;
+  accentColor?: string;
+  sizePreset: MusicPlayerSizePreset;
+  widthPx: number;
+  minHeightPx: number;
+  resizable: boolean;
+  showTrackListByDefault: boolean;
+  defaultShuffle: boolean;
+  defaultLoopMode: MusicPlayerLoopMode;
+  defaultVolume: number;
+  enableChromecast: boolean;
 }
 
 export interface SeoMeta {
@@ -593,6 +1185,11 @@ export interface StoreProduct {
   options: string[];
   stock: number;
   linkedPostId?: string;
+  isDigital?: boolean;
+  digitalFileUrl?: string;
+  digitalFileName?: string;
+  digitalSummary?: string;
+  shopifyVariantId?: string;
   active: boolean;
 }
 
@@ -608,19 +1205,49 @@ export interface StoreCoupon {
 export interface PaymentGatewaysConfig {
   stripe: { enabled: boolean; mode: 'test' | 'live'; label: string };
   paypal: { enabled: boolean; merchantEmail: string; label: string };
+  shopify?: {
+    enabled: boolean;
+    label: string;
+    storeDomain: string;
+    checkoutMode: 'cart-permalink' | 'storefront-api';
+    defaultVariantId?: string;
+    notePrefix?: string;
+  };
   applePay: { enabled: boolean; label: string };
   googlePay: { enabled: boolean; label: string };
   sepaBank: { enabled: boolean; ibanMask: string; label: string };
   klarna: { enabled: boolean; label: string };
 }
 
+export interface StoreDigitalDownload {
+  productId: string;
+  title: string;
+  fileName: string;
+  downloadUrl: string;
+  summary?: string;
+}
+
 export interface StoreOrder {
   id: string;
+  invoiceNumber?: string;
   createdAt: string;
   customerName: string;
   customerEmail: string;
+  customerPhone?: string;
+  customerCompany?: string;
+  customerVat?: string;
   shippingAddress?: string;
-  items: Array<{ productId: string; title: string; size?: string; option?: string; quantity: number; unitPrice: number }>;
+  billingAddress?: string;
+  items: Array<{
+    productId: string;
+    title: string;
+    size?: string;
+    option?: string;
+    quantity: number;
+    unitPrice: number;
+    isDigital?: boolean;
+  }>;
+  digitalDownloads?: StoreDigitalDownload[];
   subtotal?: number;
   couponCode?: string;
   discount: number;
@@ -629,6 +1256,7 @@ export interface StoreOrder {
   gateway: string;
   paymentMethodDetail?: string;
   paymentReference?: string;
+  shopifyCheckoutUrl?: string;
   source?: 'admin-storefront' | 'public-store';
   status: 'paid' | 'pending' | 'fulfilled';
 }
@@ -662,6 +1290,10 @@ export interface ScrollEffectsConfig {
   once: boolean;
   progressBar: boolean;
   progressBarHeightPx: number;
+  progressBarColor?: string;
+  progressBarPosition?: 'top' | 'bottom';
+  progressBarStyle?: 'solid' | 'gradient' | 'glow';
+  progressBarShowPercent?: boolean;
   parallaxEnabled: boolean;
   parallaxIntensity: number; // 0 - 40
   respectReducedMotion: boolean;
@@ -1006,6 +1638,10 @@ export interface TickerPluginConfig {
   textColor: string;
   accentColor: string;
   pauseOnHover: boolean;
+  autoHideEnabled?: boolean;
+  autoHideAfterSec?: number;
+  autoHideOnScroll?: boolean;
+  allowDismiss?: boolean;
 }
 
 export interface PluginItem {
@@ -1073,6 +1709,13 @@ export interface SiteSettings {
   postNavigationEnabled?: boolean;
   postNavigationStyle?: 'arrows' | 'numbered' | 'both';
   postNavigationShowTitles?: boolean;
+  customHeadHtml?: string;
+  scrollProgressEnabled?: boolean;
+  scrollProgressColor?: string;
+  scrollProgressHeightPx?: number;
+  scrollProgressPosition?: 'top' | 'bottom';
+  scrollProgressStyle?: 'solid' | 'gradient' | 'glow';
+  scrollProgressShowPercent?: boolean;
   plyrConfig: {
     version: string;
     controls: string[];
@@ -1233,4 +1876,5 @@ export interface CmsStateBundle {
   securitySettings: SecuritySettings;
   backups: BackupRecord[];
   analytics: AnalyticsSnapshot;
+  pollLedger?: Record<string, PollLedgerEntry>;
 }

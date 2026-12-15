@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
+import { DEMO_AUDIO_SPECS, getDemoAudioBuffer, resolveDemoAudioIdFromUrl } from './demoAudio';
 import type { CmsStateBundle, EpubExportOptions, PageEntry, PostEntry } from '../src/types/cms';
 import { escapeHtml, markdownToSafeHtml, renderEntryBodyHtml, sanitizeUrl } from '../src/utils/content';
 import {
@@ -18,7 +19,7 @@ import {
   normalizePostCardDesign,
   sortPostsByOrder,
 } from '../src/utils/postCardDesign';
-import { getEnabledGatewayList } from '../src/utils/store';
+import { getEnabledGatewayList, sanitizeShopifyVariantId } from '../src/utils/store';
 import {
   buildEpubStylesheet,
   normalizeEpubOptions,
@@ -35,6 +36,7 @@ import {
   sanitizeCssLength,
   sanitizeHtmlStrict,
   sanitizeMediaUrl,
+  sanitizeShopifyDomain,
 } from '../src/utils/security';
 import {
   buildSitePluginsCss,
@@ -49,6 +51,13 @@ import {
   TICKER_PLUGIN_ID,
   TOP_TO_PAGE_PLUGIN_ID,
 } from '../src/utils/sitePlugins';
+import { sanitizeCustomHeadHtml } from '../src/utils/advancedBlocks';
+import { analyzeExportFeatures } from '../src/utils/exportAnalyzer';
+import {
+  buildClientPdfInvoiceHelperJs,
+  buildModernBlocksRuntimeJs,
+  buildModernBlocksStaticCss,
+} from '../src/utils/modernBlocksExportAssets';
 
 function safeInlineJson(data: unknown): string {
   return JSON.stringify(data)
@@ -450,6 +459,7 @@ function buildThemeInitScript(): string {
 }
 
 function buildStaticStylesheet(state: CmsStateBundle): string {
+  const manifest = analyzeExportFeatures(state);
   const theme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const modes = resolveThemeColorModes(theme);
@@ -842,20 +852,110 @@ footer a{color:#cbd5e1;text-decoration:none}
 .vsl-post-nav-num.is-disabled{opacity:.38;pointer-events:none}
 .vsl-post-nav-ellipsis{padding:0 4px;opacity:.55;font-size:.86rem}
 .vsl-post-nav-counter{font-family:var(--font-mono,monospace);font-size:.76rem;opacity:.68;font-variant-numeric:tabular-nums}
+${manifest.hasMusicPlayer ? `.vsl-mp-shell{--mp-ink:#ffffff;--mp-sub:rgba(255,255,255,.78);--mp-muted:rgba(255,255,255,.58);--mp-border:rgba(255,255,255,.12);--mp-pill:rgba(255,255,255,.14);--mp-hover:rgba(255,255,255,.10);--mp-play-bg:#ffffff;--mp-play-ink:#09090b;position:relative;width:100%;max-width:var(--mp-width,460px);min-height:min(var(--mp-min-h,540px),680px);margin:28px auto;border-radius:28px;overflow:hidden;border:1px solid var(--mp-border);box-shadow:0 24px 52px rgba(0,0,0,.28);color:var(--mp-ink);font-family:var(--font-body,system-ui,-apple-system,sans-serif);box-sizing:border-box}
+.vsl-mp-shell [hidden],.vsl-mp-is-hidden{display:none!important}
+.vsl-mp-shell[data-mp-tone="light"]{--mp-ink:#0f172a;--mp-sub:#334155;--mp-muted:#64748b;--mp-border:rgba(15,23,42,.14);--mp-pill:rgba(15,23,42,.10);--mp-hover:rgba(15,23,42,.08);--mp-play-bg:#0f172a;--mp-play-ink:#ffffff;box-shadow:0 20px 44px rgba(15,23,42,.14)}
+.vsl-mp-glass{position:relative;min-height:inherit;padding:20px 22px 34px;display:flex;flex-direction:column;gap:16px;background:var(--mp-surface,rgba(24,24,27,.84));-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-sizing:border-box}
+.vsl-mp-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px}` : ''}${manifest.hasMusicPlayer ? `
+.vsl-mp-spacer{width:36px;flex-shrink:0}
+.vsl-mp-tabs{display:inline-flex;align-items:center;gap:6px}
+.vsl-mp-tab{width:44px;height:36px;border-radius:999px;border:0;background:transparent;color:var(--mp-muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .16s ease,color .16s ease}
+.vsl-mp-tab:hover{background:var(--mp-hover);color:var(--mp-ink)}
+.vsl-mp-tab.is-active{background:var(--mp-pill);color:var(--mp-ink)}
+.vsl-mp-top-right{min-width:36px;display:flex;justify-content:flex-end}
+.vsl-mp-radio-switch{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;border:1px solid var(--mp-border);background:transparent;color:var(--mp-sub);font-size:11px;font-weight:700;cursor:pointer;transition:background .16s ease,color .16s ease}
+.vsl-mp-radio-switch:hover{background:var(--mp-hover)}
+.vsl-mp-radio-switch.is-active{background:rgba(244,63,94,.22);border-color:var(--mp-accent,#f43f5e);color:var(--mp-accent,#f43f5e)}
+.vsl-mp-layout{display:block}
+.vsl-mp-queue{margin-top:14px;padding-top:14px;border-top:1px solid var(--mp-border)}
+.vsl-mp-shell.is-wide .vsl-mp-layout{display:grid;grid-template-columns:minmax(0,1fr) 248px;gap:22px;align-items:start}
+.vsl-mp-shell.is-wide .vsl-mp-queue{display:block!important;margin-top:0;padding-top:0;border-top:0;border-left:1px solid var(--mp-border);padding-left:18px}
+.vsl-mp-cover-wrap{display:flex;justify-content:center;padding:6px 0 14px}
+.vsl-mp-cover-box{position:relative;width:min(220px,64vw);height:min(220px,64vw);border-radius:20px;overflow:hidden;border:1px solid var(--mp-border);background:rgba(0,0,0,.28);box-shadow:0 18px 36px rgba(0,0,0,.42)}
+.vsl-mp-cover-box img{width:100%;height:100%;object-fit:cover;display:block}
+.vsl-mp-cover-fallback{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--mp-muted);background:linear-gradient(145deg,rgba(255,255,255,.08),rgba(0,0,0,.35))}
+.vsl-mp-cover-badge{position:absolute;right:10px;bottom:10px;width:28px;height:28px;border-radius:8px;background:rgba(0,0,0,.62);color:#fff;display:inline-flex;align-items:center;justify-content:center}
+.vsl-mp-meta-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.vsl-mp-meta-text{min-width:0;flex:1}
+.vsl-mp-title{margin:0;font-size:1.22rem;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--mp-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vsl-mp-artist{margin:3px 0 0;font-size:.9rem;font-weight:500;color:var(--mp-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vsl-mp-album{margin:2px 0 0;font-size:.78rem;color:var(--mp-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vsl-mp-meta-actions{display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
+.vsl-mp-icon-btn{position:relative;width:38px;height:38px;border-radius:999px;border:0;background:transparent;color:var(--mp-sub);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s ease,color .15s ease}
+.vsl-mp-icon-btn:hover:not(:disabled){background:var(--mp-hover);color:var(--mp-ink)}
+.vsl-mp-icon-btn:disabled{opacity:.35;cursor:default}
+.vsl-mp-icon-btn.is-active{color:var(--mp-accent,#f43f5e)}
+.vsl-mp-icon-btn.is-fav svg{fill:currentColor}
+.vsl-mp-loop-badge{position:absolute;font-size:9px;font-weight:800;bottom:4px;right:5px;line-height:1}
+.vsl-mp-scrubber-wrap{margin-top:16px}
+.vsl-mp-bar-track{position:relative;height:18px;display:flex;align-items:center}
+.vsl-mp-bar-track::before{content:"";position:absolute;left:0;right:0;height:5px;border-radius:999px;background:var(--mp-pill)}
+.vsl-mp-bar-fill{position:relative;height:5px;border-radius:999px;background:var(--mp-ink);pointer-events:none;z-index:1}
+.vsl-mp-range{position:absolute;inset:0;width:100%;margin:0;opacity:0;cursor:pointer;z-index:2}
+.vsl-mp-range:disabled{cursor:default}
+.vsl-mp-time-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;font-size:.72rem;font-variant-numeric:tabular-nums;color:var(--mp-muted)}
+.vsl-mp-format-badge{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vsl-mp-notice{margin-top:10px;padding:7px 10px;border-radius:10px;font-size:.76rem;background:rgba(244,63,94,.18);border:1px solid rgba(244,63,94,.35);color:var(--mp-ink)}
+.vsl-mp-notice.is-ok{background:rgba(16,185,129,.18);border-color:rgba(16,185,129,.35)}
+.vsl-mp-transport{margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.vsl-mp-ctrl-btn{position:relative;width:44px;height:44px;border-radius:999px;border:0;background:transparent;color:var(--mp-ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s ease,transform .12s ease}
+.vsl-mp-ctrl-btn:hover:not(:disabled){background:var(--mp-hover)}
+.vsl-mp-ctrl-btn:disabled{opacity:.35;cursor:default}
+.vsl-mp-seek-btn span{position:absolute;font-size:8px;font-weight:800;margin-top:2px;pointer-events:none}
+.vsl-mp-play-btn{width:56px;height:56px;border-radius:999px;border:0;background:var(--mp-play-bg);color:var(--mp-play-ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 10px 24px rgba(0,0,0,.32);transition:transform .12s ease}
+.vsl-mp-play-btn:active{transform:scale(.95)}
+.vsl-mp-utility{margin-top:14px;padding-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.vsl-mp-util-group{display:inline-flex;align-items:center;gap:4px}
+.vsl-mp-vol-slider{width:68px;accent-color:var(--mp-accent,#f43f5e);cursor:pointer}
+.vsl-mp-queue-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:.82rem;color:var(--mp-muted)}
+.vsl-mp-queue-head strong{font-size:.9rem;color:var(--mp-ink)}
+.vsl-mp-queue-list{display:flex;flex-direction:column;gap:4px;max-height:290px;overflow-y:auto}
+.vsl-mp-track-row{width:100%;display:flex;align-items:center;gap:10px;padding:7px 8px;border:0;border-radius:12px;background:transparent;color:var(--mp-ink);text-align:left;cursor:pointer;transition:background .14s ease}
+.vsl-mp-track-row:hover{background:var(--mp-hover)}
+.vsl-mp-track-row.is-active{background:var(--mp-pill)}
+.vsl-mp-track-row.is-active .vsl-mp-track-meta strong{color:var(--mp-accent,#f43f5e)}
+.vsl-mp-track-thumb{width:40px;height:40px;border-radius:9px;overflow:hidden;flex-shrink:0;background:rgba(0,0,0,.28);border:1px solid var(--mp-border);display:inline-flex;align-items:center;justify-content:center;color:var(--mp-muted)}
+.vsl-mp-track-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.vsl-mp-track-thumb.is-radio{color:var(--mp-accent,#f43f5e)}
+.vsl-mp-track-meta{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.vsl-mp-track-meta strong{font-size:.84rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vsl-mp-track-meta span{font-size:.74rem;color:var(--mp-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vsl-mp-track-dur{font-size:.74rem;font-variant-numeric:tabular-nums;color:var(--mp-muted);flex-shrink:0}
+.vsl-mp-live-pill{font-size:10px;font-weight:800;letter-spacing:.06em;padding:2px 6px;border-radius:6px;background:rgba(244,63,94,.22);color:var(--mp-accent,#f43f5e)}
+.vsl-mp-info-pane{padding:4px 0}
+.vsl-mp-info-head h4{margin:0;font-size:1.05rem;font-weight:700;color:var(--mp-ink)}
+.vsl-mp-info-head p{margin:2px 0 12px;font-size:.84rem;color:var(--mp-sub)}
+.vsl-mp-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0;padding:12px;border-radius:14px;border:1px solid var(--mp-border);background:rgba(0,0,0,.14)}
+.vsl-mp-info-grid dt{font-size:.66rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mp-muted)}
+.vsl-mp-info-grid dd{margin:3px 0 0;font-size:.82rem;font-weight:600;color:var(--mp-ink);word-break:break-word}
+.vsl-mp-info-notes{margin:12px 0 0;font-size:.8rem;line-height:1.5;color:var(--mp-sub)}
+.vsl-mp-cast-dialog{position:absolute;left:14px;right:14px;bottom:14px;z-index:20;padding:14px 16px;border-radius:18px;background:rgba(9,9,11,.95);color:#ffffff;border:1px solid rgba(255,255,255,.16);box-shadow:0 18px 36px rgba(0,0,0,.5)}
+.vsl-mp-cast-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.84rem}
+.vsl-mp-cast-msg{margin:8px 0 10px;font-size:.76rem;line-height:1.45;color:rgba(255,255,255,.78)}
+.vsl-mp-cast-url-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12)}
+.vsl-mp-cast-url-row code{flex:1;min-width:0;font-size:.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e2e8f0}
+.vsl-mp-cast-copy{border:0;border-radius:8px;padding:5px 10px;font-size:.72rem;font-weight:700;background:var(--mp-accent,#f43f5e);color:#fff;cursor:pointer;flex-shrink:0}
+.vsl-mp-resize-handle{position:absolute;right:8px;bottom:7px;width:22px;height:22px;border-radius:999px;border:0;background:var(--mp-pill);color:var(--mp-sub);display:inline-flex;align-items:center;justify-content:center;cursor:ew-resize;opacity:.65;transition:opacity .15s ease}
+.vsl-mp-resize-handle:hover{opacity:1}
+.vsl-mp-shell button:focus-visible,.vsl-mp-shell input:focus-visible{outline:2px solid var(--mp-accent,#f43f5e);outline-offset:2px}` : ''}
 ${scrollCss}
 ${postCardCss}
 ${buildSitePluginsCss(state.plugins)}
-@media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
+${buildModernBlocksStaticCss(manifest)}
+@media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-mp-shell.is-wide .vsl-mp-layout{grid-template-columns:1fr}.vsl-mp-shell.is-wide .vsl-mp-queue{border-left:0;padding-left:0;margin-top:14px;padding-top:14px;border-top:1px solid var(--mp-border)}.vsl-mp-glass{padding:16px 16px 34px}.vsl-mp-vol-slider{width:54px}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
-  return optimizeCss(rawCss);
+  return `/*vsl-tree-shaken:v4*/\n${optimizeCss(rawCss)}`;
 }
 
 function buildStaticRuntimeScript(state: CmsStateBundle): string {
+  const manifest = analyzeExportFeatures(state);
   const theme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
 
   const runtimeJs = `(function(){
+  /*vsl-tree-shaken:v4*/
+  var vslSiteName = ${JSON.stringify(state.siteSettings.siteName || 'Verselio Store')};
   var cfg = ${JSON.stringify(scroll)};
   var depth = document.documentElement.getAttribute('data-depth') || '';
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -976,21 +1076,30 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       each(nodes, function(n){ n.classList.add('vsl-in-view'); });
     }
 
-    var bar = cfg.progressBar ? document.querySelector('.vsl-scroll-progress') : null;
     var parallaxEls = cfg.parallaxEnabled ? document.querySelectorAll('[data-vsl-parallax]') : [];
-    if (bar || (parallaxEls.length && cfg.parallaxIntensity > 0)) {
-      scrollJobs.push(function(top, docH, winH){
-        var max = Math.max(1, docH - winH);
-        var ratio = Math.min(1, Math.max(0, top / max));
-        if (bar) bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
-        if (parallaxEls.length && cfg.parallaxIntensity > 0) {
-          var shift = Math.min(48, (top * cfg.parallaxIntensity) / 140);
-          var tf = 'translate3d(0,' + shift.toFixed(1) + 'px,0) scale(1.06)';
-          each(parallaxEls, function(img){ img.style.transform = tf; });
-        }
+    if (parallaxEls.length && cfg.parallaxIntensity > 0) {
+      scrollJobs.push(function(top){
+        var shift = Math.min(48, (top * cfg.parallaxIntensity) / 140);
+        var tf = 'translate3d(0,' + shift.toFixed(1) + 'px,0) scale(1.06)';
+        each(parallaxEls, function(img){ img.style.transform = tf; });
       });
     }
   }
+  ${manifest.hasScrollProgressBar ? `
+  var progressBarEl = document.querySelector('.vsl-scroll-progress');
+  var progressPctEl = document.querySelector('.vsl-scroll-pct');
+  if (progressBarEl) {
+    scrollJobs.push(function(top, docH, winH){
+      var max = Math.max(1, docH - winH);
+      var ratio = Math.min(1, Math.max(0, top / max));
+      progressBarEl.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+      if (progressPctEl) {
+        var pct = Math.round(ratio * 100);
+        progressPctEl.textContent = pct + '%';
+        progressPctEl.classList.toggle('is-visible', top > 40);
+      }
+    });
+  }` : ''}
 
   // 2. Built-In Website Search Engine (inline bootstrap + live JSON fallback + magnifying glass trigger)
   var bootstrapSearchEl = document.getElementById('vsl-search-bootstrap');
@@ -1474,10 +1583,11 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     var checkoutStep = 'shipping';
     var selectedGateway = 'stripe';
     var lastOrder = null;
-    var customer = { customerName: '', customerEmail: '', shippingAddress: '', city: '', postalCode: '', country: 'United States' };
+    var customer = { customerName: '', customerEmail: '', customerPhone: '', customerCompany: '', customerVat: '', shippingAddress: '', city: '', postalCode: '', country: 'United States' };
     var payFields = { cardholderName: '', cardNumber: '', cardExpiry: '', cardCvc: '', paypalEmail: '', sepaIban: '' };
     var checkoutError = '';
     var submitting = false;
+    ${buildClientPdfInvoiceHelperJs()}
 
     function fmtMoney(n, cur){
       var sym = cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : '$';
@@ -1660,12 +1770,19 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       var mainHtml = '';
       if (checkoutStep === 'shipping') {
         mainHtml = '<form data-vsl-shipping-form="true" novalidate>' +
-          '<h3 style="margin:0 0 12px">1. Contact & Shipping</h3>' +
+          '<h3 style="margin:0 0 12px">1. Customer & Billing Details</h3>' +
           '<div class="vsl-field-grid">' +
           '<div class="vsl-field"><label for="vsl-ship-name">Full Name *</label><input id="vsl-ship-name" name="customerName" value="' + esc(customer.customerName) + '" placeholder="Claire Laurent" required /></div>' +
           '<div class="vsl-field"><label for="vsl-ship-email">Receipt Email *</label><input id="vsl-ship-email" type="email" name="customerEmail" value="' + esc(customer.customerEmail) + '" placeholder="claire@studio.example" required /></div>' +
           '</div>' +
+          '<div class="vsl-field-grid">' +
+          '<div class="vsl-field"><label for="vsl-ship-phone">Phone (optional)</label><input id="vsl-ship-phone" name="customerPhone" value="' + esc(customer.customerPhone) + '" placeholder="+33 1 42 68 53 00" /></div>' +
+          '<div class="vsl-field"><label for="vsl-ship-company">Company / Studio</label><input id="vsl-ship-company" name="customerCompany" value="' + esc(customer.customerCompany) + '" placeholder="Atelier Nord SAS" /></div>' +
+          '</div>' +
+          '<div class="vsl-field-grid">' +
           '<div class="vsl-field"><label for="vsl-ship-addr">Street Address *</label><input id="vsl-ship-addr" name="shippingAddress" value="' + esc(customer.shippingAddress) + '" placeholder="42 Rue de Rivoli" required /></div>' +
+          '<div class="vsl-field"><label for="vsl-ship-vat">VAT / Tax ID (optional)</label><input id="vsl-ship-vat" name="customerVat" value="' + esc(customer.customerVat) + '" placeholder="FR12345678901" /></div>' +
+          '</div>' +
           '<div class="vsl-field-grid">' +
           '<div class="vsl-field"><label for="vsl-ship-city">City *</label><input id="vsl-ship-city" name="city" value="' + esc(customer.city) + '" placeholder="Paris" required /></div>' +
           '<div class="vsl-field"><label for="vsl-ship-zip">Postal Code *</label><input id="vsl-ship-zip" name="postalCode" value="' + esc(customer.postalCode) + '" placeholder="75001" required /></div>' +
@@ -1685,6 +1802,9 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
           gwPanel = '<div class="vsl-gw-panel"><div class="vsl-field"><label for="vsl-pay-pp">PayPal Account Email *</label><input id="vsl-pay-pp" name="paypalEmail" type="email" value="' + esc(payFields.paypalEmail || customer.customerEmail) + '" placeholder="buyer@paypal.example" /></div></div>';
         } else if (selectedGateway === 'sepaBank') {
           gwPanel = '<div class="vsl-gw-panel"><div class="vsl-field"><label for="vsl-pay-iban">SEPA IBAN *</label><input id="vsl-pay-iban" name="sepaIban" value="' + esc(payFields.sepaIban) + '" placeholder="DE89 3704 0044 0532 0130 00" /></div></div>';
+        } else if (selectedGateway === 'shopify') {
+          var shopDom = storeData.shopify && storeData.shopify.storeDomain ? storeData.shopify.storeDomain : '';
+          gwPanel = '<div class="vsl-gw-panel"><p style="margin:0 0 6px;font-size:.86rem"><strong>Shopify Hosted Checkout</strong></p><p style="margin:0;font-size:.82rem;opacity:.85">' + (shopDom ? ('Redirects securely to <code>https://' + esc(shopDom) + '</code> with your cart items and discount code attached.') : 'Configure your Shopify store domain in Store settings to complete checkout.') + '</p></div>';
         } else {
           gwPanel = '<div class="vsl-gw-panel"><p style="margin:0;font-size:.84rem">Authorize <strong>' + esc(fmtMoney(s.total)) + '</strong> instantly for ' + esc(customer.customerEmail) + '.</p></div>';
         }
@@ -1694,22 +1814,40 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
           gwPanel +
           (checkoutError ? '<div class="vsl-field-err" style="margin:8px 0">' + esc(checkoutError) + '</div>' : '') +
           '<p class="meta" style="margin:0 0 10px">Raw card numbers and CVCs are validated locally and never stored on the server.</p>' +
-          '<div class="vsl-modal-actions"><button type="button" class="vsl-btn-secondary" data-vsl-back-shipping="true">← Edit Shipping</button><button type="submit" class="vsl-add-btn" style="flex:0 1 auto;padding:10px 20px;background:#059669"' + (submitting ? ' disabled' : '') + '>' + (submitting ? 'Authorizing...' : 'Pay ' + esc(fmtMoney(s.total)) + ' Now') + '</button></div>' +
+          '<div class="vsl-modal-actions"><button type="button" class="vsl-btn-secondary" data-vsl-back-shipping="true">← Edit Shipping</button><button type="submit" class="vsl-add-btn" style="flex:0 1 auto;padding:10px 20px;background:#059669"' + (submitting ? ' disabled' : '') + '>' + (submitting ? 'Authorizing...' : (selectedGateway === 'shopify' ? 'Continue with Shopify (' + esc(fmtMoney(s.total)) + ')' : 'Pay ' + esc(fmtMoney(s.total)) + ' Now')) + '</button></div>' +
           '</form>';
       } else if (checkoutStep === 'confirmation' && lastOrder) {
-        mainHtml = '<div><div class="vsl-receipt-box"><h3 style="margin:0 0 6px;color:#059669">Payment Confirmed ✓</h3><p style="margin:0;font-size:.88rem">Order <strong>' + esc(lastOrder.id) + '</strong> has been paid via <strong>' + esc(lastOrder.gateway) + '</strong>.</p></div>' +
+        var dlList = Array.isArray(lastOrder.digitalDownloads) ? lastOrder.digitalDownloads : [];
+        var digitalHtml = dlList.length > 0
+          ? '<div style="padding:12px;border-radius:10px;border:1px solid rgba(37,99,235,.32);background:rgba(37,99,235,.07);margin:12px 0"><strong style="display:block;font-size:.82rem;margin-bottom:8px;color:#1d4ed8">Instant Digital Downloads Ready</strong>' +
+            dlList.map(function(dl){
+              return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid rgba(37,99,235,.12)"><div><div style="font-size:.84rem;font-weight:600">' + esc(dl.title) + '</div><div class="meta">' + esc(dl.fileName || 'Digital file') + '</div></div><a href="' + esc(safeSiteUrl(dl.downloadUrl)) + '" download class="vsl-add-btn" style="flex:0 0 auto;padding:6px 12px;text-decoration:none;font-size:.76rem">Download Item</a></div>';
+            }).join('') +
+            '</div>'
+          : '';
+        var shopifyUrl = (lastOrder.shopifyCheckoutUrl && /^https:\\/\\//i.test(String(lastOrder.shopifyCheckoutUrl))) ? String(lastOrder.shopifyCheckoutUrl) : '';
+        var shopifyHtml = shopifyUrl
+          ? '<div style="padding:12px;border-radius:10px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.08);margin:12px 0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px"><div><strong style="display:block;font-size:.84rem;color:#047857">Shopify Hosted Checkout Ready</strong><div class="meta">Complete payment securely on Shopify.</div></div><a href="' + esc(shopifyUrl) + '" target="_blank" rel="noopener noreferrer" class="vsl-add-btn" style="flex:0 0 auto;padding:8px 14px;background:#059669;text-decoration:none;font-size:.8rem" data-vsl-shopify-checkout-link="true">Open Shopify Checkout ↗</a></div>'
+          : '';
+        mainHtml = '<div><div class="vsl-receipt-box"><h3 style="margin:0 0 6px;color:#059669">Payment Confirmed ✓</h3><p style="margin:0;font-size:.88rem">Order <strong>' + esc(lastOrder.id) + '</strong> (' + esc(lastOrder.invoiceNumber || ('INV-' + lastOrder.id)) + ') via <strong>' + esc(lastOrder.gateway) + '</strong>.</p></div>' +
           '<p style="font-size:.86rem;margin:0 0 6px"><strong>Payment Reference:</strong> <code>' + esc(lastOrder.paymentReference || lastOrder.id) + '</code></p>' +
-          '<p style="font-size:.86rem;margin:0 0 6px"><strong>Receipt sent to:</strong> ' + esc(lastOrder.customerName) + ' (' + esc(lastOrder.customerEmail) + ')</p>' +
-          (lastOrder.shippingAddress ? '<p style="font-size:.86rem;margin:0 0 14px"><strong>Shipping to:</strong> ' + esc(lastOrder.shippingAddress) + '</p>' : '') +
-          '<button type="button" class="vsl-add-btn" data-vsl-close-checkout="true">Continue Shopping</button></div>';
+          '<p style="font-size:.86rem;margin:0 0 6px"><strong>Customer:</strong> ' + esc(lastOrder.customerName) + ' (' + esc(lastOrder.customerEmail) + ')</p>' +
+          (lastOrder.customerCompany ? '<p style="font-size:.86rem;margin:0 0 6px"><strong>Company:</strong> ' + esc(lastOrder.customerCompany) + (lastOrder.customerVat ? ' · VAT ' + esc(lastOrder.customerVat) : '') + '</p>' : '') +
+          (lastOrder.shippingAddress ? '<p style="font-size:.86rem;margin:0 0 12px"><strong>Address:</strong> ' + esc(lastOrder.shippingAddress) + '</p>' : '') +
+          shopifyHtml +
+          digitalHtml +
+          '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px">' +
+          '<button type="button" class="vsl-add-btn" style="background:#0f172a" data-vsl-download-invoice="true">Download Invoice PDF</button>' +
+          '<button type="button" class="vsl-btn-secondary" data-vsl-close-checkout="true">Continue Shopping</button>' +
+          '</div></div>';
       }
 
       checkoutHost.innerHTML =
         '<div class="vsl-modal-head"><strong>Secure Store Checkout</strong><button type="button" class="vsl-icon-close" data-vsl-close-checkout="true" aria-label="Close checkout">×</button></div>' +
         '<div class="vsl-steps">' +
-        '<span class="vsl-step ' + (checkoutStep === 'shipping' ? 'active' : 'done') + '">1. Shipping</span>' +
+        '<span class="vsl-step ' + (checkoutStep === 'shipping' ? 'active' : 'done') + '">1. Details</span>' +
         '<span class="vsl-step ' + (checkoutStep === 'payment' ? 'active' : checkoutStep === 'confirmation' ? 'done' : '') + '">2. Payment</span>' +
-        '<span class="vsl-step ' + (checkoutStep === 'confirmation' ? 'active' : '') + '">3. Receipt</span>' +
+        '<span class="vsl-step ' + (checkoutStep === 'confirmation' ? 'active' : '') + '">3. Invoice & Downloads</span>' +
         '</div>' +
         '<div class="vsl-modal-body"><div>' + mainHtml + '</div>' + summaryHtml + '</div>';
 
@@ -1719,6 +1857,13 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
         });
       });
 
+      var invBtn = checkoutHost.querySelector('[data-vsl-download-invoice]');
+      if (invBtn && lastOrder) {
+        invBtn.addEventListener('click', function(){
+          vslDownloadInvoicePdf(lastOrder, vslSiteName);
+        });
+      }
+
       var shipForm = checkoutHost.querySelector('[data-vsl-shipping-form]');
       if (shipForm) {
         shipForm.addEventListener('submit', function(e){
@@ -1726,13 +1871,16 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
           var fd = new FormData(shipForm);
           customer.customerName = String(fd.get('customerName') || '').trim();
           customer.customerEmail = String(fd.get('customerEmail') || '').trim();
+          customer.customerPhone = String(fd.get('customerPhone') || '').trim();
+          customer.customerCompany = String(fd.get('customerCompany') || '').trim();
+          customer.customerVat = String(fd.get('customerVat') || '').trim();
           customer.shippingAddress = String(fd.get('shippingAddress') || '').trim();
           customer.city = String(fd.get('city') || '').trim();
           customer.postalCode = String(fd.get('postalCode') || '').trim();
           customer.country = String(fd.get('country') || '').trim();
           if (customer.customerName.length < 2) { checkoutError = 'Please enter your full name.'; renderCheckoutModal(); return; }
           if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(customer.customerEmail)) { checkoutError = 'Please enter a valid receipt email address.'; renderCheckoutModal(); return; }
-          if (customer.shippingAddress.length < 4 || !customer.city || !customer.postalCode || !customer.country) { checkoutError = 'Please complete all shipping address fields.'; renderCheckoutModal(); return; }
+          if (customer.shippingAddress.length < 4 || !customer.city || !customer.postalCode || !customer.country) { checkoutError = 'Please complete all billing & shipping address fields.'; renderCheckoutModal(); return; }
           checkoutError = '';
           checkoutStep = 'payment';
           renderCheckoutModal();
@@ -1809,7 +1957,11 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
             couponCode: s.applied ? s.applied.code : '',
             customerName: customer.customerName,
             customerEmail: customer.customerEmail,
+            customerPhone: customer.customerPhone,
+            customerCompany: customer.customerCompany,
+            customerVat: customer.customerVat,
             shippingAddress: addr,
+            billingAddress: addr,
             gatewayId: selectedGateway,
             paymentMethodDetail: methodDetail,
             source: 'public-store'
@@ -1849,20 +2001,56 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
           }).catch(function(){
             // Graceful offline static export fallback when hosted without Node server
             var gwObj = storeData.gateways.find(function(g){ return g.id === selectedGateway; });
+            var ordId = 'VSL-' + Date.now().toString(36).toUpperCase().slice(-5);
+            var offlineDownloads = [];
+            var mappedItems = cart.map(function(c){
+              var p = storeData.products.find(function(x){ return x.id === c.productId; });
+              if (p && p.isDigital && p.digitalFileUrl) {
+                offlineDownloads.push({
+                  productId: p.id,
+                  title: p.title,
+                  fileName: p.digitalFileName || (p.slug + '-download'),
+                  downloadUrl: p.digitalFileUrl
+                });
+              }
+              return { productId: c.productId, title: p ? p.title : c.productId, size: c.size, option: c.option, quantity: c.quantity, unitPrice: p ? p.price : 0, isDigital: Boolean(p && p.isDigital) };
+            });
+            var offlineShopifyUrl = '';
+            if (selectedGateway === 'shopify' && storeData.shopify && storeData.shopify.storeDomain) {
+              var segs = [];
+              cart.forEach(function(c){
+                var p = storeData.products.find(function(x){ return x.id === c.productId; });
+                var vid = (p && p.shopifyVariantId) || storeData.shopify.defaultVariantId || '';
+                if (/^\\d{4,24}$/.test(String(vid))) {
+                  segs.push(String(vid) + ':' + Math.max(1, Math.min(99, Number(c.quantity) || 1)));
+                }
+              });
+              var q = [];
+              if (s.applied && s.applied.code) q.push('discount=' + encodeURIComponent(s.applied.code));
+              if (customer.customerEmail) q.push('checkout[email]=' + encodeURIComponent(customer.customerEmail));
+              q.push('note=' + encodeURIComponent((storeData.shopify.notePrefix || 'Verselio Store') + ' ' + ordId));
+              offlineShopifyUrl = 'https://' + storeData.shopify.storeDomain + (segs.length ? ('/cart/' + segs.join(',')) : '/cart') + (q.length ? ('?' + q.join('&')) : '');
+            }
             finishOrder({
-              id: 'VSL-' + Date.now().toString(36).toUpperCase().slice(-5),
+              id: ordId,
+              invoiceNumber: 'INV-' + new Date().getFullYear() + '-' + ordId.slice(-5),
               paymentReference: 'PAY-' + selectedGateway.slice(0, 3).toUpperCase() + '-' + Math.floor(100000 + Math.random() * 899999),
+              createdAt: new Date().toISOString(),
+              status: 'paid',
+              currency: 'USD',
               customerName: customer.customerName,
               customerEmail: customer.customerEmail,
+              customerPhone: customer.customerPhone,
+              customerCompany: customer.customerCompany,
+              customerVat: customer.customerVat,
               shippingAddress: addr,
               gateway: gwObj ? gwObj.label : selectedGateway,
+              shopifyCheckoutUrl: offlineShopifyUrl || undefined,
               subtotal: s.subtotal,
               discount: s.discount,
               total: s.total,
-              items: cart.map(function(c){
-                var p = storeData.products.find(function(x){ return x.id === c.productId; });
-                return { productId: c.productId, title: p ? p.title : c.productId, size: c.size, option: c.option, quantity: c.quantity, unitPrice: p ? p.price : 0 };
-              })
+              items: mappedItems,
+              digitalDownloads: offlineDownloads
             });
           });
         });
@@ -1967,6 +2155,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       .catch(function(){});
   }
 
+  ${manifest.hasPopupPlugin ? `
   // 10. Magnific-Popup inspired multi-popup controller (timers, animations, Esc/click dismiss, redirect)
   var mfpPopups = Array.prototype.slice.call(document.querySelectorAll('[data-vsl-mfp-popup]'));
   var mfpBg = document.querySelector('[data-vsl-mfp-bg]');
@@ -2022,8 +2211,9 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
         mfpPopups.forEach(function(wrap){ dismissMfpPopup(wrap); });
       }
     });
-  }
+  }` : ''}
 
+  ${manifest.hasTopToPagePlugin ? `
   // 11. "Top to the Page" plugin (coalesced into shared rAF scroll loop; click scrolls to top)
   var topPageBtn = document.querySelector('[data-vsl-top-page]');
   if (topPageBtn) {
@@ -2043,11 +2233,12 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
         window.scrollTo(0, 0);
       }
     });
-  }
+  }` : ''}
 
   if (scrollJobs.length) runScrollJobs();
 
-  // 12. "Ticker" scrolling news banner (debounced calibration + off-screen GPU pause)
+  ${manifest.hasTickerPlugin ? `
+  // 12. "Ticker" scrolling news banner (calibration, off-screen GPU pause, Auto-Hide & Dismiss)
   var tickerBars = document.querySelectorAll('[data-vsl-ticker]');
   if (tickerBars.length) {
     var tickerIo = ('IntersectionObserver' in window) ? new IntersectionObserver(function(entries){
@@ -2070,8 +2261,29 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       syncTickerDuration();
       resizeJobs.push(syncTickerDuration);
       if (tickerIo) tickerIo.observe(bar);
+
+      function hideTicker(){
+        bar.classList.add('vsl-ticker-hidden', 'vsl-ticker-paused');
+        bar.setAttribute('aria-hidden', 'true');
+      }
+      var closeBtn = bar.querySelector('[data-vsl-ticker-close]');
+      if (closeBtn) closeBtn.addEventListener('click', hideTicker);
+
+      var autoHideSec = Number(bar.getAttribute('data-autohide-sec')) || 0;
+      if (autoHideSec > 0) {
+        setTimeout(hideTicker, autoHideSec * 1000);
+      }
+      if (bar.getAttribute('data-autohide-scroll') === 'true') {
+        var lastY = window.pageYOffset || 0;
+        scrollJobs.push(function(scrollY){
+          if (bar.getAttribute('aria-hidden') === 'true') return;
+          if (scrollY > 120 && scrollY > lastY) bar.classList.add('vsl-ticker-hidden');
+          else if (scrollY < lastY - 12 || scrollY <= 40) bar.classList.remove('vsl-ticker-hidden');
+          lastY = scrollY;
+        });
+      }
     });
-  }
+  }` : ''}
 
   // 13. 3D Flip-Flop Post Cards click/button toggle
   each(document.querySelectorAll('[data-vsl-flip-toggle]'), function(btn){
@@ -2089,6 +2301,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     });
   });
 
+  ${manifest.hasCharts ? `
   // 14. Delegated GPU-Composited Chart Tooltips (Sankey, Chord, World Map — 3 listeners total)
   var chartTipEl = null;
   var chartTipActiveEl = null;
@@ -2154,8 +2367,9 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       if (chartTipEl) chartTipEl.classList.remove('visible');
     }, { passive: true });
   }
-  wireChartTooltips();
+  wireChartTooltips();` : ''}
 
+  ${manifest.hasVisualTimeline ? `
   // 15. Visual Timeline Horizontal Rail Controls (with legacy Safari scrollLeft fallback)
   function wireVisualTimelines(root){
     var scope = root || document;
@@ -2178,8 +2392,9 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       if (track && nextBtn) nextBtn.addEventListener('click', function(){ shiftTrack(330); });
     });
   }
-  wireVisualTimelines(document);
+  wireVisualTimelines(document);` : ''}
 
+  ${manifest.hasCaptcha ? `
   // 16. Optional Entry CAPTCHA Gate (Math, SVG Visual Code, Interactive Slider — zero cookies, strict CSP)
   function captchaRand(max){
     var bound = Math.max(1, max);
@@ -2389,9 +2604,494 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
         });
       }
     }
-  });
+  });` : ''}
+
+  ${manifest.hasMusicPlayer ? `
+  // Reactive & Resizable Music Player Hydration (zero external deps, strict CSP safe)
+  var allMpAudios = [];
+  function mpFmt(sec){
+    if (!isFinite(sec) || sec < 0) return '0:00';
+    var t = Math.floor(sec), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return h > 0 ? h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') : m + ':' + String(s).padStart(2, '0');
+  }
+  document.querySelectorAll('[data-vsl-music-player="true"]').forEach(function(shell){
+    var cfgScript = shell.querySelector('.vsl-mp-config');
+    var audio = shell.querySelector('[data-mp-audio="true"]');
+    if (!cfgScript || !audio) return;
+    var mpCfg = null;
+    try { mpCfg = JSON.parse(cfgScript.textContent || '{}'); } catch (_e) { return; }
+    allMpAudios.push(audio);
+
+    var tracks = Array.isArray(mpCfg.tracks) ? mpCfg.tracks : [];
+    var radio = mpCfg.radio || { enabled: false };
+    var mode = mpCfg.mode === 'single' ? 'single' : 'playlist';
+    var isRadio = Boolean(radio.enabled && tracks.length === 0);
+    var curIdx = 0;
+    var shuffle = Boolean(mpCfg.defaultShuffle);
+    var loopMode = mpCfg.defaultLoopMode || 'playlist';
+    var volume = typeof mpCfg.defaultVolume === 'number' ? mpCfg.defaultVolume : 0.85;
+    var muted = false;
+    var favMap = {};
+    var activeTab = mpCfg.showTrackListByDefault && mode === 'playlist' ? 'tracks' : 'player';
+
+    var elTitle = shell.querySelector('[data-mp-title]');
+    var elArtist = shell.querySelector('[data-mp-artist]');
+    var elAlbum = shell.querySelector('[data-mp-album]');
+    var elCoverImg = shell.querySelector('[data-mp-cover-img]');
+    var elCoverFb = shell.querySelector('[data-mp-cover-fallback]');
+    var elFormat = shell.querySelector('[data-mp-format]');
+    var elElapsed = shell.querySelector('[data-mp-elapsed]');
+    var elRem = shell.querySelector('[data-mp-remaining]');
+    var elFill = shell.querySelector('[data-mp-bar-fill]');
+    var elScrub = shell.querySelector('[data-mp-scrubber]');
+    var elNotice = shell.querySelector('[data-mp-notice]');
+    var elPlayBtn = shell.querySelector('[data-mp-play]');
+    var elIconPlay = shell.querySelector('[data-mp-icon-play]');
+    var elIconPause = shell.querySelector('[data-mp-icon-pause]');
+    var elShuffle = shell.querySelector('[data-mp-shuffle]');
+    var elLoop = shell.querySelector('[data-mp-loop]');
+    var elLoopOne = shell.querySelector('[data-mp-loop-one]');
+    var elMute = shell.querySelector('[data-mp-mute]');
+    var elIconVol = shell.querySelector('[data-mp-icon-vol]');
+    var elIconMute = shell.querySelector('[data-mp-icon-mute]');
+    var elVolSlider = shell.querySelector('[data-mp-volume]');
+    var elFav = shell.querySelector('[data-mp-fav]');
+    var elShare = shell.querySelector('[data-mp-share]');
+    var elRadioToggle = shell.querySelector('[data-mp-toggle-radio]');
+    var elRadioBtnLabel = shell.querySelector('[data-mp-radio-btn-label]');
+    var elCastBtn = shell.querySelector('[data-mp-cast]');
+    var elCastDialog = shell.querySelector('[data-mp-cast-dialog]');
+    var elCastMsg = shell.querySelector('[data-mp-cast-msg]');
+    var elCastUrl = shell.querySelector('[data-mp-cast-url]');
+    var elCastCopy = shell.querySelector('[data-mp-cast-copy]');
+    var elCastClose = shell.querySelector('[data-mp-cast-close]');
+    var elResize = shell.querySelector('[data-mp-resize]');
+
+    var elInfoTitle = shell.querySelector('[data-mp-info-title]');
+    var elInfoArtist = shell.querySelector('[data-mp-info-artist]');
+    var elInfoSource = shell.querySelector('[data-mp-info-source]');
+    var elInfoFormat = shell.querySelector('[data-mp-info-format]');
+    var elInfoAlbum = shell.querySelector('[data-mp-info-album]');
+    var elInfoGenre = shell.querySelector('[data-mp-info-genre]');
+    var elInfoNotes = shell.querySelector('[data-mp-info-notes]');
+
+    var noticeTimer = null;
+    function showNotice(msg, ok){
+      if (!elNotice) return;
+      if (noticeTimer) clearTimeout(noticeTimer);
+      if (!msg) { elNotice.hidden = true; return; }
+      elNotice.textContent = msg;
+      elNotice.className = 'vsl-mp-notice' + (ok ? ' is-ok' : '');
+      elNotice.hidden = false;
+      if (ok) noticeTimer = setTimeout(function(){ elNotice.hidden = true; }, 2200);
+    }
+
+    function getActiveUrl(){
+      if (isRadio) {
+        if (radio.protocol === 'rtmp' && radio.fallbackHttpUrl) return radio.fallbackHttpUrl;
+        return radio.streamUrl || '';
+      }
+      var trk = tracks[curIdx];
+      return trk ? (trk.audioUrl || '') : '';
+    }
+
+    function syncWideMode(){
+      var w = shell.getBoundingClientRect().width;
+      var wide = w >= 620 && mode === 'playlist' && tracks.length > 1;
+      shell.classList.toggle('is-wide', wide);
+      syncTabs();
+    }
+
+    function syncTabs(){
+      var isWide = shell.classList.contains('is-wide');
+      shell.querySelectorAll('[data-mp-tab]').forEach(function(btn){
+        var tab = btn.getAttribute('data-mp-tab');
+        var active = tab === activeTab;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      var panePlayer = shell.querySelector('[data-mp-pane="player"]');
+      var paneInfo = shell.querySelector('[data-mp-pane="info"]');
+      var paneTracks = shell.querySelector('[data-mp-pane="tracks"]');
+      if (panePlayer) panePlayer.hidden = (!isWide && activeTab === 'tracks') || activeTab === 'info';
+      if (paneInfo) paneInfo.hidden = activeTab !== 'info';
+      if (paneTracks) paneTracks.hidden = isWide ? false : activeTab !== 'tracks';
+    }
+
+    function syncPlayIcons(){
+      var playing = !audio.paused && !audio.ended;
+      if (elIconPlay) elIconPlay.classList.toggle('vsl-mp-is-hidden', playing);
+      if (elIconPause) elIconPause.classList.toggle('vsl-mp-is-hidden', !playing);
+      if (elPlayBtn) elPlayBtn.setAttribute('aria-label', playing ? 'Pause audio' : 'Play audio');
+    }
+
+    function syncVolumeUi(){
+      audio.volume = muted ? 0 : volume;
+      audio.muted = muted;
+      if (elVolSlider) elVolSlider.value = String(muted ? 0 : volume);
+      if (elIconVol) elIconVol.classList.toggle('vsl-mp-is-hidden', muted || volume === 0);
+      if (elIconMute) elIconMute.classList.toggle('vsl-mp-is-hidden', !(muted || volume === 0));
+      if (elMute) {
+        elMute.classList.toggle('is-active', muted);
+        elMute.setAttribute('aria-pressed', muted ? 'true' : 'false');
+        elMute.setAttribute('aria-label', muted ? 'Unmute audio' : 'Mute audio');
+      }
+    }
+
+    function syncProgress(){
+      if (isRadio) {
+        if (elFill) elFill.style.width = audio.paused ? '0%' : '100%';
+        if (elElapsed) elElapsed.textContent = audio.paused ? 'STANDBY' : 'LIVE';
+        if (elRem) elRem.textContent = String(radio.protocol || 'LIVE').toUpperCase();
+        if (elScrub) { elScrub.disabled = true; elScrub.value = audio.paused ? '0' : '100'; }
+        return;
+      }
+      var trk = tracks[curIdx] || {};
+      var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (trk.durationSec || 0);
+      var cur = isFinite(audio.currentTime) ? audio.currentTime : 0;
+      var pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+      if (elFill) elFill.style.width = pct.toFixed(2) + '%';
+      if (elElapsed) elElapsed.textContent = mpFmt(cur);
+      if (elRem) elRem.textContent = '-' + mpFmt(Math.max(0, dur - cur));
+      if (elScrub) {
+        elScrub.disabled = false;
+        elScrub.max = String(Math.max(1, dur));
+        elScrub.value = String(Math.min(dur || 1, cur));
+      }
+    }
+
+    function syncTrackRows(){
+      shell.querySelectorAll('[data-mp-track-idx]').forEach(function(row){
+        var idx = Number(row.getAttribute('data-mp-track-idx'));
+        row.classList.toggle('is-active', !isRadio && idx === curIdx);
+      });
+      var radioRow = shell.querySelector('[data-mp-select-radio]');
+      if (radioRow) radioRow.classList.toggle('is-active', isRadio);
+    }
+
+    function loadSource(autoplay){
+      showNotice('');
+      var trk = tracks[curIdx] || {};
+      var title = isRadio ? (radio.stationName || 'Live Radio') : (trk.title || 'No Track Selected');
+      var artist = isRadio ? String(radio.protocol || 'radio').toUpperCase() + ' Live' : (trk.artist || 'Unknown Musician');
+      var album = isRadio ? (radio.genre || 'Live Broadcast') : (trk.album || '');
+      var cover = isRadio ? (radio.coverUrl || trk.coverUrl || '') : (trk.coverUrl || '');
+      var fmt = isRadio ? (radio.bitrateLabel || 'LIVE STREAM') : (trk.formatLabel || 'MP3 260 kbps');
+      var url = getActiveUrl();
+
+      if (elTitle) elTitle.textContent = title;
+      if (elArtist) elArtist.textContent = artist;
+      if (elAlbum) { elAlbum.textContent = album; elAlbum.hidden = !album; }
+      if (elFormat) elFormat.textContent = fmt;
+      if (elInfoTitle) elInfoTitle.textContent = title;
+      if (elInfoArtist) elInfoArtist.textContent = artist;
+      if (elInfoSource) elInfoSource.textContent = isRadio ? String(radio.protocol || 'radio').toUpperCase() + ' Radio' : 'Media Library';
+      if (elInfoFormat) elInfoFormat.textContent = fmt;
+      if (elInfoAlbum) elInfoAlbum.textContent = album || '—';
+      if (elInfoGenre) elInfoGenre.textContent = isRadio ? (radio.genre || 'Live Radio') : (trk.genre || '—');
+      if (elInfoNotes) elInfoNotes.textContent = isRadio ? (radio.description || '') : (trk.notes || '');
+      if (elCastUrl) elCastUrl.textContent = url || 'No active stream URL';
+
+      if (elCoverImg && elCoverFb) {
+        if (cover) {
+          elCoverImg.src = cover;
+          elCoverImg.alt = title + ' cover artwork';
+          elCoverImg.hidden = false;
+          elCoverFb.hidden = true;
+        } else {
+          elCoverImg.hidden = true;
+          elCoverFb.hidden = false;
+        }
+      }
+      if (elRadioToggle) elRadioToggle.classList.toggle('is-active', isRadio);
+      if (elRadioBtnLabel) elRadioBtnLabel.textContent = isRadio ? 'LIVE' : 'Radio';
+
+      var favKey = isRadio ? 'radio' : (trk.id || String(curIdx));
+      if (elFav) {
+        var f = Boolean(favMap[favKey]);
+        elFav.classList.toggle('is-active', f);
+        elFav.classList.toggle('is-fav', f);
+        elFav.setAttribute('aria-pressed', f ? 'true' : 'false');
+      }
+
+      shell.querySelectorAll('[data-mp-seek],[data-mp-prev],[data-mp-next]').forEach(function(b){
+        b.disabled = isRadio;
+      });
+      syncTrackRows();
+
+      if (isRadio && radio.protocol === 'rtmp' && !radio.fallbackHttpUrl) {
+        audio.pause();
+        audio.removeAttribute('src');
+        syncPlayIcons();
+        syncProgress();
+        if (autoplay) showNotice('RTMP streams require an external player or an HTTP/HLS fallback URL.', false);
+        return;
+      }
+
+      if (url && audio.getAttribute('data-loaded-src') !== url) {
+        audio.src = url;
+        audio.setAttribute('data-loaded-src', url);
+        audio.load();
+      } else if (!url) {
+        audio.pause();
+      }
+      syncProgress();
+      if (autoplay && url) {
+        allMpAudios.forEach(function(other){ if (other !== audio && !other.paused) other.pause(); });
+        audio.play().then(syncPlayIcons).catch(function(){
+          syncPlayIcons();
+          showNotice('Playback blocked or stream unavailable.', false);
+        });
+      } else {
+        syncPlayIcons();
+      }
+    }
+
+    function stepTrack(dir, auto){
+      if (isRadio || tracks.length === 0) return;
+      if (tracks.length === 1) { audio.currentTime = 0; if (auto) audio.play().catch(function(){}); return; }
+      if (shuffle) {
+        var cand = Math.floor(Math.random() * tracks.length);
+        if (cand === curIdx) cand = (curIdx + 1) % tracks.length;
+        curIdx = cand;
+      } else {
+        var next = curIdx + dir;
+        if (next >= tracks.length) next = loopMode === 'playlist' ? 0 : tracks.length - 1;
+        if (next < 0) next = loopMode === 'playlist' ? tracks.length - 1 : 0;
+        curIdx = next;
+      }
+      loadSource(Boolean(auto || !audio.paused));
+    }
+
+    shell.querySelectorAll('[data-mp-tab]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        activeTab = btn.getAttribute('data-mp-tab') || 'player';
+        syncTabs();
+      });
+    });
+
+    shell.querySelectorAll('[data-mp-track-idx]').forEach(function(row){
+      row.addEventListener('click', function(){
+        isRadio = false;
+        curIdx = Number(row.getAttribute('data-mp-track-idx')) || 0;
+        if (!shell.classList.contains('is-wide')) activeTab = 'player';
+        syncTabs();
+        loadSource(true);
+      });
+    });
+
+    var elSelectRadio = shell.querySelector('[data-mp-select-radio]');
+    if (elSelectRadio) {
+      elSelectRadio.addEventListener('click', function(){
+        isRadio = true;
+        if (!shell.classList.contains('is-wide')) activeTab = 'player';
+        syncTabs();
+        loadSource(true);
+      });
+    }
+
+    if (elRadioToggle) {
+      elRadioToggle.addEventListener('click', function(){
+        isRadio = !isRadio;
+        activeTab = 'player';
+        syncTabs();
+        loadSource(false);
+      });
+    }
+
+    if (elPlayBtn) {
+      elPlayBtn.addEventListener('click', function(){
+        if (isRadio && radio.protocol === 'rtmp' && !radio.fallbackHttpUrl) {
+          showNotice('Direct RTMP streams require VLC/OBS or an HTTP/HLS fallback URL.', false);
+          return;
+        }
+        var url = getActiveUrl();
+        if (!url) {
+          showNotice(isRadio ? 'No radio stream URL configured.' : 'No audio track available.', false);
+          return;
+        }
+        if (audio.paused) {
+          allMpAudios.forEach(function(other){ if (other !== audio && !other.paused) other.pause(); });
+          if (audio.getAttribute('data-loaded-src') !== url) {
+            audio.src = url;
+            audio.setAttribute('data-loaded-src', url);
+          }
+          audio.play().then(function(){ showNotice(''); syncPlayIcons(); syncProgress(); }).catch(function(){
+            syncPlayIcons();
+            showNotice('Unable to start audio playback for this source.', false);
+          });
+        } else {
+          audio.pause();
+          syncPlayIcons();
+          syncProgress();
+        }
+      });
+    }
+
+    shell.querySelectorAll('[data-mp-seek]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        if (isRadio) return;
+        var delta = Number(btn.getAttribute('data-mp-seek')) || 0;
+        var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : ((tracks[curIdx] && tracks[curIdx].durationSec) || 0);
+        audio.currentTime = Math.max(0, Math.min(dur || 1e9, audio.currentTime + delta));
+        syncProgress();
+      });
+    });
+
+    var elPrev = shell.querySelector('[data-mp-prev]');
+    var elNext = shell.querySelector('[data-mp-next]');
+    if (elPrev) elPrev.addEventListener('click', function(){ stepTrack(-1, !audio.paused); });
+    if (elNext) elNext.addEventListener('click', function(){ stepTrack(1, !audio.paused); });
+
+    if (elScrub) {
+      elScrub.addEventListener('input', function(){
+        if (isRadio) return;
+        audio.currentTime = Number(elScrub.value) || 0;
+        syncProgress();
+      });
+    }
+
+    if (elShuffle) {
+      elShuffle.addEventListener('click', function(){
+        shuffle = !shuffle;
+        elShuffle.classList.toggle('is-active', shuffle);
+        elShuffle.setAttribute('aria-pressed', shuffle ? 'true' : 'false');
+      });
+    }
+
+    if (elLoop) {
+      elLoop.addEventListener('click', function(){
+        loopMode = loopMode === 'off' ? 'playlist' : (loopMode === 'playlist' ? 'track' : 'off');
+        elLoop.classList.toggle('is-active', loopMode !== 'off');
+        elLoop.setAttribute('aria-pressed', loopMode !== 'off' ? 'true' : 'false');
+        elLoop.setAttribute('aria-label', 'Loop mode: ' + loopMode);
+        if (elLoopOne) elLoopOne.hidden = loopMode !== 'track';
+      });
+    }
+
+    if (elMute) {
+      elMute.addEventListener('click', function(){
+        muted = !muted;
+        syncVolumeUi();
+      });
+    }
+
+    if (elVolSlider) {
+      elVolSlider.addEventListener('input', function(){
+        volume = Math.max(0, Math.min(1, Number(elVolSlider.value) || 0));
+        if (volume > 0 && muted) muted = false;
+        syncVolumeUi();
+      });
+    }
+
+    if (elFav) {
+      elFav.addEventListener('click', function(){
+        var trk = tracks[curIdx] || {};
+        var key = isRadio ? 'radio' : (trk.id || String(curIdx));
+        favMap[key] = !favMap[key];
+        elFav.classList.toggle('is-active', favMap[key]);
+        elFav.classList.toggle('is-fav', favMap[key]);
+        elFav.setAttribute('aria-pressed', favMap[key] ? 'true' : 'false');
+      });
+    }
+
+    if (elShare) {
+      elShare.addEventListener('click', function(){
+        var txt = (elTitle ? elTitle.textContent : '') + ' — ' + (elArtist ? elArtist.textContent : '');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt + ' ' + window.location.href).catch(function(){});
+        }
+        showNotice('Copied track share link', true);
+      });
+    }
+
+    var elOpenInfo = shell.querySelector('[data-mp-open-info]');
+    var elMore = shell.querySelector('[data-mp-more]');
+    if (elOpenInfo) elOpenInfo.addEventListener('click', function(){ activeTab = 'info'; syncTabs(); });
+    if (elMore) elMore.addEventListener('click', function(){ activeTab = activeTab === 'info' ? 'player' : 'info'; syncTabs(); });
+
+    if (elCastBtn && elCastDialog) {
+      elCastBtn.addEventListener('click', function(){
+        if (audio.remote && typeof audio.remote.prompt === 'function') {
+          audio.remote.prompt().then(function(){
+            if (elCastMsg) elCastMsg.textContent = 'Connected to remote Chromecast / AirPlay receiver.';
+            elCastDialog.hidden = false;
+          }).catch(function(){
+            if (elCastMsg) elCastMsg.textContent = 'No remote receivers found automatically. Use your browser Cast menu or copy the direct stream URL below.';
+            elCastDialog.hidden = false;
+          });
+        } else {
+          elCastDialog.hidden = false;
+        }
+      });
+    }
+    if (elCastClose && elCastDialog) elCastClose.addEventListener('click', function(){ elCastDialog.hidden = true; });
+    if (elCastCopy) {
+      elCastCopy.addEventListener('click', function(){
+        var u = getActiveUrl();
+        if (u && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(u).catch(function(){});
+        }
+        showNotice('Stream URL copied', true);
+      });
+    }
+
+    if (elResize && mpCfg.resizable !== false) {
+      elResize.addEventListener('pointerdown', function(ev){
+        ev.preventDefault();
+        var startX = ev.clientX;
+        var startW = shell.getBoundingClientRect().width;
+        function onMove(mv){
+          var nw = Math.max(300, Math.min(1040, Math.round(startW + (mv.clientX - startX))));
+          shell.style.maxWidth = nw + 'px';
+          syncWideMode();
+        }
+        function onUp(){
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+    }
+
+    audio.addEventListener('timeupdate', syncProgress);
+    audio.addEventListener('loadedmetadata', syncProgress);
+    audio.addEventListener('play', syncPlayIcons);
+    audio.addEventListener('pause', syncPlayIcons);
+    audio.addEventListener('ended', function(){
+      if (isRadio) return;
+      if (loopMode === 'track') {
+        audio.currentTime = 0;
+        audio.play().catch(function(){});
+        return;
+      }
+      if (!shuffle && loopMode === 'off' && curIdx >= tracks.length - 1) {
+        syncPlayIcons();
+        return;
+      }
+      stepTrack(1, true);
+    });
+    audio.addEventListener('error', function(){
+      syncPlayIcons();
+      if (getActiveUrl()) {
+        showNotice(isRadio ? 'Radio stream connection failed. Verify URL or CORS.' : 'Unable to load audio file.', false);
+      }
+    });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(syncWideMode).observe(shell);
+    } else {
+      window.addEventListener('resize', syncWideMode, { passive: true });
+    }
+
+    syncVolumeUi();
+    loadSource(false);
+    syncWideMode();
+  });` : ''}
+  ${buildModernBlocksRuntimeJs(manifest)}
 })();`;
-  return optimizeJs(runtimeJs);
+  return `/*vsl-tree-shaken:v4*/\n${optimizeJs(runtimeJs)}`;
 }
 
 interface PageRenderContext {
@@ -2436,7 +3136,16 @@ function buildSitePluginInjections(
           return `<span class="vsl-ticker-item"><span class="vsl-ticker-dot" aria-hidden="true"></span>${content}</span>`;
         })
         .join('');
-      const barHtml = `<div class="vsl-ticker-bar" role="region" aria-label="News Ticker" data-vsl-ticker="true" data-speed="${tCfg.speedPxPerSec}" data-pause-hover="${tCfg.pauseOnHover ? 'true' : 'false'}">${labelHtml}<div class="vsl-ticker-viewport"><div class="vsl-ticker-track">${passHtml}${passHtml}</div></div></div>`;
+      const autoHideSecAttr =
+        tCfg.autoHideEnabled && (tCfg.autoHideAfterSec ?? 0) > 0
+          ? ` data-autohide-sec="${tCfg.autoHideAfterSec ?? 0}"`
+          : '';
+      const autoHideScrollAttr =
+        tCfg.autoHideEnabled && tCfg.autoHideOnScroll ? ' data-autohide-scroll="true"' : '';
+      const dismissBtnHtml = tCfg.allowDismiss
+        ? `<button type="button" class="vsl-ticker-close" data-vsl-ticker-close="true" aria-label="Hide news ticker">×</button>`
+        : '';
+      const barHtml = `<div class="vsl-ticker-bar" role="region" aria-label="News Ticker" data-vsl-ticker="true" data-speed="${tCfg.speedPxPerSec}" data-pause-hover="${tCfg.pauseOnHover ? 'true' : 'false'}"${autoHideSecAttr}${autoHideScrollAttr}>${labelHtml}<div class="vsl-ticker-viewport"><div class="vsl-ticker-track">${passHtml}${passHtml}</div></div>${dismissBtnHtml}</div>`;
       if (tCfg.position === 'bottom') bottomTickerHtml = barHtml;
       else topTickerHtml = barHtml;
     }
@@ -2578,7 +3287,22 @@ function buildHtmlDocument(
     ? `<div><h4 style="margin:0 0 8px;color:#fff">${escapeHtml(state.globals.map.label)}</h4><p style="margin:0;font-size:.85rem;color:#94a3b8">${escapeHtml(state.globals.map.address)}</p><p style="margin:6px 0 0;font-size:.78rem;color:#64748b">${state.globals.map.lat.toFixed(4)}° N, ${state.globals.map.lng.toFixed(4)}° E</p></div>`
     : '';
 
-  const progressHtml = scroll.enabled && scroll.progressBar ? `<div class="vsl-scroll-progress" aria-hidden="true"></div>` : '';
+  const spEnabled =
+    Boolean(state.siteSettings.scrollProgressEnabled) || Boolean(scroll.enabled && scroll.progressBar);
+  const spPosition = state.siteSettings.scrollProgressPosition === 'bottom' ? 'bottom' : 'top';
+  const spHeight = Math.max(2, Math.min(12, Number(state.siteSettings.scrollProgressHeightPx) || 4));
+  const spStyle = state.siteSettings.scrollProgressStyle || 'gradient';
+  const spColor = sanitizeCssColor(state.siteSettings.scrollProgressColor, modes.light.accent || '#2563eb');
+  const progressHtml = spEnabled
+    ? `<div class="vsl-scroll-progress is-${spPosition} is-${escapeHtml(spStyle)}" style="--vsl-sp-h:${spHeight}px;--vsl-sp-color:${escapeHtml(spColor)}" aria-hidden="true"></div>${
+        state.siteSettings.scrollProgressShowPercent
+          ? `<span class="vsl-scroll-pct is-${spPosition}" aria-hidden="true">0%</span>`
+          : ''
+      }`
+    : '';
+  const customHeadSanitized = state.siteSettings.customHeadHtml
+    ? sanitizeCustomHeadHtml(state.siteSettings.customHeadHtml).sanitized
+    : '';
   const vQuery = docOpts?.buildStamp ? `?v=${encodeURIComponent(docOpts.buildStamp)}` : '';
   const searchSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
   const sunSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`;
@@ -2610,6 +3334,7 @@ function buildHtmlDocument(
   <link rel="alternate" type="application/feed+json" title="${escapeHtml(state.siteSettings.siteName)} JSON Feed" href="${depthPrefix}feed.json" />
   <script src="${depthPrefix}assets/theme-init.js${vQuery}"></script>
   <link rel="stylesheet" href="${depthPrefix}assets/style.css${vQuery}" />
+  ${customHeadSanitized}
 </head>
 <body>
   <a class="vsl-skip-link" href="#main-content">Skip to content</a>
@@ -2684,6 +3409,21 @@ export async function buildStaticSiteZip(
   const copiedMedia = new Set<string>();
   const mapAssetUrl = (url: string, depthPrefix = ''): string => {
     if (!url) return '';
+    const demoAudioId = resolveDemoAudioIdFromUrl(url);
+    if (demoAudioId) {
+      const spec = DEMO_AUDIO_SPECS[demoAudioId];
+      if (!copiedMedia.has(spec.filename)) {
+        const bin = getDemoAudioBuffer(demoAudioId);
+        zip.file(`assets/media/${spec.filename}`, bin);
+        if (publicBuildDir) {
+          const outAudio = path.resolve(publicBuildDir, 'assets', 'media', spec.filename);
+          fs.mkdirSync(path.dirname(outAudio), { recursive: true });
+          fs.writeFileSync(outAudio, bin);
+        }
+        copiedMedia.add(spec.filename);
+      }
+      return `${depthPrefix}assets/media/${spec.filename}`;
+    }
     const diskPath = resolveDiskMediaPath(url);
     if (diskPath) {
       const fname = path.basename(diskPath);
@@ -2935,6 +3675,11 @@ export async function buildStaticSiteZip(
                 ? `<p>${escapeHtml(p.excerpt)}</p><p class="meta">Human verification required — open post to view full content.</p>`
                 : renderEntryBodyHtml(p, state.animations, state.galleries, state.media, {
                     resolveAssetUrl: (u) => mapAssetUrl(u, ''),
+                    publishedPosts,
+                    authors: state.authors,
+                    categories: state.categories,
+                    pollLedger: state.pollLedger,
+                    relativePrefix: '',
                   })
           }</div>`
         : `<p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p>`;
@@ -3041,6 +3786,11 @@ export async function buildStaticSiteZip(
       ? `<p>${escapeHtml(post.paywall.previewExcerpt || post.excerpt)}</p><aside class="vsl-callout" style="padding:20px;border:1px solid var(--accent);border-radius:var(--radius)"><h3>Premium Edition — $${post.paywall.price.toFixed(2)} ${escapeHtml(post.paywall.currency)}</h3><p>Unlock this publication with PayPal (${escapeHtml(post.paywall.paypalReceiver)}).</p></aside>`
       : renderEntryBodyHtml(post, state.animations, state.galleries, state.media, {
           resolveAssetUrl: (u) => mapAssetUrl(u, '../'),
+          publishedPosts,
+          authors: state.authors,
+          categories: state.categories,
+          pollLedger: state.pollLedger,
+          relativePrefix: '../',
         });
 
     const postEndTagsHtml = renderEntryEndTagsHtml(post, '../');
@@ -3081,6 +3831,11 @@ export async function buildStaticSiteZip(
     const pageEndTagsHtml = renderEntryEndTagsHtml(page, '');
     const rawPageBody = renderEntryBodyHtml(page, state.animations, state.galleries, state.media, {
       resolveAssetUrl: (u) => mapAssetUrl(u, ''),
+      publishedPosts,
+      authors: state.authors,
+      categories: state.categories,
+      pollLedger: state.pollLedger,
+      relativePrefix: '',
     });
     const gatedPageBody = buildEntryCaptchaGateHtml(
       page,
@@ -3103,6 +3858,9 @@ export async function buildStaticSiteZip(
 
   // Interactive Store Data (safe public catalog, coupons, enabled gateway labels — zero secrets)
   const activeProducts = state.products.filter((p) => p.active);
+  const shopifySafeDomain = state.paymentGateways.shopify?.enabled
+    ? sanitizeShopifyDomain(state.paymentGateways.shopify.storeDomain)
+    : '';
   const storePublicData = {
     products: activeProducts.map((p) => ({
       id: p.id,
@@ -3114,6 +3872,10 @@ export async function buildStaticSiteZip(
       options: p.options,
       stock: p.stock,
       image: mapAssetUrl(p.image),
+      isDigital: Boolean(p.isDigital),
+      digitalFileName: p.digitalFileName || '',
+      digitalFileUrl: p.isDigital && p.digitalFileUrl ? mapAssetUrl(p.digitalFileUrl) : '',
+      shopifyVariantId: sanitizeShopifyVariantId(p.shopifyVariantId),
     })),
     coupons: state.coupons
       .filter((c) => c.active)
@@ -3126,6 +3888,14 @@ export async function buildStaticSiteZip(
         active: c.active,
       })),
     gateways: getEnabledGatewayList(state.paymentGateways),
+    shopify:
+      state.paymentGateways.shopify?.enabled && shopifySafeDomain
+        ? {
+            storeDomain: shopifySafeDomain,
+            defaultVariantId: sanitizeShopifyVariantId(state.paymentGateways.shopify.defaultVariantId),
+            notePrefix: state.paymentGateways.shopify.notePrefix || 'Verselio Store',
+          }
+        : null,
   };
   addText('store-data.json', JSON.stringify(storePublicData));
 
@@ -3450,7 +4220,7 @@ export function exportAsSingleHtml(state: CmsStateBundle): string {
   const articles = sortPostsByOrder(state.posts)
     .map(
       (p) =>
-        `<article style="margin-bottom:48px;padding-bottom:32px;border-bottom:1px solid #e2e8f0"><h2>${escapeHtml(p.title)}</h2><p class="meta">${escapeHtml(p.monthFolder)} · ${escapeHtml(p.status)}</p>${renderEntryBodyHtml(p, state.animations, state.galleries, state.media)}</article>`
+        `<article style="margin-bottom:48px;padding-bottom:32px;border-bottom:1px solid #e2e8f0"><h2>${escapeHtml(p.title)}</h2><p class="meta">${escapeHtml(p.monthFolder)} · ${escapeHtml(p.status)}</p>${renderEntryBodyHtml(p, state.animations, state.galleries, state.media, { publishedPosts: state.posts.filter((x) => x.status === 'published'), authors: state.authors, categories: state.categories, pollLedger: state.pollLedger, relativePrefix: '' })}</article>`
     )
     .join('');
 

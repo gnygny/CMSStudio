@@ -463,18 +463,61 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
             </div>
 
             <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex items-center justify-between text-xs">
-                <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
-                  <input
-                    type="checkbox"
-                    checked={scrollCfg.progressBar}
-                    onChange={(e) => setScrollCfg((c) => ({ ...c, progressBar: e.target.checked }))}
-                  />
-                  <span>Top Reading Progress Bar</span>
-                </label>
-                <span className="font-mono text-[11px] text-slate-500">
-                  {scrollCfg.progressBarHeightPx}px
-                </span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={scrollCfg.progressBar}
+                      onChange={(e) => setScrollCfg((c) => ({ ...c, progressBar: e.target.checked }))}
+                    />
+                    <span>Reading Scroll Progress Bar</span>
+                  </label>
+                  <span className="font-mono text-[11px] text-slate-500">
+                    {scrollCfg.progressBarHeightPx}px
+                  </span>
+                </div>
+                {scrollCfg.progressBar && (
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <input
+                      type="range"
+                      min={2}
+                      max={8}
+                      value={scrollCfg.progressBarHeightPx}
+                      onChange={(e) =>
+                        setScrollCfg((c) => ({ ...c, progressBarHeightPx: Number(e.target.value) }))
+                      }
+                      className="verselio-range w-full cursor-pointer self-center"
+                    />
+                    <select
+                      value={scrollCfg.progressBarPosition || 'top'}
+                      onChange={(e) =>
+                        setScrollCfg((c) => ({
+                          ...c,
+                          progressBarPosition: e.target.value as 'top' | 'bottom',
+                        }))
+                      }
+                      className="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      <option value="top">Top</option>
+                      <option value="bottom">Bottom</option>
+                    </select>
+                    <select
+                      value={scrollCfg.progressBarStyle || 'gradient'}
+                      onChange={(e) =>
+                        setScrollCfg((c) => ({
+                          ...c,
+                          progressBarStyle: e.target.value as 'solid' | 'gradient' | 'glow',
+                        }))
+                      }
+                      className="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      <option value="solid">Solid</option>
+                      <option value="gradient">Gradient</option>
+                      <option value="glow">Glow</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5">

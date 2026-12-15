@@ -150,6 +150,10 @@ export const DEFAULT_TICKER_CONFIG: TickerPluginConfig = {
   textColor: '#f8fafc',
   accentColor: '#3b82f6',
   pauseOnHover: true,
+  autoHideEnabled: false,
+  autoHideAfterSec: 12,
+  autoHideOnScroll: false,
+  allowDismiss: true,
 };
 
 export function normalizePopupItem(raw: Partial<PopupItemConfig> | undefined, fallbackIdx = 0): PopupItemConfig {
@@ -249,6 +253,10 @@ export function normalizeTickerConfig(config?: Record<string, unknown>): TickerP
       DEFAULT_TICKER_CONFIG.accentColor
     ),
     pauseOnHover: c.pauseOnHover !== false,
+    autoHideEnabled: Boolean(c.autoHideEnabled),
+    autoHideAfterSec: Math.round(clampNum(c.autoHideAfterSec, 3, 120, DEFAULT_TICKER_CONFIG.autoHideAfterSec || 12)),
+    autoHideOnScroll: Boolean(c.autoHideOnScroll),
+    allowDismiss: c.allowDismiss !== false,
   };
 }
 
@@ -389,7 +397,10 @@ export function buildSitePluginsCss(plugins: PluginItem[] | undefined): string {
         ? 'position:fixed;left:0;right:0;bottom:0;z-index:1800;'
         : 'position:relative;z-index:60;';
     chunks.push(`
-.vsl-ticker-bar{${posCss}height:${cfg.bannerHeightPx}px;background:${cfg.backgroundColor};color:${cfg.textColor};font-family:${cfg.fontFamily};font-size:${cfg.fontSizePx}px;display:flex;align-items:center;overflow:hidden;border-bottom:1px solid rgba(255,255,255,.12);contain:layout style paint}
+.vsl-ticker-bar{${posCss}height:${cfg.bannerHeightPx}px;background:${cfg.backgroundColor};color:${cfg.textColor};font-family:${cfg.fontFamily};font-size:${cfg.fontSizePx}px;display:flex;align-items:center;overflow:hidden;border-bottom:1px solid rgba(255,255,255,.12);contain:layout style paint;transition:transform 320ms cubic-bezier(0.16,1,0.3,1),opacity 260ms ease,max-height 300ms ease}
+.vsl-ticker-bar.vsl-ticker-hidden{opacity:0;pointer-events:none;transform:translateY(${cfg.position === 'bottom' ? '100%' : '-100%'});max-height:0;border-width:0}
+.vsl-ticker-close{flex-shrink:0;width:30px;height:100%;border:none;background:transparent;color:inherit;opacity:.7;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:16px;transition:opacity 150ms ease}
+.vsl-ticker-close:hover{opacity:1;color:${cfg.accentColor}}
 .vsl-ticker-label{flex-shrink:0;height:100%;display:inline-flex;align-items:center;padding:0 14px;background:${cfg.accentColor};color:#ffffff;font-weight:700;letter-spacing:.06em;font-size:.8em;text-transform:uppercase;z-index:2}
 .vsl-ticker-viewport{flex:1;overflow:hidden;position:relative;height:100%;display:flex;align-items:center}
 .vsl-ticker-track{display:inline-flex;align-items:center;white-space:nowrap;animation:vsl-ticker-marquee var(--vsl-ticker-dur,24s) linear infinite}
@@ -399,7 +410,7 @@ export function buildSitePluginsCss(plugins: PluginItem[] | undefined): string {
 .vsl-ticker-item a:hover{color:${cfg.accentColor}}
 .vsl-ticker-dot{width:6px;height:6px;border-radius:999px;background:${cfg.accentColor};display:inline-block;flex-shrink:0}
 @keyframes vsl-ticker-marquee{0%{transform:translate3d(0,0,0)}100%{transform:translate3d(-50%,0,0)}}
-@media(prefers-reduced-motion:reduce){.vsl-ticker-track{animation:none!important}}`.trim());
+@media(prefers-reduced-motion:reduce){.vsl-ticker-track{animation:none!important}.vsl-ticker-bar{transition:none!important}}`.trim());
   }
 
   return chunks.join('\n');

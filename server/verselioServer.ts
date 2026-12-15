@@ -22,6 +22,7 @@ import {
 } from './exporter';
 import { FlatFileCmsStore } from './storage';
 import { SystemAuditLog } from './audit';
+import { getDemoAudioBuffer, type DemoAudioSpec } from './demoAudio';
 import type {
   AnimationProject,
   AuthorItem,
@@ -52,12 +53,23 @@ import {
   sanitizeVoterId,
   toggleUniqueHeartLike,
 } from '../src/utils/postCardDesign';
+import { formatInvoiceNumber, generateInvoicePdfBytes } from '../src/utils/invoicePdf';
+import { analyzeExportFeatures } from '../src/utils/exportAnalyzer';
 import {
+  buildShopifyCheckoutUrl,
   calculateCartSummary,
   getEnabledGatewayList,
   type CartItem,
   type PaymentGatewayId,
 } from '../src/utils/store';
+import { sanitizeShopifyDomain } from '../src/utils/security';
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 interface ActiveSession {
   token: string;
@@ -95,42 +107,29 @@ export interface RunningVerselioServer {
   close: () => Promise<void>;
 }
 
-function generateWarmDemoWavBuffer(): Buffer {
-  // Generates a tiny valid 2.4-second 16-bit PCM WAV chord so Plyr audio works offline with zero external URLs
-  const sampleRate = 16000;
-  const durationSec = 2.4;
-  const numSamples = Math.floor(sampleRate * durationSec);
-  const dataSize = numSamples * 2;
-  const buf = Buffer.alloc(44 + dataSize);
-
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + dataSize, 4);
-  buf.write('WAVE', 8);
-  buf.write('fmt ', 12);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20); // PCM
-  buf.writeUInt16LE(1, 22); // mono
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(dataSize, 40);
-
-  const freqs = [261.63, 329.63, 392.0, 523.25];
-  for (let i = 0; i < numSamples; i++) {
-    const t = i / sampleRate;
-    const env = Math.min(1, t * 5) * Math.exp(-t * 1.15);
-    let sample = 0;
-    for (const f of freqs) {
-      sample += Math.sin(2 * Math.PI * f * t) / freqs.length;
+function sendAudioBufferWithRange(req: Request, res: Response, buf: Buffer): void {
+  res.setHeader('Content-Type', 'audio/wav');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  const range = req.headers.range;
+  if (range && range.startsWith('bytes=')) {
+    const [startStr, endStr] = range.replace(/bytes=/, '').split('-');
+    const start = Math.max(0, parseInt(startStr, 10) || 0);
+    const end = endStr ? Math.min(buf.length - 1, parseInt(endStr, 10)) : buf.length - 1;
+    if (start >= buf.length || start > end) {
+      res.status(416).setHeader('Content-Range', `bytes */${buf.length}`).end();
+      return;
     }
-    buf.writeInt16LE(Math.round(sample * env * 14000), 44 + i * 2);
+    const chunk = buf.subarray(start, end + 1);
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+    res.setHeader('Content-Length', String(chunk.length));
+    res.send(chunk);
+    return;
   }
-  return buf;
+  res.setHeader('Content-Length', String(buf.length));
+  res.send(buf);
 }
-
-const DEMO_AUDIO_WAV = generateWarmDemoWavBuffer();
 
 // Minimal valid 1-frame MP4 container (ftyp+moov+mdat) for offline mixed photo+video gallery testing
 const DEMO_VIDEO_MP4 = Buffer.from(
@@ -311,12 +310,13 @@ export async function startVerselioServer(
     });
   });
 
-  // Public media routes for uploaded assets and built-in Plyr audio sample
-  app.get('/api/media/demo-audio', (_req, res) => {
-    res.setHeader('Content-Type', 'audio/wav');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.send(DEMO_AUDIO_WAV);
-  });
+  // Public media routes for uploaded assets and built-in Media Library audio samples
+  const demoAudioIds: DemoAudioSpec['id'][] = ['demo-audio', 'demo-audio-2', 'demo-audio-3'];
+  for (const audioId of demoAudioIds) {
+    app.get(`/api/media/${audioId}`, (req, res) => {
+      sendAudioBufferWithRange(req, res, getDemoAudioBuffer(audioId));
+    });
+  }
 
   app.get('/api/media/demo-video', (_req, res) => {
     res.setHeader('Content-Type', 'video/mp4');
@@ -330,6 +330,17 @@ export async function startVerselioServer(
       if (!fs.existsSync(filePath)) {
         res.status(404).json({ error: 'File not found' });
         return;
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      const safeInlineMedia = new Set([
+        '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg',
+        '.mp4', '.webm', '.ogg', '.mp3', '.wav', '.m4a', '.flac',
+      ]);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      if (!safeInlineMedia.has(ext)) {
+        const cleanDownload = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_');
+        res.setHeader('Content-Disposition', `attachment; filename="${cleanDownload}"`);
       }
       res.sendFile(filePath);
     } catch {
@@ -347,7 +358,11 @@ export async function startVerselioServer(
     const rawItems = Array.isArray(body.items) ? body.items : [];
     const customerName = String(body.customerName || '').trim().slice(0, 120);
     const customerEmail = String(body.customerEmail || '').trim().slice(0, 160);
+    const customerPhone = String(body.customerPhone || '').trim().slice(0, 48);
+    const customerCompany = String(body.customerCompany || '').trim().slice(0, 120);
+    const customerVat = String(body.customerVat || '').trim().slice(0, 48);
     const shippingAddress = String(body.shippingAddress || '').trim().slice(0, 260);
+    const billingAddress = String(body.billingAddress || '').trim().slice(0, 260);
     const couponCode = String(body.couponCode || '').trim().slice(0, 48);
     const gatewayId = String(body.gatewayId || 'stripe').trim() as PaymentGatewayId;
     const paymentMethodDetail = String(body.paymentMethodDetail || '')
@@ -426,30 +441,75 @@ export async function startVerselioServer(
       .toString('hex')
       .toUpperCase()}`;
     const paymentReference = `PAY-${gatewayId.slice(0, 3).toUpperCase()}-${crypto
-      .randomBytes(4)
+      .randomBytes(8)
       .toString('hex')
       .toUpperCase()}`;
+
+    let shopifyCheckoutUrl: string | undefined;
+    if (gatewayId === 'shopify') {
+      const shopifyCfg = currentState.paymentGateways.shopify;
+      const builtUrl = buildShopifyCheckoutUrl({
+        storeDomain: shopifyCfg?.storeDomain,
+        items: normalizedCart,
+        products: currentState.products,
+        defaultVariantId: shopifyCfg?.defaultVariantId,
+        couponCode: summary.appliedCoupon?.code,
+        customerEmail,
+        orderId,
+        notePrefix: shopifyCfg?.notePrefix,
+      });
+      if (!builtUrl) {
+        res.status(400).json({ error: 'Shopify Checkout store domain is not configured or invalid.' });
+        return;
+      }
+      shopifyCheckoutUrl = builtUrl;
+    }
 
     const currency =
       currentState.products.find((p) => p.id === normalizedCart[0].productId)?.currency || 'USD';
 
+    const digitalDownloads: NonNullable<StoreOrder['digitalDownloads']> = [];
+    const seenDigital = new Set<string>();
+    const orderItems = normalizedCart.map((c) => {
+      const prod = currentState.products.find((p) => p.id === c.productId)!;
+      const variantIsDigital =
+        Boolean(prod.isDigital) ||
+        /digital|epub|pdf|download/i.test(`${c.size || ''} ${c.option || ''}`);
+      if (variantIsDigital && !seenDigital.has(prod.id)) {
+        seenDigital.add(prod.id);
+        const safeFileName = (prod.digitalFileName || `${prod.slug || prod.id}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '-');
+        digitalDownloads.push({
+          productId: prod.id,
+          title: prod.title,
+          fileName: safeFileName,
+          downloadUrl: `/api/store/downloads/${encodeURIComponent(orderId)}/${encodeURIComponent(prod.id)}?ref=${encodeURIComponent(paymentReference)}`,
+          summary: prod.digitalSummary || 'DRM-free digital edition ready for immediate download',
+        });
+      }
+      return {
+        productId: c.productId,
+        title: prod.title,
+        size: c.size || undefined,
+        option: c.option || undefined,
+        quantity: c.quantity,
+        unitPrice: prod.price,
+        isDigital: variantIsDigital,
+      };
+    });
+
     const order: StoreOrder = {
       id: orderId,
+      invoiceNumber: `INV-${now.slice(0, 4)}-${orderId.replace(/[^A-Z0-9]/g, '').slice(-6)}`,
       createdAt: now,
       customerName,
       customerEmail,
+      customerPhone: customerPhone || undefined,
+      customerCompany: customerCompany || undefined,
+      customerVat: customerVat || undefined,
       shippingAddress: shippingAddress || undefined,
-      items: normalizedCart.map((c) => {
-        const prod = currentState.products.find((p) => p.id === c.productId)!;
-        return {
-          productId: c.productId,
-          title: prod.title,
-          size: c.size || undefined,
-          option: c.option || undefined,
-          quantity: c.quantity,
-          unitPrice: prod.price,
-        };
-      }),
+      billingAddress: billingAddress || shippingAddress || undefined,
+      items: orderItems,
+      digitalDownloads: digitalDownloads.length > 0 ? digitalDownloads : undefined,
       subtotal: summary.subtotal,
       couponCode: summary.appliedCoupon?.code,
       discount: summary.discount,
@@ -458,6 +518,7 @@ export async function startVerselioServer(
       gateway: chosenGateway.label,
       paymentMethodDetail: paymentMethodDetail || chosenGateway.label,
       paymentReference,
+      shopifyCheckoutUrl,
       source,
       status: 'paid',
     };
@@ -495,6 +556,107 @@ export async function startVerselioServer(
       order,
       ...(hasAdminSession ? { state: nextState } : {}),
     });
+  });
+
+  // Downloadable PDF Invoice for a paid/fulfilled order (requires valid admin session OR matching paymentReference)
+  app.get('/api/store/orders/:orderId/invoice.pdf', (req, res) => {
+    if (!publicLimiter.allow(`invoice:${getClientIp(req)}`, 30, 60_000)) {
+      res.status(429).json({ error: 'Too many invoice requests. Please wait a moment and try again.' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    const refQuery = String(req.query.ref || '').trim();
+    const state = store.getState();
+    const order = state.orders.find((o) => o.id === orderId);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const token = getBearerToken(req);
+    const hasAdminSession = Boolean(token && sessions.get(token) && !sessions.get(token)!.locked);
+    const refMatches = Boolean(
+      order.paymentReference && refQuery && timingSafeStringEqual(order.paymentReference, refQuery)
+    );
+    if (!hasAdminSession && !refMatches) {
+      res.status(403).json({ error: 'Valid payment reference or admin session required to download invoice.' });
+      return;
+    }
+    const pdfBytes = generateInvoicePdfBytes(order, state.siteSettings);
+    const invNo = formatInvoiceNumber(order).replace(/[^a-zA-Z0-9._-]/g, '-');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${invNo}.pdf"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(Buffer.from(pdfBytes));
+  });
+
+  // Verified Digital Product Delivery Endpoint (requires paid order + valid paymentReference or admin session)
+  app.get('/api/store/downloads/:orderId/:productId', (req, res) => {
+    if (!publicLimiter.allow(`download:${getClientIp(req)}`, 30, 60_000)) {
+      res.status(429).json({ error: 'Too many download requests. Please wait a moment and try again.' });
+      return;
+    }
+    const orderId = String(req.params.orderId || '').trim();
+    const productId = String(req.params.productId || '').trim();
+    const refQuery = String(req.query.ref || '').trim();
+    const state = store.getState();
+    const order = state.orders.find((o) => o.id === orderId);
+    if (!order || (order.status !== 'paid' && order.status !== 'fulfilled')) {
+      res.status(404).json({ error: 'Paid order not found.' });
+      return;
+    }
+    const token = getBearerToken(req);
+    const hasAdminSession = Boolean(token && sessions.get(token) && !sessions.get(token)!.locked);
+    const refMatches = Boolean(
+      order.paymentReference && refQuery && timingSafeStringEqual(order.paymentReference, refQuery)
+    );
+    if (!hasAdminSession && !refMatches) {
+      res.status(403).json({ error: 'Valid order payment reference required for digital download.' });
+      return;
+    }
+    const purchased = order.items.find((it) => it.productId === productId && it.isDigital);
+    if (!purchased) {
+      res.status(404).json({ error: 'Digital product not found in this order.' });
+      return;
+    }
+    const product = state.products.find((p) => p.id === productId);
+    const safeFileName = (product?.digitalFileName || `${product?.slug || productId}.pdf`).replace(/[^a-zA-Z0-9._-]/g, '-');
+
+    // If product points to a verified local media item, serve it safely with path confinement
+    if (product?.digitalFileUrl && product.digitalFileUrl.startsWith('/api/media/')) {
+      const mediaId = product.digitalFileUrl.replace('/api/media/', '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const mediaRec = state.media.find((m) => m.id === mediaId);
+      if (mediaRec) {
+        const mediaRoot = path.resolve(store.dirs.media);
+        const candidate = path.resolve(mediaRoot, path.basename(mediaRec.filename));
+        if (candidate.startsWith(mediaRoot + path.sep) && fs.existsSync(candidate)) {
+          res.setHeader('Content-Type', mediaRec.mimeType || 'application/octet-stream');
+          res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+          res.setHeader('Cache-Control', 'private, no-store');
+          res.sendFile(candidate);
+          return;
+        }
+      }
+    }
+
+    // Otherwise generate an instant DRM-free digital license & monograph edition PDF
+    const digitalOrderStub: StoreOrder = {
+      ...order,
+      invoiceNumber: `LICENSE-${order.id.replace(/[^A-Z0-9]/g, '').slice(-6)}`,
+      items: [purchased],
+    };
+    const pdfBytes = generateInvoicePdfBytes(digitalOrderStub, {
+      ...state.siteSettings,
+      siteName: `${product?.title || purchased.title} — Digital Edition`,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(Buffer.from(pdfBytes));
+  });
+
+  // Pre-export Plugin & Block Tree-Shaking Analyzer
+  app.get('/api/export/analyze', requireAuth(), (_req: Request, res: Response) => {
+    res.json(analyzeExportFeatures(store.getState()));
   });
 
   // Auth status (safe public info: whether first-run admin vault claim is required)
@@ -818,7 +980,14 @@ export async function startVerselioServer(
   });
 
   app.put('/api/settings/payment-secrets', requireAuth('manage_settings'), (req, res) => {
-    const { stripeSecretKey, paypalClientSecret, clearStripe, clearPaypal } = req.body ?? {};
+    const {
+      stripeSecretKey,
+      paypalClientSecret,
+      shopifyStorefrontToken,
+      clearStripe,
+      clearPaypal,
+      clearShopify,
+    } = req.body ?? {};
     const existing = store.getPaymentSecrets();
     const next = { ...existing };
 
@@ -846,6 +1015,17 @@ export async function startVerselioServer(
         return;
       }
       next.paypalClientSecret = cleanPaypal;
+    }
+
+    if (clearShopify) {
+      delete next.shopifyStorefrontToken;
+    } else if (typeof shopifyStorefrontToken === 'string' && shopifyStorefrontToken.trim().length > 0) {
+      const cleanShopify = shopifyStorefrontToken.trim();
+      if (/\s/.test(cleanShopify) || cleanShopify.length < 10 || cleanShopify.length > 256) {
+        res.status(400).json({ error: 'Shopify Storefront token must be 10–256 characters with no spaces.' });
+        return;
+      }
+      next.shopifyStorefrontToken = cleanShopify;
     }
 
     next.updatedAt = new Date().toISOString();
@@ -924,6 +1104,7 @@ export async function startVerselioServer(
       s.posts.forEach((p, idx) => {
         p.order = idx;
       });
+      store.syncPollBlocksIntoLedger(s, post.blocks);
     }, true);
     void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ post, state: nextState });
@@ -1004,6 +1185,7 @@ export async function startVerselioServer(
         updatedAt: now,
       };
       s.posts[idx] = updatedPost;
+      store.syncPollBlocksIntoLedger(s, updatedPost.blocks);
     }, true);
 
     if (!updatedPost) {
@@ -1165,6 +1347,7 @@ export async function startVerselioServer(
 
     const nextState = store.updateState((s) => {
       s.pages.push(page);
+      store.syncPollBlocksIntoLedger(s, page.blocks);
     }, true);
     void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
     res.json({ page, state: nextState });
@@ -1239,6 +1422,7 @@ export async function startVerselioServer(
         updatedAt: now,
       };
       s.pages[idx] = updated;
+      store.syncPollBlocksIntoLedger(s, updated.blocks);
     }, true);
 
     if (!updated) {
@@ -1265,7 +1449,13 @@ export async function startVerselioServer(
       res.status(400).json({ error: 'filename and base64Data required' });
       return;
     }
-    const saved = store.saveUploadedMedia(String(filename), String(base64Data));
+    let saved: { url: string; sizeBytes: number };
+    try {
+      saved = store.saveUploadedMedia(String(filename), String(base64Data));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid file upload' });
+      return;
+    }
     const item: MediaItem = {
       id: `med-${Date.now()}`,
       title: String(title || filename),
@@ -1378,6 +1568,14 @@ export async function startVerselioServer(
     if (!group || !group.permissions[reqPerm]) {
       res.status(403).json({ error: `Permission denied: ${reqPerm}` });
       return;
+    }
+
+    if (collection === 'paymentGateways' && payload?.shopify?.storeDomain) {
+      const rawDomain = String(payload.shopify.storeDomain).trim();
+      if (rawDomain && !sanitizeShopifyDomain(rawDomain)) {
+        res.status(400).json({ error: 'Shopify store domain must be a valid public HTTPS domain (e.g. your-store.myshopify.com).' });
+        return;
+      }
     }
 
     const nextState = store.updateState((s) => {
@@ -1605,28 +1803,96 @@ export async function startVerselioServer(
     res.status(400).json({ error: 'Unsupported export format' });
   });
 
+  // Interactive Polls — One vote per unique IP (salted SHA-256 hash; zero raw IP leakage)
+  const getPollVoterIp = (req: Request): string => {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) {
+      const first = xff.split(',')[0].trim();
+      if (first) return first.replace(/^::ffff:/, '');
+    }
+    return getClientIp(req).replace(/^::ffff:/, '');
+  };
+
+  app.get('/api/polls/:pollId', (req, res) => {
+    const cleanId = String(req.params.pollId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    if (!cleanId) {
+      res.status(400).json({ error: 'Invalid poll identifier' });
+      return;
+    }
+    const status = store.getPollPublicStatus(cleanId, getPollVoterIp(req));
+    res.json(status);
+  });
+
+  app.post('/api/polls/:pollId/vote', (req, res) => {
+    const voterIp = getPollVoterIp(req);
+    if (!publicLimiter.allow(`pollvote:${voterIp}`, 40, 60_000)) {
+      res.status(429).json({ error: 'Too many requests. Please try again shortly.' });
+      return;
+    }
+    const cleanId = String(req.params.pollId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const { optionId, question, options } = req.body ?? {};
+    const cleanOpt = String(optionId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    if (!cleanId || !cleanOpt) {
+      res.status(400).json({ error: 'Poll ID and optionId are required' });
+      return;
+    }
+    const result = store.recordPollVote(cleanId, cleanOpt, voterIp, {
+      question: typeof question === 'string' ? question : undefined,
+      options: Array.isArray(options) ? options : undefined,
+    });
+    if (result.alreadyVoted) {
+      res.status(409).json({
+        error: 'This IP address has already voted in this poll.',
+        alreadyVoted: true,
+        pollId: result.pollId,
+        counts: result.counts,
+        totalVotes: result.totalVotes,
+        updatedAt: result.updatedAt,
+      });
+      return;
+    }
+    res.json({
+      accepted: true,
+      alreadyVoted: false,
+      pollId: result.pollId,
+      votedOptionId: result.votedOptionId,
+      counts: result.counts,
+      totalVotes: result.totalVotes,
+      updatedAt: result.updatedAt,
+    });
+  });
+
+  app.post('/api/polls/:pollId/save', requireAuth('manage_posts'), (req, res) => {
+    const cleanId = String(req.params.pollId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const { question = '', options = [], resetCounts = false } = req.body ?? {};
+    if (!cleanId || !Array.isArray(options) || options.length < 2) {
+      res.status(400).json({ error: 'Poll ID and at least 2 options are required' });
+      return;
+    }
+    const saved = store.savePollDefinition(cleanId, String(question), options, Boolean(resetCounts));
+    res.json(saved);
+  });
+
   // Serve pre-built static HTML5 site preview directly from public-build/ (always fresh, no-store)
   app.use(
     '/site-preview',
     async (_req, res, next) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self' https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-src 'self' https:;"
+      );
       const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
       const storePath = path.join(store.dirs.publicBuild, 'store.html');
       const indexPath = path.join(store.dirs.publicBuild, 'index.html');
       const styleContent = fs.existsSync(stylePath) ? fs.readFileSync(stylePath, 'utf8') : '';
       const styleOutdated =
         !styleContent ||
-        !styleContent.includes(':root[data-theme="dark"]') ||
-        !styleContent.includes('.vsl-gallery-play-badge') ||
-        !styleContent.includes('.vsl-card-full-content') ||
-        !styleContent.includes('.vsl-entry-tags') ||
-        !styleContent.includes('.vsl-flip-inner') ||
-        !styleContent.includes('.vsl-visual-timeline') ||
-        !styleContent.includes('.vsl-captcha-gate') ||
-        !styleContent.includes('.vsl-worldmap-sphere') ||
-        !styleContent.includes('.vsl-worldmap-card') ||
-        !styleContent.includes('.vsl-post-nav') ||
-        !styleContent.includes('.vsl-skip-link');
+        !styleContent.includes('vsl-tree-shaken:v4') ||
+        !styleContent.includes(':root[data-theme="dark"]');
       const storeOutdated =
         !fs.existsSync(storePath) ||
         !fs.readFileSync(storePath, 'utf8').includes('vsl-store-bootstrap');
@@ -1635,12 +1901,7 @@ export async function startVerselioServer(
         !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-site-theme-toggle');
       const fxPath = path.join(store.dirs.publicBuild, 'assets', 'site-fx.js');
       const fxContent = fs.existsSync(fxPath) ? fs.readFileSync(fxPath, 'utf8') : '';
-      const fxOutdated =
-        !fxContent ||
-        !fxContent.includes('data-vsl-top-page') ||
-        !fxContent.includes('data-vsl-flip-toggle') ||
-        !fxContent.includes('data-vsl-captcha-gate') ||
-        !fxContent.includes('vsl-tab-hidden');
+      const fxOutdated = !fxContent || !fxContent.includes('vsl-tree-shaken:v4');
       const needsBuild =
         !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
@@ -1679,7 +1940,7 @@ export async function startVerselioServer(
       action: 'api.internal_error',
       detail: `${req.method} ${req.originalUrl}: ${err?.message || 'Internal server error'}`,
     });
-    res.status(500).json({ error: err?.message || 'Internal server error' });
+    res.status(500).json({ error: 'Internal server error' });
   });
 
   const httpServer = http.createServer(app);

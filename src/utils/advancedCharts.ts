@@ -1083,9 +1083,33 @@ export function renderWorldMapChartSvg(config: ChartBlockConfig): string {
       `<g class="vsl-worldmap-context-land" clip-path="url(#${clipId})">${contextLandPaths.join('')}</g>`
     );
   }
+  // 3a. Soft coastal & border halo around focused country in single-country focus mode
+  if (scope === 'country') {
+    const focusedRegion = atlas.byCode.get(countryCode);
+    if (focusedRegion) {
+      parts.push(
+        `<g class="vsl-worldmap-country-halo" clip-path="url(#${clipId})" pointer-events="none">` +
+          `<path d="${focusedRegion.path}" fill="none" stroke="${escapeHtml(stylePreset.accentColor)}" stroke-opacity="0.22" stroke-width="5.2" stroke-linejoin="round" />` +
+        `</g>`
+      );
+    }
+  }
   parts.push(
     `<g class="vsl-worldmap-land" clip-path="url(#${clipId})"${landFilterAttr}>${focusedLandPaths.join('')}</g>`
   );
+
+  // 3a2. Muted Neighbor Country Labels for clean geographic orientation in Country Focus mode
+  if (scope === 'country' && atlas.neighborLabels.length > 0) {
+    const neighborMarkup = atlas.neighborLabels
+      .map(
+        (n) =>
+          `<text class="vsl-worldmap-neighbor-label" x="${n.x}" y="${n.y}" text-anchor="middle" font-size="8.6" font-weight="600" letter-spacing="0.45" fill="${escapeHtml(stylePreset.textColor)}" fill-opacity="0.46" paint-order="stroke" stroke="${escapeHtml(stylePreset.cardBg)}" stroke-opacity="0.72" stroke-width="2.4">${escapeHtml(n.name.toUpperCase())}</text>`
+      )
+      .join('');
+    parts.push(
+      `<g class="vsl-worldmap-neighbors" clip-path="url(#${clipId})" pointer-events="none">${neighborMarkup}</g>`
+    );
+  }
 
   // 3b. Scope Focus Badge (top-left inside frame for Continent / Country maps)
   if (scope !== 'world') {
@@ -1326,6 +1350,103 @@ export function renderWorldMapChartSvg(config: ChartBlockConfig): string {
     );
   }
 
+  // 4E. Capital Star + Major City Markers & Metric Scale Bar for Country Focus maps
+  if (scope === 'country' && atlas.cities.length > 0) {
+    const focusedRegion = atlas.byCode.get(countryCode);
+    const hasCenterBubble =
+      Boolean(focusedRegion && byCode.has(countryCode)) &&
+      (mode === 'bubbles' || mode === 'both' || mode === 'ranked' || mode === 'bars');
+    const placedLabels: Array<{ x: number; y: number }> = [];
+    if (hasCenterBubble && focusedRegion) {
+      placedLabels.push({ x: focusedRegion.cx, y: focusedRegion.cy });
+    }
+    const cityMarkup: string[] = [];
+    for (const city of atlas.cities) {
+      const tip = `${city.name}${city.isCapital ? ' (Capital)' : ''} · ${city.lat.toFixed(2)}°, ${city.lon.toFixed(2)}°`;
+      if (city.isCapital) {
+        // Crisp 5-point capital star inside halo ring
+        const rOut = 5.4;
+        const rIn = 2.4;
+        const starPts = Array.from({ length: 10 }, (_, idx) => {
+          const ang = -Math.PI / 2 + (idx * Math.PI) / 5;
+          const r = idx % 2 === 0 ? rOut : rIn;
+          return `${(city.x + Math.cos(ang) * r).toFixed(1)},${(city.y + Math.sin(ang) * r).toFixed(1)}`;
+        }).join(' ');
+        cityMarkup.push(
+          `<g class="vsl-worldmap-city is-capital" data-vsl-tip="${escapeHtml(tip)}">` +
+            `<title>${escapeHtml(tip)}</title>` +
+            `<circle cx="${city.x}" cy="${city.y}" r="7.2" fill="${escapeHtml(stylePreset.cardBg)}" fill-opacity="0.82" stroke="${escapeHtml(stylePreset.accentColor)}" stroke-width="1" />` +
+            `<polygon points="${starPts}" fill="${escapeHtml(stylePreset.accentColor)}" />` +
+          `</g>`
+        );
+      } else {
+        cityMarkup.push(
+          `<circle class="vsl-worldmap-city" cx="${city.x}" cy="${city.y}" r="3.2" fill="${escapeHtml(stylePreset.textColor)}" stroke="${escapeHtml(stylePreset.cardBg)}" stroke-width="1.3" data-vsl-tip="${escapeHtml(tip)}"><title>${escapeHtml(tip)}</title></circle>`
+        );
+      }
+
+      // Collision-checked city label placement: prefer placing border city labels inward toward country centroid
+      const dxFromCenter = focusedRegion ? city.x - focusedRegion.cx : 0;
+      const dyFromCenter = focusedRegion ? city.y - focusedRegion.cy : 0;
+      const offX = city.isCapital ? 10 : 7;
+      const candRight = { lx: city.x + offX, ly: city.y + 3, anchor: 'start' as const };
+      const candLeft = { lx: city.x - offX, ly: city.y + 3, anchor: 'end' as const };
+      const candAbove = { lx: city.x, ly: city.y - (city.isCapital ? 11 : 8), anchor: 'middle' as const };
+      const candBelow = { lx: city.x, ly: city.y + (city.isCapital ? 16 : 13), anchor: 'middle' as const };
+      const candidates =
+        dxFromCenter > 22
+          ? [candLeft, dyFromCenter < -24 ? candBelow : candAbove, candRight, dyFromCenter < -24 ? candAbove : candBelow]
+          : dxFromCenter < -22
+            ? [candRight, dyFromCenter < -24 ? candBelow : candAbove, candLeft, dyFromCenter < -24 ? candAbove : candBelow]
+            : dyFromCenter < -30
+              ? [candBelow, candLeft, candRight, candAbove]
+              : [candRight, candLeft, candAbove, candBelow];
+
+      const chosen =
+        candidates.find(
+          (cand) =>
+            cand.lx > 40 &&
+            cand.lx < W - 44 &&
+            cand.ly > 32 &&
+            cand.ly < 448 &&
+            !placedLabels.some((p) => Math.abs(p.x - cand.lx) < 46 && Math.abs(p.y - cand.ly) < 18) &&
+            !atlas.neighborLabels.some((n) => Math.abs(n.x - cand.lx) < 52 && Math.abs(n.y - cand.ly) < 20)
+        ) || candidates[0];
+      placedLabels.push({ x: chosen.lx, y: chosen.ly });
+      cityMarkup.push(
+        `<text class="vsl-worldmap-city-label" x="${chosen.lx.toFixed(1)}" y="${chosen.ly.toFixed(1)}" text-anchor="${chosen.anchor}" font-size="${city.isCapital ? '9.8' : '8.6'}" font-weight="${city.isCapital ? '700' : '600'}" fill="${escapeHtml(stylePreset.textColor)}" paint-order="stroke" stroke="${escapeHtml(stylePreset.cardBg)}" stroke-width="3" pointer-events="none">${escapeHtml(city.name)}</text>`
+      );
+    }
+    parts.push(`<g class="vsl-worldmap-cities">${cityMarkup.join('')}</g>`);
+  }
+
+  if (scope === 'country' && atlas.scaleBar) {
+    const sb = atlas.scaleBar;
+    const boxW = sb.widthPx + 54;
+    const boxH = 30;
+    const sbX = mode === 'ranked' && scopedStats.ranked.length > 0 ? 36 : W - boxW - 34;
+    const sbY = 452 - boxH;
+    const lineX1 = sbX + 12;
+    const lineX2 = lineX1 + sb.widthPx;
+    const lineY = sbY + 20;
+    const halfX = lineX1 + sb.widthPx / 2;
+    const northX = sbX + boxW - 18;
+    const northY = sbY + 15;
+    parts.push(
+      `<g class="vsl-worldmap-scalebar" pointer-events="none">` +
+        `<rect x="${sbX}" y="${sbY}" width="${boxW}" height="${boxH}" rx="7" fill="${stylePreset.legendBg}" stroke="${stylePreset.sphereStroke}" stroke-width="0.9" />` +
+        `<line x1="${lineX1}" y1="${lineY}" x2="${lineX2}" y2="${lineY}" stroke="${escapeHtml(stylePreset.textColor)}" stroke-width="1.5" />` +
+        `<line x1="${lineX1}" y1="${lineY - 4}" x2="${lineX1}" y2="${lineY + 1}" stroke="${escapeHtml(stylePreset.textColor)}" stroke-width="1.4" />` +
+        `<line x1="${halfX.toFixed(1)}" y1="${lineY - 3}" x2="${halfX.toFixed(1)}" y2="${lineY}" stroke="${escapeHtml(stylePreset.textColor)}" stroke-width="1" opacity="0.65" />` +
+        `<line x1="${lineX2}" y1="${lineY - 4}" x2="${lineX2}" y2="${lineY + 1}" stroke="${escapeHtml(stylePreset.textColor)}" stroke-width="1.4" />` +
+        `<text x="${lineX1}" y="${lineY - 6}" font-size="8" font-weight="600" fill="${escapeHtml(stylePreset.textColor)}" opacity="0.72">0</text>` +
+        `<text x="${lineX2}" y="${lineY - 6}" text-anchor="end" font-size="8.2" font-weight="700" font-variant-numeric="tabular-nums" fill="${escapeHtml(stylePreset.textColor)}">${escapeHtml(sb.label)}</text>` +
+        `<polygon points="${northX},${northY - 8} ${northX + 3.5},${northY + 4} ${northX},${northY + 1.5} ${northX - 3.5},${northY + 4}" fill="${escapeHtml(stylePreset.accentColor)}" />` +
+        `<text x="${northX}" y="${northY + 11.5}" text-anchor="middle" font-size="7" font-weight="800" fill="${escapeHtml(stylePreset.textColor)}" opacity="0.8">N</text>` +
+      `</g>`
+    );
+  }
+
   // 5. Crisp Cartographic Legend Card (bottom-left below globe/frame)
   const cardX = 24;
   const cardY = baseH - 56;
@@ -1348,8 +1469,9 @@ export function renderWorldMapChartSvg(config: ChartBlockConfig): string {
   const modeMeta = WORLD_MAP_DISPLAY_MODES.find((m) => m.id === mode);
   const modeLabel = modeMeta ? modeMeta.label : 'Choropleth + Bubbles';
   const scopeCaption = scope === 'world' ? '' : ` · ${atlas.focusLabel}`;
+  const scaleTag = atlas.atlasScale === '50m' ? ' · 1:50m' : '';
   parts.push(
-    `<text x="${W - 24}" y="${baseH - 22}" text-anchor="end" font-size="10" font-weight="500" fill="${escapeHtml(stylePreset.textColor)}" opacity="0.72">${scopedStats.count} ${scopedStats.count === 1 ? 'region' : 'regions'}${escapeHtml(scopeCaption)} · ${escapeHtml(modeLabel)} · ${escapeHtml(stylePreset.name)} (${escapeHtml(atlas.projectionLabel)})</text>`
+    `<text x="${W - 24}" y="${baseH - 22}" text-anchor="end" font-size="10" font-weight="500" fill="${escapeHtml(stylePreset.textColor)}" opacity="0.72">${scopedStats.count} ${scopedStats.count === 1 ? 'region' : 'regions'}${escapeHtml(scopeCaption)} · ${escapeHtml(modeLabel)} · ${escapeHtml(stylePreset.name)} (${escapeHtml(atlas.projectionLabel)}${scaleTag})</text>`
   );
 
   // 6. Optional Statistical Summary Strip (Total, Average, Median, Peak Region, Coverage)
@@ -1392,5 +1514,5 @@ export function renderWorldMapChartSvg(config: ChartBlockConfig): string {
 
   const fontStyle = stylePreset.fontFamily ? `;font-family:${escapeHtml(stylePreset.fontFamily)}` : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="vsl-worldmap-svg vsl-worldmap-card" data-worldmap-style="${escapeHtml(stylePreset.id)}" data-worldmap-scope="${escapeHtml(scope)}" data-worldmap-focus="${escapeHtml(atlas.focusKey)}" data-worldmap-mode="${escapeHtml(mode)}" data-projection="${escapeHtml(atlas.projectionId)}" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${escapeHtml(config.title || 'World Map Visualization')}" style="display:block;max-width:100%;height:auto${fontStyle}">${parts.join('')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="vsl-worldmap-svg vsl-worldmap-card" data-worldmap-style="${escapeHtml(stylePreset.id)}" data-worldmap-scope="${escapeHtml(scope)}" data-worldmap-focus="${escapeHtml(atlas.focusKey)}" data-worldmap-mode="${escapeHtml(mode)}" data-projection="${escapeHtml(atlas.projectionId)}" data-atlas-scale="${atlas.atlasScale}" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${escapeHtml(config.title || 'World Map Visualization')}" style="display:block;max-width:100%;height:auto${fontStyle}">${parts.join('')}</svg>`;
 }

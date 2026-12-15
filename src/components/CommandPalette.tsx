@@ -12,7 +12,7 @@ interface CommandPaletteProps {
 
 const QUICK_SECTIONS = [
   { id: 'dashboard', title: 'Dashboard & Analytics', subtitle: 'Overview, traffic, storage compression' },
-  { id: 'posts', title: 'Posts', subtitle: 'Block, WYSIWYG, and Markdown articles with revisions' },
+  { id: 'posts', title: 'Posts', subtitle: 'Block, Code, and Markdown articles with revisions' },
   { id: 'pages', title: 'Pages & 404 Tree', subtitle: 'Drag-and-drop page structure and 404 error page' },
   { id: 'media', title: 'Media Library', subtitle: 'Uploads, bulk edit, Lightbox gallery, Plyr player' },
   { id: 'taxonomies', title: 'Categories, Tags & Blueprints', subtitle: 'Taxonomies, array fields, conditional logic' },

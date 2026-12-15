@@ -2876,3 +2876,1071 @@ test('Low-resource HTML5/CSS/JS optimization, cross-browser compatibility, and u
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Music Player block supports 20 default backgrounds, Media Library tracks, optional radio streams, Posts & Pages export, and strict XSS/CSP safety', async () => {
+  const {
+    MUSIC_PLAYER_BACKGROUNDS,
+    createDefaultMusicPlayerConfig,
+    detectStreamProtocol,
+    formatAudioTime,
+    formatRemainingTime,
+    normalizeMusicPlayerConfig,
+    pickNextTrackIndex,
+    sanitizeStreamUrl,
+  } = await import('../src/utils/musicPlayer');
+
+  assert.equal(MUSIC_PLAYER_BACKGROUNDS.length, 20, 'Must provide 20 default selectable backgrounds');
+  const uniqueBgIds = new Set(MUSIC_PLAYER_BACKGROUNDS.map((b) => b.id));
+  assert.equal(uniqueBgIds.size, 20, 'All 20 background preset IDs must be unique');
+
+  assert.equal(detectStreamProtocol('https://icecast.example.org/live.ogg'), 'icecast');
+  assert.equal(detectStreamProtocol('http://radio.example.org:8000/;stream.mp3'), 'shoutcast');
+  assert.equal(detectStreamProtocol('https://cdn.example.org/audio/master.m3u8'), 'hls');
+  assert.equal(detectStreamProtocol('rtmp://live.example.org/app/radio1'), 'rtmp');
+  assert.equal(detectStreamProtocol('https://media.example.org/feed.mp3'), 'http-stream');
+  assert.equal(sanitizeStreamUrl('rtmp://live.example.org/app/radio1'), 'rtmp://live.example.org/app/radio1');
+  assert.equal(sanitizeStreamUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeStreamUrl('//evil.example/stream.mp3'), '');
+
+  assert.equal(formatAudioTime(16), '0:16');
+  assert.equal(formatAudioTime(3661), '1:01:01');
+  assert.equal(formatRemainingTime(16, 194), '-2:58');
+  assert.equal(pickNextTrackIndex(2, 3, false, 'playlist', 1), 0);
+  assert.equal(pickNextTrackIndex(0, 3, false, 'playlist', -1), 2);
+  assert.equal(pickNextTrackIndex(1, 3, false, 'track', 1), 1);
+  assert.equal(pickNextTrackIndex(2, 3, false, 'off', 1), 2);
+  assert.notEqual(pickNextTrackIndex(1, 3, true, 'playlist', 1, () => 0.4), 1);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-music-player-'));
+  try {
+    const store = new FlatFileCmsStore(tmpDir);
+    const state = store.getState();
+
+    const seededAudio = state.media.filter((m) => m.kind === 'audio');
+    assert.ok(seededAudio.length >= 3, 'Media Library should include at least 3 seeded playable audio tracks');
+
+    const defaultCfg = createDefaultMusicPlayerConfig(state.media);
+    assert.equal(defaultCfg.mode, 'playlist');
+    assert.ok(defaultCfg.tracks.length >= 3);
+
+    const postCfg = normalizeMusicPlayerConfig(
+      {
+        ...defaultCfg,
+        backgroundPresetId: 'amber-feather',
+        widthPx: 460,
+        resizable: true,
+        radio: {
+          enabled: true,
+          stationName: 'Verselio Icecast <script>alert(1)</script>',
+          streamUrl: 'https://icecast.example.org/stream.mp3',
+          fallbackHttpUrl: '',
+          protocol: 'icecast',
+          coverUrl: '',
+          genre: 'Ambient Radio',
+          bitrateLabel: '192 kbps · LIVE',
+          description: '24/7 Icecast ambient broadcast',
+        },
+      },
+      state.media
+    );
+
+    const pageCfg = normalizeMusicPlayerConfig(
+      {
+        ...defaultCfg,
+        mode: 'single',
+        backgroundPresetId: 'alpine-mist',
+        widthPx: 380,
+        radio: {
+          enabled: true,
+          stationName: 'Studio RTMP Feed',
+          streamUrl: 'rtmp://live.example.org/studio/main',
+          fallbackHttpUrl: 'https://cdn.example.org/studio/live.m3u8',
+          protocol: 'rtmp',
+          coverUrl: '',
+          genre: 'Live Talk',
+          bitrateLabel: 'RTMP + HLS',
+          description: 'Dual RTMP and browser HLS relay',
+        },
+      },
+      state.media
+    );
+
+    const targetPost = state.posts.find((p) => p.status === 'published')!;
+    const targetPage = state.pages.find((p) => p.status === 'published' && p.slug !== 'index' && !p.is404)!;
+    assert.ok(targetPost && targetPage);
+
+    targetPost.editorMode = 'blocks';
+    targetPost.blocks.push({ id: 'blk-mp-post', type: 'music_player', data: { musicPlayer: postCfg } });
+    targetPage.editorMode = 'blocks';
+    targetPage.blocks.push({ id: 'blk-mp-page', type: 'music_player', data: { musicPlayer: pageCfg } });
+
+    const outDir = path.join(tmpDir, 'out');
+    const built = await buildStaticSiteZip(state, outDir);
+    const postHtml = built.files[`posts/${targetPost.slug}.html`] || '';
+    const pageHtml = built.files[`${targetPage.slug}.html`] || '';
+    const css = built.files['assets/style.css'] || '';
+    const fx = built.files['assets/site-fx.js'] || '';
+
+    assert.ok(postHtml.includes('data-vsl-music-player="true"'));
+    assert.ok(postHtml.includes('data-mp-seek="-10"') && postHtml.includes('data-mp-seek="10"'));
+    assert.ok(postHtml.includes('data-mp-play="true"') && postHtml.includes('data-mp-prev="true"') && postHtml.includes('data-mp-next="true"'));
+    assert.ok(postHtml.includes('data-mp-shuffle="true"') && postHtml.includes('data-mp-loop="true"'));
+    assert.ok(postHtml.includes('data-mp-mute="true"') && postHtml.includes('data-mp-volume="true"'));
+    assert.ok(postHtml.includes('data-mp-cast="true"') && postHtml.includes('data-mp-toggle-radio="true"'));
+    assert.ok(postHtml.includes('data-mp-resize="true"'));
+    assert.ok(postHtml.includes('../assets/media/demo-audio.wav'));
+    assert.ok(!postHtml.includes('<script>alert(1)</script>'));
+    assert.ok(!/on(?:click|error|load)=/i.test(postHtml));
+
+    assert.ok(pageHtml.includes('data-vsl-music-player="true"'));
+    assert.ok(pageHtml.includes('data-mp-tone="light"'));
+    assert.ok(pageHtml.includes('assets/media/demo-audio.wav'));
+    assert.ok(pageHtml.includes('rtmp://live.example.org/studio/main'));
+
+    assert.ok(fs.existsSync(path.join(outDir, 'assets', 'media', 'demo-audio.wav')));
+    assert.ok(fs.existsSync(path.join(outDir, 'assets', 'media', 'demo-audio-2.wav')));
+    assert.ok(fs.existsSync(path.join(outDir, 'assets', 'media', 'demo-audio-3.wav')));
+
+    assert.ok(css.includes('.vsl-mp-shell') && css.includes('.vsl-mp-transport'));
+    assert.ok(fx.includes('data-vsl-music-player') && fx.includes('ResizeObserver'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('All 9 new blocks render safely in HTML5 with QR studio, 10 Asset Ticker designs, Layout Grid, and Resizable Frame', async () => {
+  const {
+    createDefaultCtaButton,
+    createDefaultHrSeparator,
+    createDefaultLayoutGrid,
+    createDefaultResizableBox,
+    createDefaultResponsiveEmbed,
+    createDefaultShareButtons,
+    createDefaultSocialEmbed,
+    isSafeHttpEmbedUrl,
+    sanitizeCustomHeadHtml,
+  } = await import('../src/utils/advancedBlocks');
+  const { createDefaultQrCodeConfig, renderQrCodeSvg } = await import('../src/utils/qrStudio');
+  const {
+    ASSET_TICKER_DESIGNS,
+    createDefaultAssetTickerConfig,
+    computeAthDrawdownPct,
+    computeMarketRegime,
+  } = await import('../src/utils/assetTicker');
+
+  // 10 distinct Bank & Crypto Asset Ticker designs
+  assert.equal(ASSET_TICKER_DESIGNS.length, 10, 'Must provide exactly 10 customizable Asset Ticker designs');
+  const tickerCfg = createDefaultAssetTickerConfig();
+  assert.ok(tickerCfg.assets.some((a) => a.category === 'crypto'), 'Must include crypto assets');
+  assert.ok(tickerCfg.assets.some((a) => a.category === 'bank-stablecoin'), 'Must include bank-issued stablecoins');
+  assert.ok(tickerCfg.assets.some((a) => a.category === 'bank-equity'), 'Must include traditional bank equities');
+  const drawdown = computeAthDrawdownPct(80, 100);
+  assert.equal(drawdown, -20);
+  assert.equal(computeMarketRegime(tickerCfg.assets[0].priceUsd, tickerCfg.assets[0].athUsd, tickerCfg.assets[0].change24hPct), 'bull');
+
+  // Real scannable QR SVG generation + auto-ECC upgrade when logo present
+  const qrWithLogo = {
+    ...createDefaultQrCodeConfig(),
+    payloadType: 'wifi' as const,
+    wifiSsid: 'VerselioStudio',
+    wifiPassword: 'secret-pass',
+    errorCorrection: 'L' as const,
+    logoUrl: '/assets/logo.png',
+    animation: 'scan-laser' as const,
+  };
+  const qrRes = renderQrCodeSvg(qrWithLogo);
+  assert.ok(qrRes.svg.startsWith('<svg') && qrRes.svg.includes('</svg>'));
+  assert.equal(qrRes.errorCorrection, 'H', 'QR with center logo must automatically upgrade ECC to H');
+  assert.ok(qrRes.payload.startsWith('WIFI:'));
+
+  // Embed URL SSRF / javascript: safety
+  assert.equal(isSafeHttpEmbedUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeHttpEmbedUrl('http://127.0.0.1:8080/secret'), false);
+  assert.equal(isSafeHttpEmbedUrl('https://www.youtube.com/embed/dQw4w9WgXcQ'), true);
+
+  // Custom <head> HTML sanitization
+  const headReport = sanitizeCustomHeadHtml(`
+    <meta name="author" content="Verselio" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite"}</script>
+    <script>alert('xss')</script>
+    <img src=x onerror=alert(1) />
+  `);
+  assert.ok(headReport.sanitized.includes('<meta name="author"'));
+  assert.ok(headReport.sanitized.includes('application/ld+json'));
+  assert.ok(!headReport.sanitized.includes("alert('xss')"));
+  assert.ok(!headReport.sanitized.includes('onerror'));
+  assert.ok(headReport.blockedLines.length >= 1);
+
+  // Render all 9 blocks + blockFrame
+  const html = renderBlocksToStaticHtml([
+    { id: 'b-hr', type: 'hr_separator', data: { hrSeparator: { ...createDefaultHrSeparator(), style: 'ornament', label: 'Section II' } } },
+    { id: 'b-emb', type: 'responsive_embed', data: { responsiveEmbed: { ...createDefaultResponsiveEmbed(), url: 'https://www.youtube.com/embed/dQw4w9WgXcQ', title: 'Demo Video' } } },
+    { id: 'b-soc', type: 'social_embed', data: { socialEmbed: { ...createDefaultSocialEmbed(), url: 'https://youtu.be/dQw4w9WgXcQ', platform: 'youtube' } } },
+    { id: 'b-cta', type: 'cta_button', data: { ctaButton: { ...createDefaultCtaButton(), label: 'Launch Studio', url: 'https://verselio.example', is3D: true, animation: 'shimmer' }, blockFrame: { enabled: true, widthPct: 80, maxWidthPx: 720, minHeightPx: 120, align: 'center', interactiveResize: true } } },
+    { id: 'b-shr', type: 'share_buttons', data: { shareButtons: createDefaultShareButtons() } },
+    { id: 'b-qr', type: 'qr_code', data: { qrCode: qrWithLogo } },
+    { id: 'b-grid', type: 'layout_grid', data: { layoutGrid: createDefaultLayoutGrid() } },
+    { id: 'b-rbox', type: 'resizable_box', data: { resizableBox: createDefaultResizableBox() } },
+    { id: 'b-at', type: 'asset_ticker', data: { assetTicker: { ...tickerCfg, design: 'bloomberg-terminal' } } },
+  ]);
+
+  assert.ok(html.includes('vsl-hr-ornament') && html.includes('Section II'));
+  assert.ok(html.includes('vsl-embed-frame') && html.includes('youtube.com/embed'));
+  assert.ok(html.includes('youtube-nocookie.com/embed/dQw4w9WgXcQ'));
+  assert.ok(html.includes('vsl-cta-btn') && html.includes('is-3d') && html.includes('vsl-block-frame'));
+  assert.ok(html.includes('data-vsl-share-bar="true"') && html.includes('data-vsl-share-copy="true"'));
+  assert.ok(html.includes('data-vsl-qr-card="true"') && html.includes('vsl-qr-scan-beam'));
+  assert.ok(html.includes('vsl-layout-grid') && html.includes('vsl-grid-col'));
+  assert.ok(html.includes('vsl-resizable-box') && html.includes('data-vsl-resize-handle="true"'));
+  assert.ok(html.includes('data-vsl-asset-ticker="true"') && html.includes('vsl-at-design-bloomberg-terminal') && html.includes('BULL'));
+});
+
+test('Pre-Export Tree-Shaking Optimizer strips disabled plugins/unused blocks and exports Scroll Progress, Custom Head HTML & Ticker Auto-Hide', async () => {
+  const { analyzeExportFeatures } = await import('../src/utils/exportAnalyzer');
+  const { TICKER_PLUGIN_ID, TOP_TO_PAGE_PLUGIN_ID, POPUP_PLUGIN_ID } = await import('../src/utils/sitePlugins');
+  const { createDefaultAssetTickerConfig } = await import('../src/utils/assetTicker');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-treeshake-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const state = cms.getState();
+
+    // Heavy state: enable all plugins, scroll progress, custom head HTML, and add asset_ticker block
+    state.siteSettings.scrollProgressEnabled = true;
+    state.siteSettings.scrollProgressPosition = 'bottom';
+    state.siteSettings.scrollProgressShowPercent = true;
+    state.siteSettings.customHeadHtml = '<meta name="x-verselio-test" content="ok" /><script>alert(9)</script>';
+    for (const plg of state.plugins) {
+      plg.enabled = true;
+      if (plg.id === TICKER_PLUGIN_ID) {
+        plg.config = {
+          ...(plg.config || {}),
+          autoHideEnabled: true,
+          autoHideAfterSec: 12,
+          autoHideOnScroll: true,
+          allowDismiss: true,
+        };
+      }
+    }
+    const pubPost = state.posts.find((p) => p.status === 'published')!;
+    pubPost.editorMode = 'blocks';
+    pubPost.blocks.push({
+      id: 'blk-at-ts',
+      type: 'asset_ticker',
+      data: { assetTicker: createDefaultAssetTickerConfig() },
+    });
+
+    const fullAudit = analyzeExportFeatures(state);
+    assert.equal(fullAudit.hasTickerPlugin, true);
+    assert.equal(fullAudit.hasAssetTicker, true);
+    assert.equal(fullAudit.hasScrollProgressBar, true);
+
+    const fullBuild = await buildStaticSiteZip(state);
+    const fullIndex = fullBuild.files['index.html'] || '';
+    const fullCss = fullBuild.files['assets/style.css'] || '';
+    const fullJs = fullBuild.files['assets/site-fx.js'] || '';
+
+    assert.ok(fullIndex.includes('name="x-verselio-test"'), 'Safe custom head meta must be injected');
+    assert.ok(!fullIndex.includes('alert(9)'), 'Unsafe script inside customHeadHtml must be stripped');
+    assert.ok(fullIndex.includes('vsl-scroll-progress is-bottom') && fullIndex.includes('vsl-scroll-pct'));
+    assert.ok(fullIndex.includes('data-autohide-sec="12"') && fullIndex.includes('data-autohide-scroll="true"') && fullIndex.includes('data-vsl-ticker-close="true"'));
+    assert.ok(fullCss.includes('.vsl-asset-ticker') && fullJs.includes('data-vsl-asset-ticker'));
+
+    // Lean state: disable all plugins, scroll progress, and remove asset_ticker
+    state.siteSettings.scrollProgressEnabled = false;
+    for (const t of state.themes) {
+      if (t.scrollEffects) t.scrollEffects.progressBar = false;
+    }
+    for (const plg of state.plugins) {
+      if ([TICKER_PLUGIN_ID, TOP_TO_PAGE_PLUGIN_ID, POPUP_PLUGIN_ID].includes(plg.id)) {
+        plg.enabled = false;
+      }
+    }
+    pubPost.blocks = pubPost.blocks.filter((b) => b.type !== 'asset_ticker');
+
+    const leanAudit = analyzeExportFeatures(state);
+    assert.equal(leanAudit.hasTickerPlugin, false);
+    assert.equal(leanAudit.hasPopupPlugin, false);
+    assert.equal(leanAudit.hasTopToPagePlugin, false);
+    assert.equal(leanAudit.hasAssetTicker, false);
+    assert.ok(leanAudit.estimatedSavedBytes > 0);
+
+    const leanBuild = await buildStaticSiteZip(state);
+    const leanCss = leanBuild.files['assets/style.css'] || '';
+    const leanJs = leanBuild.files['assets/site-fx.js'] || '';
+
+    assert.ok(!leanCss.includes('.vsl-asset-ticker'), 'Unused asset_ticker CSS must be stripped');
+    assert.ok(!leanJs.includes('data-vsl-asset-ticker'), 'Unused asset_ticker JS must be stripped');
+    assert.ok(!leanJs.includes('data-vsl-ticker'), 'Disabled Ticker plugin JS must be stripped');
+    assert.ok(!leanJs.includes('data-vsl-top-page'), 'Disabled Top-to-Page plugin JS must be stripped');
+    assert.ok(leanCss.length < fullCss.length, 'Lean CSS bundle must be smaller than full CSS bundle');
+    assert.ok(leanJs.length < fullJs.length, 'Lean JS bundle must be smaller than full JS bundle');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PDF 1.4 Invoice generator and Digital Product Checkout produce valid PDF bytes and instant download links', async () => {
+  const { generateInvoicePdfBytes, formatInvoiceNumber } = await import('../src/utils/invoicePdf');
+  const sampleOrder = {
+    id: 'VSL-9001',
+    createdAt: '2026-12-14T10:00:00.000Z',
+    customerName: 'Claire Laurent',
+    customerEmail: 'claire@studio.example',
+    customerPhone: '+33 1 42 68 53 00',
+    customerCompany: 'Atelier Nord SAS',
+    customerVat: 'FR12345678901',
+    shippingAddress: '42 Rue de Rivoli, 75001 Paris, France',
+    items: [
+      {
+        productId: 'prod-pqc-handbook',
+        title: 'Post-Quantum Static Web Handbook',
+        size: 'Digital PDF',
+        option: 'Signed',
+        quantity: 1,
+        unitPrice: 28,
+        isDigital: true,
+      },
+    ],
+    subtotal: 28,
+    discount: 0,
+    total: 28,
+    currency: 'USD',
+    gateway: 'Stripe',
+    paymentReference: 'PAY-STR-123456',
+    status: 'paid' as const,
+  };
+  const invoiceNumber = formatInvoiceNumber(sampleOrder);
+  const pdfBytes = generateInvoicePdfBytes(
+    { ...sampleOrder, invoiceNumber },
+    { siteName: 'Verselio Studio' }
+  );
+
+  const pdfStr = Buffer.from(pdfBytes).toString('latin1');
+  assert.ok(pdfStr.startsWith('%PDF-1.4\n'), 'Invoice must begin with valid PDF 1.4 header');
+  assert.ok(pdfStr.includes('%%EOF'), 'Invoice must terminate with %%EOF marker');
+  assert.ok(pdfStr.includes('Claire Laurent') && pdfStr.includes('Atelier Nord SAS') && pdfStr.includes('FR12345678901'));
+  assert.ok(pdfStr.includes('Post-Quantum Static Web Handbook'));
+
+  // Verify digital checkout via API returns invoiceNumber + digitalDownloads & serves PDF invoice
+  const { startVerselioServer } = await import('./verselioServer');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-digital-checkout-'));
+  let srv: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+  try {
+    srv = await startVerselioServer({
+      dataDir: tmpDir,
+      port: 0,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      isDesktopApp: true,
+    });
+    const base = srv.url;
+    const checkoutRes = await fetch(`${base}/api/store/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ productId: 'prod-pqc-handbook', size: 'DRM-Free PDF + EPUB', option: 'Instant Download', quantity: 1 }],
+        customerName: 'Claire Laurent',
+        customerEmail: 'claire@studio.example',
+        customerPhone: '+33 1 42 68 53 00',
+        customerCompany: 'Atelier Nord SAS',
+        customerVat: 'FR12345678901',
+        shippingAddress: '42 Rue de Rivoli, 75001 Paris, France',
+        gatewayId: 'stripe',
+        paymentMethodDetail: 'Visa •••• 4242',
+      }),
+    });
+    assert.equal(checkoutRes.status, 201);
+    const data = (await checkoutRes.json()) as {
+      order: { id: string; invoiceNumber: string; paymentReference: string; digitalDownloads?: Array<{ downloadUrl: string; title: string }> };
+    };
+    assert.ok(data.order.invoiceNumber.startsWith('INV-'));
+    assert.ok(Array.isArray(data.order.digitalDownloads) && data.order.digitalDownloads.length === 1);
+
+    // Download invoice PDF using paymentReference authorization
+    const invRes = await fetch(
+      `${base}/api/store/orders/${encodeURIComponent(data.order.id)}/invoice.pdf?ref=${encodeURIComponent(data.order.paymentReference)}`
+    );
+    assert.equal(invRes.status, 200);
+    assert.ok((invRes.headers.get('content-type') || '').includes('application/pdf'));
+    const invBuf = Buffer.from(await invRes.arrayBuffer()).toString('latin1');
+    assert.ok(invBuf.startsWith('%PDF-1.4') && invBuf.includes('Atelier Nord SAS'));
+
+    // Download digital item using verified download link
+    const dlRes = await fetch(`${base}${data.order.digitalDownloads![0].downloadUrl}`);
+    assert.equal(dlRes.status, 200);
+    const dlText = await dlRes.text();
+    assert.ok(dlText.length > 40, 'Digital download should return non-empty file payload');
+  } finally {
+    if (srv) await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Asset Ticker supports Ticker/ISO-10383 MIC lookup, curated groups, and all 7 historical chart periods (24H..MAX)', async () => {
+  const {
+    ASSET_HISTORY_PERIODS,
+    ASSET_INSTRUMENT_CATALOG,
+    ASSET_TICKER_GROUPS,
+    createDefaultAssetTickerConfig,
+    getAssetHistorySeries,
+    renderAssetHistoryChartSvg,
+    searchInstrumentCatalog,
+  } = await import('../src/utils/assetTicker');
+
+  assert.deepEqual([...ASSET_HISTORY_PERIODS], ['24H', '7D', '1M', '3M', 'YTD', '1Y', 'MAX']);
+  assert.ok(ASSET_INSTRUMENT_CATALOG.length >= 20, 'Catalog should include global crypto, stablecoin, and bank equity instruments');
+  assert.ok(ASSET_TICKER_GROUPS.length >= 5, 'Should offer curated multi-asset groups');
+
+  const nyseHits = searchInstrumentCatalog('XNYS');
+  assert.ok(nyseHits.length >= 3 && nyseHits.every((x) => x.mic === 'XNYS'), 'MIC search for XNYS must match NYSE banks');
+  const parisHits = searchInstrumentCatalog('XPAR');
+  assert.ok(parisHits.some((x) => x.symbol === 'BNP.PA'), 'MIC search for XPAR must find BNP Paribas');
+  const btcHits = searchInstrumentCatalog('BTC');
+  assert.ok(btcHits.some((x) => x.symbol === 'BTC' && x.mic === 'XCRY'));
+
+  const cfg = createDefaultAssetTickerConfig();
+  for (const period of ASSET_HISTORY_PERIODS) {
+    const series = getAssetHistorySeries(cfg.assets[0], period);
+    assert.ok(series.values.length >= 8, `Period ${period} must produce chart points`);
+    assert.ok(series.high >= series.low, `Period ${period} high must be >= low`);
+    const svg = renderAssetHistoryChartSvg(cfg.assets[0], period, '#2563eb', false);
+    assert.ok(svg.includes('<svg') && svg.includes('<polyline'), `Period ${period} must render valid SVG graph`);
+  }
+
+  const html = renderBlocksToStaticHtml([
+    {
+      id: 'blk-at-hist',
+      type: 'asset_ticker',
+      data: { assetTicker: { ...cfg, showHistoricalChart: true, defaultPeriod: '1Y' } },
+    },
+  ]);
+  assert.ok(html.includes('vsl-at-mic'), 'Rendered ticker must show ISO 10383 MIC badge');
+  assert.ok(html.includes('data-at-chart-box="true"'), 'Rendered ticker must include historical chart container');
+  assert.ok(html.includes('vsl-at-history-data'), 'Rendered ticker must embed historical period series JSON');
+  for (const period of ASSET_HISTORY_PERIODS) {
+    assert.ok(html.includes(`data-at-period="${period}"`), `Rendered ticker must include ${period} selector button`);
+  }
+});
+
+test('CTA Button 24-icon set and Share Buttons transparent pill SVG logos render cleanly with custom opacity', async () => {
+  const { CTA_ICON_OPTIONS, SHARE_NETWORK_SVGS, createDefaultCtaButton, createDefaultShareButtons } = await import(
+    '../src/utils/advancedBlocks'
+  );
+  assert.ok(CTA_ICON_OPTIONS.length >= 20, 'CTA button must offer a rich curated icon set');
+  assert.ok(Object.keys(SHARE_NETWORK_SVGS).length >= 10, 'Every share network must have an inline SVG logo');
+
+  const html = renderBlocksToStaticHtml([
+    {
+      id: 'blk-cta-icon',
+      type: 'cta_button',
+      data: {
+        ctaButton: {
+          ...createDefaultCtaButton(),
+          label: 'Launch Studio',
+          icon: 'rocket',
+          iconPosition: 'left',
+        },
+      },
+    },
+    {
+      id: 'blk-share-pill',
+      type: 'share_buttons',
+      data: {
+        shareButtons: {
+          ...createDefaultShareButtons(),
+          transparentPillLogo: true,
+          pillOpacityPct: 24,
+        },
+      },
+    },
+  ]);
+
+  assert.ok(html.includes('vsl-cta-icon') && html.includes('<svg'), 'CTA button must render SVG icon');
+  assert.ok(html.indexOf('vsl-cta-icon') < html.indexOf('Launch Studio'), 'Left icon position must precede label');
+  assert.ok(html.includes('is-transparent-pill'), 'Share buttons must render transparent pills');
+  assert.ok(html.includes('--vsl-share-pill-alpha:0.24'), 'Share buttons must apply configured pill opacity');
+  assert.ok(html.includes('vsl-share-logo') && html.includes('<svg'), 'Share buttons must embed crisp SVG network logos');
+});
+
+test('Flickity Slider, Infinite Scroll (with paywall custom/default picture), Tabs (hide/show), and Packery Draggable Masonry export cleanly and tree-shake accurately', async () => {
+  const {
+    DEFAULT_PAYWALL_ILLUSTRATION_DATA_URI,
+    createDefaultFlickitySlider,
+    createDefaultInfiniteScroll,
+    createDefaultPollBlock,
+    createDefaultTabsBlock,
+    POLL_DESIGNS,
+  } = await import('../src/utils/interactiveBlocks');
+  const { analyzeExportFeatures } = await import('../src/utils/exportAnalyzer');
+
+  assert.equal(POLL_DESIGNS.length, 10, 'Poll block must include 10 customizable designs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-new-blocks-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const baseState = cms.getState();
+
+    // Baseline seed site does NOT use the 5 new modules -> tree-shaker must omit all 5
+    const baselineManifest = analyzeExportFeatures(baseState);
+    assert.equal(baselineManifest.hasFlickitySlider, false);
+    assert.equal(baselineManifest.hasInfiniteScroll, false);
+    assert.equal(baselineManifest.hasTabsBlock, false);
+    assert.equal(baselineManifest.hasPackeryMasonry, false);
+    assert.equal(baselineManifest.hasPollBlock, false);
+
+    // Add a published showcase page containing all new blocks
+    cms.updateState((s) => {
+      s.pages.push({
+        id: 'page-interactive-showcase',
+        type: 'page',
+        title: 'Interactive Blocks Showcase',
+        slug: 'interactive-showcase',
+        monthFolder: '2026-12',
+        status: 'published',
+        excerpt: 'Showcase of Flickity, Infinite Scroll, Tabs, Packery Masonry, and Polls.',
+        editorMode: 'blocks',
+        contentMarkdown: '',
+        contentHtml: '',
+        blocks: [
+          {
+            id: 'blk-flk',
+            type: 'flickity_slider',
+            data: {
+              flickitySlider: {
+                ...createDefaultFlickitySlider(s.media),
+                title: 'Studio Carousel',
+                selectorStyle: 'bars',
+                selectorPosition: 'bottom-inside',
+                parallax: true,
+                groupCells: 2,
+                autoPlayMs: 3200,
+              },
+            },
+          },
+          {
+            id: 'blk-inf',
+            type: 'infinite_scroll',
+            data: {
+              infiniteScroll: {
+                ...createDefaultInfiniteScroll(),
+                postsPerBatch: 1,
+                paywallHeading: 'Subscriber Deep Dive Required',
+              },
+            },
+          },
+          {
+            id: 'blk-tabs',
+            type: 'tabs',
+            data: {
+              tabsBlock: {
+                ...createDefaultTabsBlock(),
+                heading: 'Specification Tabs',
+                layout: 'pills',
+                visibilityMode: 'hidden-until-selected',
+              },
+            },
+          },
+          {
+            id: 'blk-packery',
+            type: 'grid_mosaic',
+            data: {
+              mosaicColumns: 3,
+              mosaicGapPx: 12,
+              mosaicRowHeightPx: 160,
+              mosaicDraggableMasonry: true,
+              mosaicAllowVisitorDrag: true,
+              mosaicStampFirst: true,
+              mosaicTiles: [
+                { id: 't1', url: s.media[0].url, alt: 'Tile 1', caption: 'Pinned First', colSpan: 2, rowSpan: 1 },
+                { id: 't2', url: s.media[1].url, alt: 'Tile 2', caption: 'Tile Two', colSpan: 1, rowSpan: 1 },
+                { id: 't3', url: s.media[2].url, alt: 'Tile 3', caption: 'Tile Three', colSpan: 1, rowSpan: 1 },
+              ],
+            },
+          },
+          {
+            id: 'blk-poll',
+            type: 'poll',
+            data: {
+              pollBlock: {
+                ...createDefaultPollBlock('poll-showcase-1'),
+                design: 'midnight-glass',
+                icon: 'trophy',
+              },
+            },
+          },
+        ],
+        heroImage: '',
+        categoryIds: [],
+        tags: [],
+        authorId: s.authors[0].id,
+        blueprintId: 'bp-standard-page',
+        customFields: {},
+        seo: { metaTitle: 'Showcase', metaDescription: '', canonicalUrl: '', noIndex: false, ogImage: '', focusKeyword: '' },
+        workflow: { preCommitRewriteRule: 'none', revalidateOnPublish: true, notifyWebhookUrl: '' },
+        revisions: [],
+        revisionCounter: 1,
+        parentId: null,
+        order: 99,
+        template: 'default',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        views: 0,
+      });
+    });
+
+    const enrichedState = cms.getState();
+    const manifest = analyzeExportFeatures(enrichedState);
+    assert.equal(manifest.hasFlickitySlider, true);
+    assert.equal(manifest.hasInfiniteScroll, true);
+    assert.equal(manifest.hasTabsBlock, true);
+    assert.equal(manifest.hasPackeryMasonry, true);
+    assert.equal(manifest.hasPollBlock, true);
+
+    const { zipBuffer } = await buildStaticSiteZip(enrichedState);
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const pageHtml = (await zip.file('interactive-showcase.html')?.async('string')) || '';
+    const styleCss = (await zip.file('assets/style.css')?.async('string')) || '';
+    const runtimeJs = (await zip.file('assets/site-fx.js')?.async('string')) || '';
+
+    assert.ok(pageHtml.includes('data-vsl-flickity="true"') && pageHtml.includes('is-style-bars') && pageHtml.includes('has-parallax'));
+    assert.ok(pageHtml.includes('data-vsl-infinite-scroll="true"') && pageHtml.includes('Subscriber Deep Dive Required'));
+    // Seed state has post-pq-flatfile with paywall.enabled=true -> payload must embed paywall image & paywalled=true
+    assert.ok(pageHtml.includes('"paywalled":true') && pageHtml.includes(DEFAULT_PAYWALL_ILLUSTRATION_DATA_URI.slice(0, 48)));
+    assert.ok(pageHtml.includes('data-vsl-tabs="true"') && pageHtml.includes('data-tabs-mode="hidden-until-selected"'));
+    assert.ok(pageHtml.includes('data-vsl-packery="true"') && pageHtml.includes('data-packery-stamp="true"'));
+    assert.ok(pageHtml.includes('data-vsl-poll="true"') && pageHtml.includes('vsl-poll-design-midnight-glass'));
+    assert.ok(styleCss.includes('vsl-tree-shaken:v4') && styleCss.includes('.vsl-flickity') && styleCss.includes('.vsl-poll-design-split-visual'));
+    assert.ok(runtimeJs.includes('vsl-tree-shaken:v4') && runtimeJs.includes('data-vsl-flickity') && runtimeJs.includes('/api/polls/'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Interactive Poll API enforces one unique vote per IP, persists in encrypted vault, and never leaks voter IPs or hashes', async () => {
+  const { startVerselioServer } = await import('./verselioServer');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-poll-ip-'));
+  let srv: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+  try {
+    srv = await startVerselioServer({
+      dataDir: tmpDir,
+      port: 0,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      isDesktopApp: true,
+    });
+    const base = srv.url;
+    const pollId = 'poll-editorial-test';
+    const options = [
+      { id: 'opt-a', label: 'Timber & Passive Solar' },
+      { id: 'opt-b', label: 'Post-Quantum Static Publishing' },
+    ];
+
+    // Initial check for IP 1: hasVoted must be false
+    const st1 = await fetch(`${base}/api/polls/${pollId}`, {
+      headers: { 'x-forwarded-for': '203.0.113.10' },
+    });
+    assert.equal(st1.status, 200);
+    const st1Json = (await st1.json()) as Record<string, unknown>;
+    assert.equal(st1Json.hasVoted, false);
+    assert.equal('voterIpHashes' in st1Json, false, 'Public status must never expose IP hashes');
+
+    // First vote from IP 1 succeeds
+    const v1 = await fetch(`${base}/api/polls/${pollId}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.10' },
+      body: JSON.stringify({ optionId: 'opt-b', question: 'Next monograph?', options }),
+    });
+    assert.equal(v1.status, 200);
+    const v1Json = (await v1.json()) as { accepted: boolean; counts: Record<string, number>; totalVotes: number };
+    assert.equal(v1Json.accepted, true);
+    assert.equal(v1Json.counts['opt-b'], 1);
+    assert.equal(v1Json.totalVotes, 1);
+
+    // Duplicate vote from same IP 1 is blocked with 409 Conflict
+    const v1Dup = await fetch(`${base}/api/polls/${pollId}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.10' },
+      body: JSON.stringify({ optionId: 'opt-a', question: 'Next monograph?', options }),
+    });
+    assert.equal(v1Dup.status, 409);
+    const v1DupJson = (await v1Dup.json()) as { alreadyVoted: boolean; counts: Record<string, number>; totalVotes: number };
+    assert.equal(v1DupJson.alreadyVoted, true);
+    assert.equal(v1DupJson.totalVotes, 1, 'Duplicate IP vote must not increment tallies');
+
+    // Distinct IP 2 can vote freely
+    const v2 = await fetch(`${base}/api/polls/${pollId}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.42' },
+      body: JSON.stringify({ optionId: 'opt-a', question: 'Next monograph?', options }),
+    });
+    assert.equal(v2.status, 200);
+    const v2Json = (await v2.json()) as { accepted: boolean; counts: Record<string, number>; totalVotes: number };
+    assert.equal(v2Json.accepted, true);
+    assert.equal(v2Json.counts['opt-a'], 1);
+    assert.equal(v2Json.counts['opt-b'], 1);
+    assert.equal(v2Json.totalVotes, 2);
+
+    // Confirm IP 1 sees hasVoted: true on subsequent GET
+    const st1After = await fetch(`${base}/api/polls/${pollId}`, {
+      headers: { 'x-forwarded-for': '203.0.113.10' },
+    });
+    const st1AfterJson = (await st1After.json()) as { hasVoted: boolean; totalVotes: number };
+    assert.equal(st1AfterJson.hasVoted, true);
+    assert.equal(st1AfterJson.totalVotes, 2);
+  } finally {
+    if (srv) await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Asset Ticker historical chart includes pointLabels, XSS-safe SVG attributes, and exported floating hover tooltip runtime', async () => {
+  const { getAssetHistorySeries, renderAssetHistoryChartSvg, normalizeAssetTickerConfig } = await import(
+    '../src/utils/assetTicker'
+  );
+  const btc = normalizeAssetTickerConfig({}).assets[0];
+  const series = getAssetHistorySeries(btc, '7D');
+  assert.equal(series.values.length, series.pointLabels.length);
+  assert.ok(series.pointLabels.length >= 12);
+
+  const svg = renderAssetHistoryChartSvg(
+    { ...btc, symbol: '<script>x</script>' },
+    '7D',
+    '" onmouseover="alert(1)',
+    true
+  );
+  assert.ok(!svg.includes('onmouseover="alert(1)"'), 'Unsafe accent color must be sanitized');
+  assert.ok(!svg.includes('<script>'), 'Symbol must be XML/HTML escaped');
+  assert.ok(svg.includes('<svg') && svg.includes('<polyline'));
+
+  const html = renderBlocksToStaticHtml([
+    {
+      id: 'blk-at-tip',
+      type: 'asset_ticker',
+      data: {
+        assetTicker: normalizeAssetTickerConfig({
+          design: 'bloomberg-terminal',
+          assets: [btc],
+          showHistoricalChart: true,
+          defaultPeriod: '1M',
+        }),
+      },
+    },
+  ]);
+  assert.ok(html.includes('vsl-at-chart-tip'), 'Exported Asset Ticker must include CoinGecko-style floating tooltip box');
+  assert.ok(html.includes('pointLabels'), 'Exported Asset Ticker payload must include pointLabels for hover readout');
+});
+
+test('Stock Ticker 10 themes, CTA Rainbow/Ripple, Pixel Image tiles, and export tree-shaking emit 0 bytes when unused', async () => {
+  const { STOCK_TICKER_THEMES, normalizeStockTickerConfig } = await import('../src/utils/stockTicker');
+  const { computePixelImageTiles, normalizeCtaButton, normalizePixelImageConfig } = await import(
+    '../src/utils/advancedBlocks'
+  );
+  const { analyzeExportFeatures } = await import('../src/utils/exportAnalyzer');
+
+  assert.equal(STOCK_TICKER_THEMES.length, 10, 'Stock Ticker must provide 10 customizable themes');
+  const stCfg = normalizeStockTickerConfig({ theme: 'bloomberg-amber', speedSec: 20 });
+  assert.equal(stCfg.theme, 'bloomberg-amber');
+  assert.ok(stCfg.assets.length >= 4);
+
+  const cta = normalizeCtaButton({
+    label: 'Launch Studio',
+    url: 'https://verselio.example',
+    rainbowEffect: true,
+    rippleEffect: true,
+    rippleColor: '#00ffaa',
+  });
+  assert.equal(cta.rainbowEffect, true);
+  assert.equal(cta.rippleEffect, true);
+  assert.equal(cta.rippleColor, '#00ffaa');
+
+  const pixCfg = normalizePixelImageConfig({ enabled: true, gridPreset: '6x4', maxDelayMs: 800 });
+  const tiles = computePixelImageTiles(pixCfg, 'test-seed');
+  assert.equal(tiles.length, 24);
+  assert.ok(tiles.every((t) => t.clipPath.startsWith('polygon(') && t.delayMs >= 0 && t.delayMs <= 800));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-tree-v4-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const baseState = cms.getState();
+
+    // Baseline export without Stock Ticker, Pixel Image, or CTA Ripple -> 0 bytes emitted for those modules
+    const baseManifest = analyzeExportFeatures(baseState);
+    assert.equal(baseManifest.hasStockTicker, false);
+    assert.equal(baseManifest.hasPixelImage, false);
+    assert.equal(baseManifest.hasCtaRipple, false);
+    const baseZip = await JSZip.loadAsync((await buildStaticSiteZip(baseState)).zipBuffer);
+    const baseCss = (await baseZip.file('assets/style.css')?.async('string')) || '';
+    const baseJs = (await baseZip.file('assets/site-fx.js')?.async('string')) || '';
+    assert.ok(!baseCss.includes('.vsl-st-track'), 'Stock Ticker CSS must be tree-shaken out when unused');
+    assert.ok(!baseCss.includes('.vsl-pixel-img'), 'Pixel Image CSS must be tree-shaken out when unused');
+    assert.ok(!baseJs.includes('data-vsl-ripple'), 'CTA Ripple JS must be tree-shaken out when unused');
+
+    // Enriched export with Stock Ticker, Rainbow+Ripple CTA, and Pixel Image -> all included cleanly
+    const richState = cms.updateState((s) => {
+      s.pages.push({
+        ...s.pages[0],
+        id: 'pg-modern-v4',
+        title: 'Modern Blocks V4',
+        slug: 'modern-blocks-v4',
+        status: 'published',
+        updatedAt: new Date().toISOString(),
+        excerpt: 'Showcase of Stock Ticker, Rainbow Ripple CTA, and Pixel Image',
+        blocks: [
+          {
+            id: 'blk-st-1',
+            type: 'stock_ticker',
+            data: {
+              stockTicker: normalizeStockTickerConfig({ theme: 'wall-street-led', speedSec: 22 }),
+            },
+          },
+          {
+            id: 'blk-cta-1',
+            type: 'cta_button',
+            data: {
+              ctaButton: normalizeCtaButton({
+                label: 'Explore Rainbow Ripple',
+                url: 'https://verselio.example',
+                rainbowEffect: true,
+                rippleEffect: true,
+                rippleColor: '#38bdf8',
+              }),
+            },
+          },
+          {
+            id: 'blk-img-1',
+            type: 'image',
+            data: {
+              url: '/src/assets/images/hero_architecture_studio_1796979379396.jpg',
+              alt: 'Architecture Studio',
+              pixelAnimation: {
+                enabled: true,
+                gridPreset: '6x4',
+                grayscaleAnimation: true,
+                maxDelayMs: 600,
+                colorRevealMs: 1100,
+                triggerOnScroll: true,
+              },
+            },
+          },
+        ],
+      });
+    });
+
+    const richManifest = analyzeExportFeatures(richState);
+    assert.equal(richManifest.hasStockTicker, true);
+    assert.equal(richManifest.hasPixelImage, true);
+    assert.equal(richManifest.hasCtaRipple, true);
+    const richZip = await JSZip.loadAsync((await buildStaticSiteZip(richState)).zipBuffer);
+    const pageHtml = (await richZip.file('modern-blocks-v4.html')?.async('string')) || '';
+    const richCss = (await richZip.file('assets/style.css')?.async('string')) || '';
+    const richJs = (await richZip.file('assets/site-fx.js')?.async('string')) || '';
+    assert.ok(pageHtml.includes('data-vsl-stock-ticker="true"') && pageHtml.includes('vsl-st-theme-wall-street-led'));
+    assert.ok(pageHtml.includes('is-rainbow') && pageHtml.includes('data-vsl-ripple="true"'));
+    assert.ok(pageHtml.includes('data-vsl-pixel-img="true"') && pageHtml.includes('vsl-pixel-tile'));
+    assert.ok(richCss.includes('.vsl-st-track') && richCss.includes('.vsl-pixel-img-wrap') && richCss.includes('.vsl-cta-btn.is-rainbow'));
+    assert.ok(richJs.includes('data-vsl-ripple') && richJs.includes('data-vsl-pixel-img'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Detailed per-country World Map uses 1:50m Natural Earth vector detail, capital/major cities, neighbor labels, and metric scale bar', async () => {
+  const { getCompiledScopedAtlas } = await import('../src/utils/worldMapAtlas');
+  const { renderWorldMapChartSvg } = await import('../src/utils/advancedCharts');
+
+  const worldAtlas = getCompiledScopedAtlas({ scope: 'world', projectionId: 'natural-earth' });
+  const frAtlas = getCompiledScopedAtlas({ scope: 'country', countryCode: 'FR', projectionId: 'natural-earth' });
+
+  assert.equal(worldAtlas.atlasScale, '110m', 'Full-world overview keeps fast 1:110m geometry');
+  assert.equal(frAtlas.atlasScale, '50m', 'Country focus uses high-detail 1:50m geometry');
+
+  const fr110 = worldAtlas.byCode.get('FR');
+  const fr50 = frAtlas.byCode.get('FR');
+  assert.ok(fr110 && fr50);
+  assert.ok(
+    fr50.path.length > fr110.path.length * 1.4,
+    `Expected 1:50m FR coastline (${fr50.path.length} chars) to have significantly higher detail than 1:110m (${fr110.path.length} chars)`
+  );
+  assert.ok(frAtlas.cities.some((c) => c.name === 'Paris' && c.isCapital), 'France map must include Paris capital marker');
+  assert.ok(frAtlas.cities.length >= 4, 'France map should project major cities');
+  assert.ok(frAtlas.neighborLabels.length >= 2, 'France map should include muted neighbor labels');
+  assert.ok(frAtlas.scaleBar && frAtlas.scaleBar.km >= 50 && frAtlas.scaleBar.widthPx >= 44, 'Country map must include metric scale bar');
+
+  const svg = renderWorldMapChartSvg({
+    chartType: 'worldmap',
+    title: 'France Regional Distribution',
+    labels: [],
+    datasets: [],
+    legendPosition: 'bottom',
+    showGrid: true,
+    smoothTension: 0.3,
+    heightPx: 420,
+    worldMapScope: 'country',
+    worldMapCountry: 'FR',
+    worldMapMode: 'both',
+    worldMapStyle: 'classic-atlas',
+    worldMapData: [{ id: 'fr-1', code: 'FR', name: 'France', value: 86 }],
+  });
+  assert.ok(svg.includes('data-atlas-scale="50m"'));
+  assert.ok(svg.includes('vsl-worldmap-cities') && svg.includes('Paris'));
+  assert.ok(svg.includes('vsl-worldmap-scalebar') && svg.includes('km'));
+  assert.ok(svg.includes('vsl-worldmap-neighbors'));
+});
+
+test('Shopify Checkout builds verified HTTPS cart permalinks, blocks malicious domains, and never leaks tokens in static exports', async () => {
+  const { buildShopifyCheckoutUrl } = await import('../src/utils/store');
+  const { sanitizeShopifyDomain } = await import('../src/utils/security');
+  const { startVerselioServer } = await import('./verselioServer');
+
+  assert.equal(sanitizeShopifyDomain('https://verselio-atelier.myshopify.com/'), 'verselio-atelier.myshopify.com');
+  assert.equal(sanitizeShopifyDomain('javascript:alert(1)'), '');
+  assert.equal(sanitizeShopifyDomain('127.0.0.1'), '');
+  assert.equal(sanitizeShopifyDomain('169.254.169.254'), '');
+
+  const url = buildShopifyCheckoutUrl({
+    storeDomain: 'verselio-atelier.myshopify.com',
+    items: [{ productId: 'p1', quantity: 2 }],
+    products: [
+      {
+        id: 'p1',
+        title: 'Monograph',
+        slug: 'monograph',
+        price: 50,
+        currency: 'USD',
+        image: '',
+        description: '',
+        sizes: [],
+        options: [],
+        stock: 10,
+        active: true,
+        shopifyVariantId: '44901234567890',
+      },
+    ],
+    couponCode: 'VERSELIO15',
+    customerEmail: 'buyer@example.com',
+    orderId: 'VSL-123',
+  });
+  assert.ok(url?.startsWith('https://verselio-atelier.myshopify.com/cart/44901234567890:2?'));
+  assert.ok(url?.includes('discount=VERSELIO15'));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-shopify-'));
+  let srv: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+  try {
+    const preStore = new FlatFileCmsStore(tmpDir);
+    const storeState = preStore.updateState((s) => {
+      s.paymentGateways.shopify = {
+        enabled: true,
+        storeDomain: 'verselio-atelier.myshopify.com',
+        checkoutMode: 'cart-permalink',
+        defaultVariantId: '44901234567890',
+        notePrefix: 'Verselio Store',
+        label: 'Shopify Checkout',
+      };
+      s.products[0].shopifyVariantId = '44901234567890';
+    });
+    preStore.savePaymentSecrets({ shopifyStorefrontToken: 'shpat_secret_never_export_1234567890' });
+
+    srv = await startVerselioServer({
+      dataDir: tmpDir,
+      port: 0,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      isDesktopApp: true,
+    });
+
+    const { zipBuffer } = await buildStaticSiteZip(storeState);
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const storeJson = (await zip.file('store-data.json')?.async('string')) || '';
+    assert.ok(storeJson.includes('verselio-atelier.myshopify.com'));
+    assert.ok(!storeJson.includes('shpat_secret'), 'Shopify token must NEVER leak into store-data.json');
+
+    const res = await fetch(`${srv.url}/api/store/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ productId: storeState.products[0].id, quantity: 1 }],
+        customerName: 'Claire Laurent',
+        customerEmail: 'claire@example.com',
+        shippingAddress: '42 Rue de Rivoli, Paris',
+        gatewayId: 'shopify',
+        source: 'public-store',
+      }),
+    });
+    assert.equal(res.status, 201);
+    const json = (await res.json()) as { ok: boolean; order: { id: string; paymentReference: string; shopifyCheckoutUrl?: string } };
+    assert.equal(json.ok, true);
+    assert.ok(json.order.shopifyCheckoutUrl?.startsWith('https://verselio-atelier.myshopify.com/cart/44901234567890:1?'));
+    // Verify 64-bit (16 hex chars) payment reference entropy + timing-safe invoice auth check
+    assert.match(json.order.paymentReference, /^PAY-SHO-[A-F0-9]{16}$/);
+
+    const badInv = await fetch(`${srv.url}/api/store/orders/${encodeURIComponent(json.order.id)}/invoice.pdf?ref=PAY-SHO-0000000000000000`);
+    assert.equal(badInv.status, 403, 'Wrong payment reference must be rejected with 403');
+    const okInv = await fetch(`${srv.url}/api/store/orders/${encodeURIComponent(json.order.id)}/invoice.pdf?ref=${encodeURIComponent(json.order.paymentReference)}`);
+    assert.equal(okInv.status, 200);
+  } finally {
+    if (srv) await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Security PoC: SSRF private/metadata URLs blocked, unsafe HTML upload rejected, SVG script stripped, and media headers hardened', async () => {
+  const { isSafeHttpEmbedUrl } = await import('../src/utils/advancedBlocks');
+  const { isPrivateOrReservedHost, sanitizeSvgMarkup } = await import('../src/utils/security');
+  const { startVerselioServer } = await import('./verselioServer');
+
+  // 1. SSRF / private IP & metadata endpoint blocking
+  assert.equal(isPrivateOrReservedHost('169.254.169.254'), true);
+  assert.equal(isPrivateOrReservedHost('127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedHost('10.0.0.5'), true);
+  assert.equal(isPrivateOrReservedHost('172.16.4.2'), true);
+  assert.equal(isPrivateOrReservedHost('192.168.1.1'), true);
+  assert.equal(isPrivateOrReservedHost('localhost'), true);
+  assert.equal(isPrivateOrReservedHost('[::1]'), true);
+  assert.equal(isPrivateOrReservedHost('[fe80::1]'), true);
+  assert.equal(isPrivateOrReservedHost('youtube.com'), false);
+  assert.equal(isSafeHttpEmbedUrl('http://169.254.169.254/latest/meta-data/'), false);
+  assert.equal(isSafeHttpEmbedUrl('http://127.0.0.1:3000/api/cms/state'), false);
+  assert.equal(isSafeHttpEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), true);
+
+  // 2. SVG sanitization strips scripts and inline event handlers
+  const dirtySvg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><a href="javascript:alert(3)"><circle cx="10" cy="10" r="8"/></a></svg>';
+  const cleanSvg = sanitizeSvgMarkup(dirtySvg);
+  assert.ok(!/<script/i.test(cleanSvg));
+  assert.ok(!/onload=/i.test(cleanSvg));
+  assert.ok(!/javascript:/i.test(cleanSvg));
+  assert.ok(cleanSvg.includes('<circle'));
+
+  // 3. Server upload validation rejects .html, sanitizes .svg, and serves media with nosniff + sandbox CSP
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-sec-poc-'));
+  let srv: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+  try {
+    const preStore = new FlatFileCmsStore(tmpDir);
+    assert.throws(
+      () => preStore.saveUploadedMedia('evil.html', Buffer.from('<script>alert(1)</script>').toString('base64')),
+      /Unsupported or unsafe file extension/
+    );
+    const savedSvg = preStore.saveUploadedMedia('badge.svg', Buffer.from(dirtySvg, 'utf8').toString('base64'));
+
+    srv = await startVerselioServer({
+      dataDir: tmpDir,
+      port: 0,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      isDesktopApp: true,
+    });
+    const mediaRes = await fetch(`${srv.url}${savedSvg.url}`);
+    assert.equal(mediaRes.status, 200);
+    assert.equal(mediaRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok((mediaRes.headers.get('content-security-policy') || '').includes('sandbox'));
+    const bodyText = await mediaRes.text();
+    assert.ok(!/<script/i.test(bodyText) && !/onload=/i.test(bodyText), 'Served SVG must have scripts and event handlers removed');
+  } finally {
+    if (srv) await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
+
+

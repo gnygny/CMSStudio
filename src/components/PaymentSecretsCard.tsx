@@ -10,8 +10,10 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
   const [status, setStatus] = useState<PaymentSecretsStatus | null>(null);
   const [stripeInput, setStripeInput] = useState('');
   const [paypalInput, setPaypalInput] = useState('');
+  const [shopifyInput, setShopifyInput] = useState('');
   const [showStripe, setShowStripe] = useState(false);
   const [showPaypal, setShowPaypal] = useState(false);
+  const [showShopify, setShowShopify] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -34,8 +36,8 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!stripeInput.trim() && !paypalInput.trim()) {
-      setError('Enter a Stripe secret key and/or PayPal client secret to update.');
+    if (!stripeInput.trim() && !paypalInput.trim() && !shopifyInput.trim()) {
+      setError('Enter a Stripe secret key, PayPal client secret, or Shopify Storefront token to update.');
       return;
     }
     setSaving(true);
@@ -43,10 +45,12 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
       const updated = await api.savePaymentSecrets({
         ...(stripeInput.trim() ? { stripeSecretKey: stripeInput.trim() } : {}),
         ...(paypalInput.trim() ? { paypalClientSecret: paypalInput.trim() } : {}),
+        ...(shopifyInput.trim() ? { shopifyStorefrontToken: shopifyInput.trim() } : {}),
       });
       setStatus(updated);
       setStripeInput('');
       setPaypalInput('');
+      setShopifyInput('');
       flash('Payment gateway secrets encrypted and saved in server vault.');
     } catch (err) {
       setError((err as Error).message || 'Could not save payment secrets.');
@@ -55,18 +59,24 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
     }
   };
 
-  const handleClear = async (which: 'stripe' | 'paypal') => {
+  const handleClear = async (which: 'stripe' | 'paypal' | 'shopify') => {
     setError(null);
     setSaving(true);
     try {
       const updated = await api.savePaymentSecrets(
-        which === 'stripe' ? { clearStripe: true } : { clearPaypal: true }
+        which === 'stripe'
+          ? { clearStripe: true }
+          : which === 'paypal'
+          ? { clearPaypal: true }
+          : { clearShopify: true }
       );
       setStatus(updated);
       flash(
         which === 'stripe'
           ? 'Removed stored Stripe secret key from vault.'
-          : 'Removed stored PayPal client secret from vault.'
+          : which === 'paypal'
+          ? 'Removed stored PayPal client secret from vault.'
+          : 'Removed stored Shopify Storefront token from vault.'
       );
     } catch (err) {
       setError((err as Error).message || 'Could not clear secret.');
@@ -228,6 +238,66 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
                 disabled={saving}
                 aria-label="Clear stored PayPal client secret"
                 onClick={() => handleClear('paypal')}
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Shopify Storefront Access Token */}
+        <div className="space-y-1.5 md:col-span-2">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="shopify-storefront-token"
+              className="text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              Shopify Storefront API Token (Optional)
+            </label>
+            <span
+              className={`text-[11px] font-mono ${
+                status?.shopifyConfigured
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-slate-400'
+              }`}
+            >
+              {status?.shopifyConfigured
+                ? `${sourceLabel(status.shopifySource)} · ${status.shopifyHint}`
+                : 'Not Configured (Cart Permalink works without token)'}
+            </span>
+          </div>
+          <div className="relative flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <input
+                id="shopify-storefront-token"
+                type={showShopify ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
+                value={shopifyInput}
+                onChange={(e) => setShopifyInput(e.target.value)}
+                placeholder={
+                  status?.shopifyConfigured
+                    ? 'Enter new Shopify Storefront token to replace'
+                    : 'shpat_... or Storefront private access token'
+                }
+                className="w-full px-3 py-2 pr-9 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                aria-label={showShopify ? 'Hide Shopify token' : 'Show Shopify token'}
+                onClick={() => setShowShopify((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                {showShopify ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+            {status?.shopifySource === 'vault' && (
+              <button
+                type="button"
+                disabled={saving}
+                aria-label="Clear stored Shopify token"
+                onClick={() => handleClear('shopify')}
                 className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />

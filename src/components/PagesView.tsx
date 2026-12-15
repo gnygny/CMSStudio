@@ -6,6 +6,7 @@ import {
   ArrowDown,
   CornerDownRight,
   CornerUpLeft,
+  Copy,
   Edit3,
   Trash2,
   FileWarning,
@@ -255,6 +256,30 @@ export const PagesView: React.FC<PagesViewProps> = ({ state, initialOpenId, onSt
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>Edit</span>
                   </button>
+                  {!page.is404 && (
+                    <button
+                      type="button"
+                      aria-label={`Duplicate ${page.title}`}
+                      title="Duplicate page as draft"
+                      onClick={async () => {
+                        const stamp = Date.now();
+                        const res = await api.createPage({
+                          ...page,
+                          id: `page-${stamp}`,
+                          title: `${page.title} (Copy)`,
+                          slug: `${page.slug}-copy-${String(stamp).slice(-4)}`,
+                          status: 'draft',
+                          revisions: [],
+                          revisionCounter: 1,
+                          order: state.pages.length,
+                        });
+                        onStateChange(res.state);
+                      }}
+                      className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   {!page.is404 && (
                     <button
                       type="button"

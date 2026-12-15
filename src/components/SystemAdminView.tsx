@@ -24,6 +24,7 @@ import {
   CONFIGURABLE_SITE_PLUGIN_IDS,
   SitePluginsConfigPanel,
 } from './SitePluginsConfigPanel';
+import { sanitizeCustomHeadHtml } from '../utils/advancedBlocks';
 import type {
   CmsStateBundle,
   PermissionKey,
@@ -987,6 +988,166 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Optional Reading Scroll Progress Bar */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Optional Scroll Progress Bar
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Displays a lightweight GPU-composited reading progress bar across exported pages and posts.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(siteDraft.scrollProgressEnabled)}
+                    onChange={(e) =>
+                      setSiteDraft((s) => ({ ...s, scrollProgressEnabled: e.target.checked }))
+                    }
+                    className="accent-blue-600"
+                  />
+                  <span>Enable Scroll Progress Bar</span>
+                </label>
+              </div>
+
+              {siteDraft.scrollProgressEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Position
+                    </label>
+                    <select
+                      value={siteDraft.scrollProgressPosition || 'top'}
+                      onChange={(e) =>
+                        setSiteDraft((s) => ({
+                          ...s,
+                          scrollProgressPosition: e.target.value as 'top' | 'bottom',
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      <option value="top">Top of Viewport</option>
+                      <option value="bottom">Bottom of Viewport</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Style
+                    </label>
+                    <select
+                      value={siteDraft.scrollProgressStyle || 'gradient'}
+                      onChange={(e) =>
+                        setSiteDraft((s) => ({
+                          ...s,
+                          scrollProgressStyle: e.target.value as 'solid' | 'gradient' | 'glow',
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      <option value="solid">Solid Color</option>
+                      <option value="gradient">Accent Gradient</option>
+                      <option value="glow">Soft Glow</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Height ({siteDraft.scrollProgressHeightPx || 3}px)
+                    </label>
+                    <input
+                      type="range"
+                      min={2}
+                      max={8}
+                      value={siteDraft.scrollProgressHeightPx || 3}
+                      onChange={(e) =>
+                        setSiteDraft((s) => ({
+                          ...s,
+                          scrollProgressHeightPx: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full mt-2 accent-blue-600"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Bar Color
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={siteDraft.scrollProgressColor || '#2563eb'}
+                        onChange={(e) =>
+                          setSiteDraft((s) => ({ ...s, scrollProgressColor: e.target.value }))
+                        }
+                        className="h-8 w-10 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                      />
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(siteDraft.scrollProgressShowPercent)}
+                          onChange={(e) =>
+                            setSiteDraft((s) => ({
+                              ...s,
+                              scrollProgressShowPercent: e.target.checked,
+                            }))
+                          }
+                        />
+                        <span>Show %</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Custom HTML Lines in <head> */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="custom-head-html-input"
+                    className="block text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    Custom HTML Lines in &lt;head&gt;
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    Inject custom &lt;meta&gt;, &lt;link&gt; (verification, favicon, preconnect, rel=&quot;me&quot;), JSON-LD structured data, or &lt;style&gt; rules into the exported site header. Executable scripts are automatically sanitized.
+                  </p>
+                </div>
+                {(() => {
+                  const preview = sanitizeCustomHeadHtml(siteDraft.customHeadHtml);
+                  return (
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {preview.acceptedCount} valid tag(s)
+                      {preview.blockedLines.length > 0 ? ` · ${preview.blockedLines.length} blocked` : ''}
+                    </span>
+                  );
+                })()}
+              </div>
+              <textarea
+                id="custom-head-html-input"
+                rows={4}
+                value={siteDraft.customHeadHtml || ''}
+                onChange={(e) =>
+                  setSiteDraft((s) => ({ ...s, customHeadHtml: e.target.value }))
+                }
+                placeholder={'<meta name="theme-color" content="#0f172a" />\n<link rel="me" href="https://mastodon.social/@verselio" />'}
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              {(() => {
+                const check = sanitizeCustomHeadHtml(siteDraft.customHeadHtml);
+                if (check.blockedLines.length === 0) return null;
+                return (
+                  <div className="p-2.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-[11px] text-amber-800 dark:text-amber-300 space-y-0.5">
+                    {check.blockedLines.map((msg, i) => (
+                      <div key={i}>{msg}</div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             <button

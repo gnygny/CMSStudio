@@ -297,3 +297,92 @@ export function sanitizeHtmlStrict(rawHtml: string): string {
 
   return html;
 }
+
+/**
+ * Returns true if a hostname or IP literal targets localhost, private LANs,
+ * link-local / cloud metadata services (169.254.169.254), CGNAT, or IPv6 ULA/loopback.
+ */
+export function isPrivateOrReservedHost(rawHost: string): boolean {
+  const host = String(rawHost || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1' ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    host.endsWith('.local') ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.internal') ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('169.254.') ||
+    host.startsWith('0.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    /^(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):/i.test(host) ||
+    /^::ffff:(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.)/i.test(host)
+  ) {
+    return true;
+  }
+  // Block single-integer / hex / octal IPv4 obfuscation (e.g., 2130706433 or 0x7f000001)
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strictly validates and normalizes a Shopify store domain (e.g. "verselio-editions.myshopify.com"
+ * or a public custom storefront domain). Rejects protocols other than https, credentials,
+ * paths, control characters, IP literals, and private/metadata hosts.
+ */
+export function sanitizeShopifyDomain(raw: unknown): string {
+  const trimmed = String(raw ?? '').trim().toLowerCase();
+  if (!trimmed || trimmed.length > 180) return '';
+  if (/[\u0000-\u001F\u007F\s@\\<>'"]/.test(trimmed)) return '';
+  if (/^(?:javascript|data|vbscript|file):/i.test(trimmed)) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password || parsed.port) return '';
+    const host = parsed.hostname.toLowerCase();
+    if (!host.includes('.') || host.startsWith('.') || host.endsWith('.')) return '';
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) {
+      return '';
+    }
+    // Reject raw IPv4 literals for Shopify storefronts
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return '';
+    if (isPrivateOrReservedHost(host)) return '';
+    return host;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Strips active script vectors from uploaded SVG files so they cannot execute
+ * JavaScript if opened directly.
+ */
+export function sanitizeSvgMarkup(rawSvg: string): string {
+  let svg = String(rawSvg || '');
+  for (let pass = 0; pass < 3; pass++) {
+    svg = svg
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/<(?:iframe|object|embed|applet|meta|base|link)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet)>/gi, '')
+      .replace(/<\/?(?:script|foreignObject|iframe|object|embed|applet|meta|base)\b[^>]*\/?>/gi, '');
+  }
+  svg = svg
+    .replace(/\s+on[a-z0-9:-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(?:href|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi, '');
+  return svg;
+}
+

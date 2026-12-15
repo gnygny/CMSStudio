@@ -9,10 +9,14 @@ import {
   Server,
   ShieldCheck,
   RefreshCw,
+  Zap,
+  CheckCircle2,
+  MinusCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, EpubExportOptions, JsonExportOptions } from '../types/cms';
 import { sanitizeJsonFilename } from '../utils/jsonExport';
+import { analyzeExportFeatures } from '../utils/exportAnalyzer';
 import { EpubStudioPanel } from './EpubStudioPanel';
 import { JsonExportStudioPanel } from './JsonExportStudioPanel';
 
@@ -213,7 +217,91 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
       </div>
 
       {/* EXPORT TAB */}
-      {tab === 'export' && (
+      {tab === 'export' && (() => {
+        const audit = analyzeExportFeatures(state);
+        const activeModules = audit.modules.filter((m) => m.included);
+        const strippedModules = audit.modules.filter((m) => !m.included);
+        const savedKb = (audit.estimatedSavedBytes / 1024).toFixed(1);
+        return (
+        <div className="space-y-5">
+          {/* Pre-Export Tree-Shaking & Plugin Optimization Analyzer */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 flex items-center justify-center shrink-0">
+                  <Zap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                </div>
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                    Pre-Export Tree-Shaking &amp; Plugin Optimization Audit
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Automatically scans enabled/disabled plugins and published content blocks to strip unused CSS &amp; JavaScript before generating your static ZIP.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-4 text-xs shrink-0">
+                <div className="text-right">
+                  <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+                    ~{savedKb} KB stripped ({audit.estimatedSavingsPct}%)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {activeModules.length} active · {strippedModules.length} omitted
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Included in Export Bundle ({activeModules.length})</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {activeModules.map((mod) => (
+                    <div
+                      key={mod.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 text-xs"
+                    >
+                      <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                        {mod.label}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                        {((mod.estimatedCssBytes + mod.estimatedJsBytes) / 1024).toFixed(1)} KB
+                      </span>
+                    </div>
+                  ))}
+                  {activeModules.length === 0 && (
+                    <div className="text-xs text-slate-500 col-span-2">
+                      Core lightweight HTML5 shell only — zero optional plugin overhead.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                  <MinusCircle className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Tree-Shaken / Omitted to Keep Code Light ({strippedModules.length})</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {strippedModules.map((mod) => (
+                    <div
+                      key={mod.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50/50 dark:bg-slate-950/40 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500"
+                    >
+                      <span className="truncate line-through decoration-slate-400/70">{mod.label}</span>
+                      <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
+                        −{((mod.estimatedCssBytes + mod.estimatedJsBytes) / 1024).toFixed(1)} KB
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
             {
@@ -311,7 +399,9 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
             </div>
           ))}
         </div>
-      )}
+        </div>
+        );
+      })()}
 
       {/* JSON EXPORT STUDIO TAB */}
       {tab === 'json-studio' && (

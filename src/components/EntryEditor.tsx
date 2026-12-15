@@ -67,6 +67,48 @@ import {
   VisualTimelineBlockEditor,
   createDefaultVisualTimelineData,
 } from './VisualTimelineBlockEditor';
+import { MusicPlayerBlockEditor } from './MusicPlayerBlock';
+import { createDefaultMusicPlayerConfig } from '../utils/musicPlayer';
+import { QrCodeBlockEditor } from './QrCodeBlockEditor';
+import { AssetTickerBlockEditor } from './AssetTickerBlockEditor';
+import { StockTickerBlockEditor } from './StockTickerBlockEditor';
+import {
+  CtaButtonBlockEditor,
+  HrSeparatorBlockEditor,
+  LayoutGridBlockEditor,
+  ResizableBoxBlockEditor,
+  ResponsiveEmbedBlockEditor,
+  ShareButtonsBlockEditor,
+  SocialEmbedBlockEditor,
+} from './ModernBlocksEditors';
+import {
+  PIXEL_IMAGE_GRID_PRESETS,
+  computePixelImageTiles,
+  createDefaultCtaButton,
+  createDefaultHrSeparator,
+  createDefaultLayoutGrid,
+  createDefaultResizableBox,
+  createDefaultResponsiveEmbed,
+  createDefaultShareButtons,
+  createDefaultSocialEmbed,
+  normalizeBlockFrame,
+  normalizePixelImageConfig,
+} from '../utils/advancedBlocks';
+import { createDefaultQrCodeConfig } from '../utils/qrStudio';
+import { createDefaultAssetTickerConfig } from '../utils/assetTicker';
+import { createDefaultStockTickerConfig } from '../utils/stockTicker';
+import {
+  FlickitySliderBlockEditor,
+  InfiniteScrollBlockEditor,
+  PollBlockEditor,
+  TabsBlockEditor,
+} from './InteractiveBlocksEditors';
+import {
+  createDefaultFlickitySlider,
+  createDefaultInfiniteScroll,
+  createDefaultPollBlock,
+  createDefaultTabsBlock,
+} from '../utils/interactiveBlocks';
 
 interface EntryEditorProps {
   kind: 'post' | 'page';
@@ -78,24 +120,44 @@ interface EntryEditorProps {
   onCancel: () => void;
 }
 
-const BLOCK_OPTIONS: Array<{ type: ContentBlockType; label: string; pluginId?: string }> = [
-  { type: 'heading', label: 'Heading' },
-  { type: 'paragraph', label: 'Paragraph' },
-  { type: 'image', label: 'Image' },
-  { type: 'gallery', label: 'Media Gallery (Photos & Videos)' },
-  { type: 'flex_gallery', label: 'Flex Gallery', pluginId: 'plg-flex-gallery' },
-  { type: 'grid_mosaic', label: 'Grid Mosaic', pluginId: 'plg-grid-mosaic' },
-  { type: 'timeline', label: 'Timeline', pluginId: 'plg-timeline' },
-  { type: 'visual_timeline', label: 'Visual Timeline' },
-  { type: 'map', label: 'OpenStreetMap', pluginId: 'plg-osm-map' },
-  { type: 'charts', label: 'Charts & Maps', pluginId: 'plg-charts' },
-  { type: 'media', label: 'Plyr Audio/Video' },
-  { type: 'quote', label: 'Quote' },
-  { type: 'code', label: 'Code' },
-  { type: 'callout', label: 'Callout' },
-  { type: 'array_list', label: 'Array Key-Value List' },
-  { type: 'animation', label: 'Animator Embed' },
-  { type: 'custom_file', label: 'Custom File' },
+const BLOCK_OPTIONS: Array<{
+  type: ContentBlockType;
+  label: string;
+  group: 'Core' | 'Layout & UI' | 'Media & Embeds' | 'Data & Finance';
+  pluginId?: string;
+}> = [
+  { type: 'heading', label: 'Heading', group: 'Core' },
+  { type: 'paragraph', label: 'Paragraph', group: 'Core' },
+  { type: 'quote', label: 'Quote', group: 'Core' },
+  { type: 'callout', label: 'Callout', group: 'Core' },
+  { type: 'code', label: 'Code', group: 'Core' },
+  { type: 'array_list', label: 'Key-Value List', group: 'Core' },
+  { type: 'infinite_scroll', label: 'Infinite Scroll Posts', group: 'Core' },
+  { type: 'hr_separator', label: 'HR Separator', group: 'Layout & UI' },
+  { type: 'layout_grid', label: 'Rows & Columns', group: 'Layout & UI' },
+  { type: 'resizable_box', label: 'Resizable Box', group: 'Layout & UI' },
+  { type: 'tabs', label: 'Tabbed Sections', group: 'Layout & UI' },
+  { type: 'poll', label: 'Interactive Poll', group: 'Layout & UI' },
+  { type: 'cta_button', label: 'Action Button', group: 'Layout & UI' },
+  { type: 'share_buttons', label: 'Sharing Buttons', group: 'Layout & UI' },
+  { type: 'qr_code', label: 'QR Code Studio', group: 'Layout & UI' },
+  { type: 'image', label: 'Image', group: 'Media & Embeds' },
+  { type: 'gallery', label: 'Media Gallery', group: 'Media & Embeds' },
+  { type: 'flex_gallery', label: 'Flex Gallery', group: 'Media & Embeds', pluginId: 'plg-flex-gallery' },
+  { type: 'grid_mosaic', label: 'Grid Mosaic', group: 'Media & Embeds', pluginId: 'plg-grid-mosaic' },
+  { type: 'flickity_slider', label: 'Flickity Slider', group: 'Media & Embeds' },
+  { type: 'music_player', label: 'Music Player', group: 'Media & Embeds' },
+  { type: 'media', label: 'Plyr Audio/Video', group: 'Media & Embeds' },
+  { type: 'responsive_embed', label: 'Responsive Embed', group: 'Media & Embeds' },
+  { type: 'social_embed', label: 'Social Embed', group: 'Media & Embeds' },
+  { type: 'animation', label: 'Animator Embed', group: 'Media & Embeds' },
+  { type: 'custom_file', label: 'Custom File', group: 'Media & Embeds' },
+  { type: 'asset_ticker', label: 'Bank & Crypto Ticker', group: 'Data & Finance' },
+  { type: 'stock_ticker', label: 'Stock Ticker', group: 'Data & Finance' },
+  { type: 'charts', label: 'Charts & Maps', group: 'Data & Finance', pluginId: 'plg-charts' },
+  { type: 'visual_timeline', label: 'Visual Timeline', group: 'Data & Finance' },
+  { type: 'timeline', label: 'Timeline', group: 'Data & Finance', pluginId: 'plg-timeline' },
+  { type: 'map', label: 'OpenStreetMap', group: 'Data & Finance', pluginId: 'plg-osm-map' },
 ];
 
 export const EntryEditor: React.FC<EntryEditorProps> = ({
@@ -117,6 +179,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
   const [saving, setSaving] = useState(false);
   const [workflowMsg, setWorkflowMsg] = useState<string | null>(null);
   const [effectsBlockId, setEffectsBlockId] = useState<string | null>(null);
+  const [pixelReplaySeed, setPixelReplaySeed] = useState<Record<string, number>>({});
   const [videoDraftByBlock, setVideoDraftByBlock] = useState<
     Record<string, { url: string; posterUrl: string; caption: string }>
   >({});
@@ -234,19 +297,49 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           }
                         : type === 'charts'
                           ? { chartConfig: createDefaultChartConfig('bar') }
-                          : type === 'media'
-                            ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
-                            : type === 'quote'
-                              ? { text: '', author: '' }
-                              : type === 'code'
-                                ? { language: 'html', text: '' }
-                                : type === 'callout'
-                                  ? { text: '' }
-                                  : type === 'array_list'
-                                    ? { items: [{ label: 'Key', value: 'Value' }] }
-                                    : type === 'animation'
-                                      ? { animationId: state.animations[0]?.id || '' }
-                                      : { fileName: 'specification.pdf', fileUrl: '' },
+                          : type === 'music_player'
+                            ? { musicPlayer: createDefaultMusicPlayerConfig(state.media) }
+                            : type === 'hr_separator'
+                              ? { hrSeparator: createDefaultHrSeparator() }
+                              : type === 'responsive_embed'
+                                ? { responsiveEmbed: createDefaultResponsiveEmbed() }
+                                : type === 'social_embed'
+                                  ? { socialEmbed: createDefaultSocialEmbed() }
+                                  : type === 'cta_button'
+                                    ? { ctaButton: createDefaultCtaButton() }
+                                    : type === 'share_buttons'
+                                      ? { shareButtons: createDefaultShareButtons() }
+                                      : type === 'qr_code'
+                                        ? { qrCode: createDefaultQrCodeConfig() }
+                                        : type === 'layout_grid'
+                                          ? { layoutGrid: createDefaultLayoutGrid('50-50') }
+                                          : type === 'resizable_box'
+                                            ? { resizableBox: createDefaultResizableBox() }
+                                            : type === 'asset_ticker'
+                                              ? { assetTicker: createDefaultAssetTickerConfig() }
+                                              : type === 'stock_ticker'
+                                                ? { stockTicker: createDefaultStockTickerConfig() }
+                                                : type === 'flickity_slider'
+                                                ? { flickitySlider: createDefaultFlickitySlider(state.media) }
+                                                : type === 'infinite_scroll'
+                                                  ? { infiniteScroll: createDefaultInfiniteScroll() }
+                                                  : type === 'tabs'
+                                                    ? { tabsBlock: createDefaultTabsBlock() }
+                                                    : type === 'poll'
+                                                      ? { pollBlock: createDefaultPollBlock() }
+                                                      : type === 'media'
+                                                        ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
+                                                        : type === 'quote'
+                                                          ? { text: '', author: '' }
+                                                          : type === 'code'
+                                                            ? { language: 'html', text: '' }
+                                                            : type === 'callout'
+                                                              ? { text: '' }
+                                                              : type === 'array_list'
+                                                                ? { items: [{ label: 'Key', value: 'Value' }] }
+                                                                : type === 'animation'
+                                                                  ? { animationId: state.animations[0]?.id || '' }
+                                                                  : { fileName: 'specification.pdf', fileUrl: '' },
     };
     setDraft((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock] }));
   };
@@ -419,9 +512,36 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white truncate">
               {isNew ? `New ${kind === 'post' ? 'Post' : 'Page'}` : draft.title || 'Untitled'}
             </h1>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              {draft.monthFolder} · Rev #{draft.revisionCounter} · {draft.status}
-              {inboundLinks.length > 0 ? ` · ${inboundLinks.length} inbound link(s)` : ''}
+            <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2">
+              <span>{draft.monthFolder} · Rev #{draft.revisionCounter} · {draft.status}</span>
+              <span>·</span>
+              <span>
+                {(() => {
+                  const textSource =
+                    draft.editorMode === 'markdown'
+                      ? draft.contentMarkdown
+                      : draft.editorMode === 'wysiwyg'
+                        ? draft.contentHtml.replace(/<[^>]+>/g, ' ')
+                        : draft.blocks.map((b) => b.data.text || '').join(' ');
+                  const words = (textSource || '').trim().split(/\s+/).filter(Boolean).length;
+                  const readMin = Math.max(1, Math.round(words / 210));
+                  return `${words} words · ~${readMin} min read`;
+                })()}
+              </span>
+              <span>·</span>
+              <span
+                className={
+                  draft.title.trim().length >= 8 && (draft.seo.metaDescription || draft.excerpt).trim().length >= 25
+                    ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                    : 'text-amber-600 dark:text-amber-400 font-medium'
+                }
+              >
+                SEO:{' '}
+                {draft.title.trim().length >= 8 && (draft.seo.metaDescription || draft.excerpt).trim().length >= 25
+                  ? 'Ready'
+                  : 'Add title & excerpt'}
+              </span>
+              {inboundLinks.length > 0 && <span>· {inboundLinks.length} inbound link(s)</span>}
             </div>
           </div>
         </div>
@@ -541,7 +661,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    {mode === 'blocks' ? 'Block Editor' : mode === 'wysiwyg' ? 'WYSIWYG' : 'Markdown'}
+                    {mode === 'blocks' ? 'Block Editor' : mode === 'wysiwyg' ? 'Code' : 'Markdown'}
                   </button>
                 ))}
               </div>
@@ -587,6 +707,23 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                         </select>
                         <button
                           type="button"
+                          onClick={() => {
+                            const cur = normalizeBlockFrame(block.data.blockFrame);
+                            updateBlock(block.id, { blockFrame: { ...cur, enabled: !cur.enabled } });
+                          }}
+                          className={`px-2 py-0.5 text-[11px] rounded border transition-colors cursor-pointer ${
+                            block.data.blockFrame?.enabled
+                              ? 'border-blue-500 bg-blue-600 text-white'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-400'
+                          }`}
+                          title="Make this block responsive & resizable"
+                        >
+                          {block.data.blockFrame?.enabled
+                            ? `Resize ${block.data.blockFrame.widthPct}%`
+                            : 'Resize'}
+                        </button>
+                        <button
+                          type="button"
                           aria-label={`Move block ${idx + 1} up`}
                           onClick={() => moveBlock(idx, -1)}
                           className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
@@ -611,6 +748,60 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {block.data.blockFrame?.enabled && (
+                      <div className="p-2.5 rounded-md bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900 flex flex-wrap items-center gap-3 text-[11px]">
+                        <span className="font-semibold text-blue-700 dark:text-blue-300">Responsive Resize Frame:</span>
+                        <label className="inline-flex items-center gap-1.5">
+                          Width {block.data.blockFrame.widthPct}%
+                          <input
+                            type="range"
+                            min={30}
+                            max={100}
+                            value={block.data.blockFrame.widthPct}
+                            onChange={(e) =>
+                              updateBlock(block.id, {
+                                blockFrame: { ...normalizeBlockFrame(block.data.blockFrame), enabled: true, widthPct: Number(e.target.value) },
+                              })
+                            }
+                            className="w-24"
+                          />
+                        </label>
+                        <select
+                          value={block.data.blockFrame.align}
+                          onChange={(e) =>
+                            updateBlock(block.id, {
+                              blockFrame: {
+                                ...normalizeBlockFrame(block.data.blockFrame),
+                                enabled: true,
+                                align: e.target.value as 'left' | 'center' | 'right',
+                              },
+                            })
+                          }
+                          className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                        >
+                          <option value="left">Align Left</option>
+                          <option value="center">Align Center</option>
+                          <option value="right">Align Right</option>
+                        </select>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={block.data.blockFrame.interactiveResize}
+                            onChange={(e) =>
+                              updateBlock(block.id, {
+                                blockFrame: {
+                                  ...normalizeBlockFrame(block.data.blockFrame),
+                                  enabled: true,
+                                  interactiveResize: e.target.checked,
+                                },
+                              })
+                            }
+                          />
+                          Drag Handle on Site
+                        </label>
+                      </div>
+                    )}
 
                     {block.type === 'heading' && (
                       <div className="flex gap-2">
@@ -668,6 +859,11 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       const filterCss = buildImageFilterCss(block.data.imageEffects);
                       const clipPathCss = buildGeometricClipPath(block.data.imageEffects?.geometricMask);
                       const hasFx = hasActiveImageEffects(block.data.imageEffects);
+                      const pixelCfg = normalizePixelImageConfig(block.data.pixelAnimation);
+                      const replayTick = pixelReplaySeed[block.id] || 0;
+                      const previewTiles = pixelCfg.enabled
+                        ? computePixelImageTiles(pixelCfg, `${block.id}-${replayTick}`)
+                        : [];
                       return (
                         <div className="space-y-2.5">
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -706,18 +902,167 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                               <span>{hasFx ? 'Edit Effects & Mask' : 'Effects & Mask'}</span>
                             </button>
                           </div>
+
+                          {/* Optional Pixel Image Display Animation */}
+                          <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={pixelCfg.enabled}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, {
+                                      pixelAnimation: normalizePixelImageConfig({
+                                        ...pixelCfg,
+                                        enabled: e.target.checked,
+                                      }),
+                                    })
+                                  }
+                                />
+                                <span>Pixel Image Display Animation</span>
+                              </label>
+                              {pixelCfg.enabled && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPixelReplaySeed((prev) => ({
+                                      ...prev,
+                                      [block.id]: (prev[block.id] || 0) + 1,
+                                    }))
+                                  }
+                                  className="px-2 py-1 rounded text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                                >
+                                  Replay Reveal
+                                </button>
+                              )}
+                            </div>
+                            {pixelCfg.enabled && (
+                              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center text-xs">
+                                <select
+                                  value={pixelCfg.gridPreset}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, {
+                                      pixelAnimation: normalizePixelImageConfig({
+                                        ...pixelCfg,
+                                        gridPreset: e.target.value as typeof pixelCfg.gridPreset,
+                                      }),
+                                    })
+                                  }
+                                  className="px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                >
+                                  {Object.entries(PIXEL_IMAGE_GRID_PRESETS).map(([k, meta]) => (
+                                    <option key={k} value={k}>
+                                      {meta.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={pixelCfg.grayscaleAnimation}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, {
+                                        pixelAnimation: normalizePixelImageConfig({
+                                          ...pixelCfg,
+                                          grayscaleAnimation: e.target.checked,
+                                        }),
+                                      })
+                                    }
+                                  />
+                                  Grayscale → Color
+                                </label>
+                                <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                                  <span className="text-[11px] whitespace-nowrap">Delay {pixelCfg.maxDelayMs}ms</span>
+                                  <input
+                                    type="range"
+                                    min={300}
+                                    max={1800}
+                                    step={100}
+                                    value={pixelCfg.maxDelayMs}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, {
+                                        pixelAnimation: normalizePixelImageConfig({
+                                          ...pixelCfg,
+                                          maxDelayMs: Number(e.target.value),
+                                        }),
+                                      })
+                                    }
+                                    className="w-full"
+                                  />
+                                </label>
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={pixelCfg.triggerOnScroll}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, {
+                                        pixelAnimation: normalizePixelImageConfig({
+                                          ...pixelCfg,
+                                          triggerOnScroll: e.target.checked,
+                                        }),
+                                      })
+                                    }
+                                  />
+                                  Reveal on scroll
+                                </label>
+                              </div>
+                            )}
+                          </div>
+
                           {block.data.url && (
-                            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-44 bg-slate-100 dark:bg-slate-950 p-1 flex justify-center">
-                              <img
-                                src={block.data.url}
-                                alt={block.data.alt || block.data.caption || 'Block image'}
-                                referrerPolicy="no-referrer"
-                                style={{
-                                  filter: filterCss === 'none' ? undefined : filterCss,
-                                  clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
-                                }}
-                                className="w-full h-36 object-cover rounded"
-                              />
+                            <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-48 bg-slate-100 dark:bg-slate-950 p-1 flex justify-center">
+                              {pixelCfg.enabled ? (
+                                <div
+                                  key={`${block.id}-${replayTick}-${pixelCfg.gridPreset}`}
+                                  className="relative w-full h-40 overflow-hidden rounded"
+                                  style={{
+                                    clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                                  }}
+                                >
+                                  <img
+                                    src={block.data.url}
+                                    alt={block.data.alt || block.data.caption || 'Block image'}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover opacity-0"
+                                  />
+                                  {previewTiles.map((tile, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="absolute inset-0 vsl-admin-pixel-tile"
+                                      style={{
+                                        clipPath: tile.clipPath,
+                                        animationDelay: `${tile.delayMs}ms`,
+                                      }}
+                                    >
+                                      <img
+                                        src={block.data.url}
+                                        alt=""
+                                        aria-hidden="true"
+                                        referrerPolicy="no-referrer"
+                                        className={`w-full h-full object-cover ${
+                                          pixelCfg.grayscaleAnimation ? 'vsl-admin-pixel-color' : ''
+                                        }`}
+                                        style={{
+                                          filter: filterCss === 'none' ? undefined : filterCss,
+                                          animationDelay: `${Math.round(tile.delayMs * 0.6)}ms`,
+                                          animationDuration: `${pixelCfg.colorRevealMs}ms`,
+                                        }}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <img
+                                  src={block.data.url}
+                                  alt={block.data.alt || block.data.caption || 'Block image'}
+                                  referrerPolicy="no-referrer"
+                                  style={{
+                                    filter: filterCss === 'none' ? undefined : filterCss,
+                                    clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                                  }}
+                                  className="w-full h-36 object-cover rounded"
+                                />
+                              )}
                             </div>
                           )}
                         </div>
@@ -1229,6 +1574,118 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       />
                     )}
 
+                    {block.type === 'music_player' && (
+                      <MusicPlayerBlockEditor
+                        config={block.data.musicPlayer || createDefaultMusicPlayerConfig(state.media)}
+                        media={state.media}
+                        onChange={(musicPlayer) => updateBlock(block.id, { musicPlayer })}
+                      />
+                    )}
+
+                    {block.type === 'hr_separator' && (
+                      <HrSeparatorBlockEditor
+                        value={block.data.hrSeparator}
+                        onChange={(hrSeparator) => updateBlock(block.id, { hrSeparator })}
+                      />
+                    )}
+
+                    {block.type === 'responsive_embed' && (
+                      <ResponsiveEmbedBlockEditor
+                        value={block.data.responsiveEmbed}
+                        onChange={(responsiveEmbed) => updateBlock(block.id, { responsiveEmbed })}
+                      />
+                    )}
+
+                    {block.type === 'social_embed' && (
+                      <SocialEmbedBlockEditor
+                        value={block.data.socialEmbed}
+                        onChange={(socialEmbed) => updateBlock(block.id, { socialEmbed })}
+                      />
+                    )}
+
+                    {block.type === 'cta_button' && (
+                      <CtaButtonBlockEditor
+                        value={block.data.ctaButton}
+                        onChange={(ctaButton) => updateBlock(block.id, { ctaButton })}
+                      />
+                    )}
+
+                    {block.type === 'share_buttons' && (
+                      <ShareButtonsBlockEditor
+                        value={block.data.shareButtons}
+                        onChange={(shareButtons) => updateBlock(block.id, { shareButtons })}
+                      />
+                    )}
+
+                    {block.type === 'qr_code' && (
+                      <QrCodeBlockEditor
+                        value={block.data.qrCode}
+                        media={state.media}
+                        onChange={(qrCode) => updateBlock(block.id, { qrCode })}
+                      />
+                    )}
+
+                    {block.type === 'layout_grid' && (
+                      <LayoutGridBlockEditor
+                        value={block.data.layoutGrid}
+                        onChange={(layoutGrid) => updateBlock(block.id, { layoutGrid })}
+                      />
+                    )}
+
+                    {block.type === 'resizable_box' && (
+                      <ResizableBoxBlockEditor
+                        value={block.data.resizableBox}
+                        onChange={(resizableBox) => updateBlock(block.id, { resizableBox })}
+                      />
+                    )}
+
+                    {block.type === 'asset_ticker' && (
+                      <AssetTickerBlockEditor
+                        value={block.data.assetTicker}
+                        onChange={(assetTicker) => updateBlock(block.id, { assetTicker })}
+                      />
+                    )}
+
+                    {block.type === 'stock_ticker' && (
+                      <StockTickerBlockEditor
+                        value={block.data.stockTicker}
+                        onChange={(stockTicker) => updateBlock(block.id, { stockTicker })}
+                      />
+                    )}
+
+                    {block.type === 'flickity_slider' && (
+                      <FlickitySliderBlockEditor
+                        value={block.data.flickitySlider}
+                        media={state.media}
+                        onChange={(flickitySlider) => updateBlock(block.id, { flickitySlider })}
+                      />
+                    )}
+
+                    {block.type === 'infinite_scroll' && (
+                      <InfiniteScrollBlockEditor
+                        value={block.data.infiniteScroll}
+                        posts={state.posts}
+                        categories={state.categories}
+                        media={state.media}
+                        onChange={(infiniteScroll) => updateBlock(block.id, { infiniteScroll })}
+                      />
+                    )}
+
+                    {block.type === 'tabs' && (
+                      <TabsBlockEditor
+                        value={block.data.tabsBlock}
+                        onChange={(tabsBlock) => updateBlock(block.id, { tabsBlock })}
+                      />
+                    )}
+
+                    {block.type === 'poll' && (
+                      <PollBlockEditor
+                        value={block.data.pollBlock}
+                        media={state.media}
+                        onChange={(pollBlock) => updateBlock(block.id, { pollBlock })}
+                      />
+                    )}
+
                     {block.type === 'custom_file' && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
@@ -1250,27 +1707,39 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                   </div>
                 ))}
 
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                     Insert Content Block
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {BLOCK_OPTIONS.filter((opt) => {
+                  {(['Core', 'Layout & UI', 'Media & Embeds', 'Data & Finance'] as const).map((group) => {
+                    const groupItems = BLOCK_OPTIONS.filter((opt) => {
+                      if (opt.group !== group) return false;
                       if (!opt.pluginId) return true;
                       const plugin = state.plugins.find((p) => p.id === opt.pluginId);
                       return !plugin || plugin.enabled;
-                    }).map((opt) => (
-                      <button
-                        key={opt.type}
-                        type="button"
-                        onClick={() => addBlock(opt.type)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>{opt.label}</span>
-                      </button>
-                    ))}
-                  </div>
+                    });
+                    if (groupItems.length === 0) return null;
+                    return (
+                      <div key={group} className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          {group}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {groupItems.map((opt) => (
+                            <button
+                              key={opt.type}
+                              type="button"
+                              onClick={() => addBlock(opt.type)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>{opt.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

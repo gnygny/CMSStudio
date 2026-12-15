@@ -1,5 +1,7 @@
 import type {
   AnimationProject,
+  AuthorItem,
+  CategoryItem,
   ChartBlockConfig,
   ContentBlock,
   ContentBlockType,
@@ -7,6 +9,7 @@ import type {
   ImageEffectsConfig,
   MediaItem,
   PageEntry,
+  PollLedgerEntry,
   PostEntry,
 } from '../types/cms';
 import {
@@ -28,6 +31,62 @@ import {
   sanitizeMediaUrl,
   sanitizeUrl,
 } from './security';
+import {
+  RADIO_PROTOCOL_LABELS,
+  buildMusicPlayerBackgroundStyle,
+  formatAudioTime,
+  formatRemainingTime,
+  normalizeMusicPlayerConfig,
+  sanitizeStreamUrl,
+} from './musicPlayer';
+import {
+  SHARE_NETWORK_META,
+  SHARE_NETWORK_SVGS,
+  buildShareHref,
+  computePixelImageTiles,
+  hexToRgba,
+  isSafeHttpEmbedUrl,
+  normalizeBlockFrame,
+  normalizeCtaButton,
+  normalizeHrSeparator,
+  normalizeLayoutGrid,
+  normalizePixelImageConfig,
+  normalizeResizableBox,
+  normalizeResponsiveEmbed,
+  normalizeShareButtons,
+  normalizeSocialEmbed,
+  renderCtaIconSvg,
+  resolveSocialEmbed,
+} from './advancedBlocks';
+import {
+  STOCK_TICKER_THEMES,
+  formatStockTickerPrice,
+  normalizeStockTickerConfig,
+} from './stockTicker';
+import { normalizeQrCodeConfig, renderQrCodeSvg } from './qrStudio';
+import {
+  ASSET_HISTORY_PERIODS,
+  ASSET_TICKER_DESIGNS,
+  computeAthDrawdownPct,
+  computeOverallMarketSentiment,
+  formatAssetPriceUsd,
+  formatCirculatingSupply,
+  formatCompactUsd,
+  getAssetCategoryLabel,
+  getAssetHistorySeries,
+  normalizeAssetTickerConfig,
+  renderAssetHistoryChartSvg,
+  renderSparklineSvg,
+} from './assetTicker';
+import {
+  DEFAULT_PAYWALL_ILLUSTRATION_DATA_URI,
+  computePollResults,
+  normalizeFlickitySlider,
+  normalizeInfiniteScroll,
+  normalizePollBlock,
+  normalizeTabsBlock,
+  renderPollIconSvg,
+} from './interactiveBlocks';
 
 export { escapeHtml, sanitizeHtmlStrict, sanitizeMediaUrl, sanitizeUrl };
 
@@ -445,6 +504,11 @@ export function resolveGallerySlides(
 export interface RenderBlocksOptions {
   resolveAssetUrl?: (url: string) => string;
   includedBlockTypes?: ContentBlockType[];
+  publishedPosts?: PostEntry[];
+  authors?: AuthorItem[];
+  categories?: CategoryItem[];
+  pollLedger?: Record<string, PollLedgerEntry>;
+  relativePrefix?: string;
 }
 
 export function renderBlocksToStaticHtml(
@@ -462,6 +526,26 @@ export function renderBlocksToStaticHtml(
   };
   const allowedTypes = options.includedBlockTypes ? new Set(options.includedBlockTypes) : null;
 
+  const wrapWithBlockFrame = (block: ContentBlock, innerHtml: string): string => {
+    if (!innerHtml) return '';
+    if (!block.data.blockFrame?.enabled) return innerHtml;
+    const frame = normalizeBlockFrame(block.data.blockFrame);
+    const widthPct = frame.widthPct;
+    const maxW = frame.maxWidthPx || 1140;
+    const minH = frame.minHeightPx || 0;
+    const marginStyle =
+      frame.align === 'left'
+        ? 'margin-left:0;margin-right:auto'
+        : frame.align === 'right'
+        ? 'margin-left:auto;margin-right:0'
+        : 'margin-left:auto;margin-right:auto';
+    const styleStr = `width:${widthPct}%;max-width:${maxW}px;${minH > 0 ? `min-height:${minH}px;` : ''}${marginStyle}`;
+    const handleHtml = frame.interactiveResize
+      ? `<button type="button" class="vsl-resize-handle" data-vsl-resize-handle="true" aria-label="Drag to resize block width" title="Drag horizontally to resize"><span></span></button>`
+      : '';
+    return `<div class="vsl-block-frame${frame.interactiveResize ? ' is-user-resizable' : ''}" data-vsl-resizable="${frame.interactiveResize ? 'true' : 'false'}" data-min-w="240" data-max-w="${maxW}" style="${styleStr}">${innerHtml}${handleHtml}</div>`;
+  };
+
   return blocks
     .filter((b) => (!allowedTypes ? true : allowedTypes.has(b.type)))
     .map((block, blockIdx) => {
@@ -470,6 +554,7 @@ export function renderBlocksToStaticHtml(
         d.scrollEffect && d.scrollEffect !== 'none'
           ? ` data-vsl-scroll="${escapeHtml(d.scrollEffect)}" data-vsl-delay="${Math.min(400, blockIdx * 60)}"`
           : '';
+      const rawHtml = (() => {
       switch (block.type) {
         case 'heading': {
           const level = d.level === 3 || d.level === 4 ? d.level : 2;
@@ -485,9 +570,14 @@ export function renderBlocksToStaticHtml(
           if (filterCss !== 'none') styleParts.push(`filter:${filterCss}`);
           if (clipCss !== 'none') styleParts.push(`clip-path:${clipCss}`);
           const imgStyle = styleParts.length > 0 ? ` style="${escapeHtml(styleParts.join(';'))}"` : '';
+          const pixelCfg = d.pixelAnimation?.enabled
+            ? normalizePixelImageConfig(d.pixelAnimation)
+            : null;
           const wrapClasses = [
             'vsl-fx-wrap',
             clipCss !== 'none' ? 'vsl-fx-masked' : '',
+            pixelCfg ? 'vsl-pixel-img-wrap' : '',
+            pixelCfg?.grayscaleAnimation ? 'has-pixel-gray' : '',
             getImageHoverClass(fx?.hoverEffect),
             getImageFrameClass(fx?.frame),
           ]
@@ -499,6 +589,18 @@ export function renderBlocksToStaticHtml(
               ? `<span style="position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 ${Math.round(fx.vignette * 1.4)}px rgba(0,0,0,${(fx.vignette / 100).toFixed(2)})"></span>`
               : '';
           const imgSrc = escapeHtml(mapUrl(d.url));
+          if (pixelCfg && imgSrc) {
+            const tiles = computePixelImageTiles(pixelCfg, block.id || imgSrc);
+            const tilesHtml = tiles
+              .map(
+                (t) =>
+                  `<span class="vsl-pixel-tile" aria-hidden="true" style="clip-path:${escapeHtml(t.clipPath)};--vsl-px-delay:${t.delayMs}ms"><img src="${imgSrc}" alt="" loading="lazy" decoding="async"${imgStyle} /></span>`
+              )
+              .join('');
+            const pxDur = Math.max(240, Math.round(pixelCfg.maxDelayMs * 0.65));
+            const pxAttrs = ` data-vsl-pixel-img="true" data-pixel-scroll="${pixelCfg.triggerOnScroll ? 'true' : 'false'}" style="--vsl-px-dur:${pxDur}ms;--vsl-px-color-dur:${pixelCfg.colorRevealMs}ms"`;
+            return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}${pxAttrs}><img class="vsl-pixel-base" src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${tilesHtml}${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+          }
           return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}><img src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
         }
         case 'gallery': {
@@ -558,15 +660,29 @@ export function renderBlocksToStaticHtml(
           const cols = d.mosaicColumns || 4;
           const gap = Math.max(4, Math.min(36, Number(d.mosaicGapPx) || 14));
           const rowH = Math.max(110, Math.min(340, Number(d.mosaicRowHeightPx) || 180));
+          const isPackery = Boolean(d.mosaicDraggableMasonry);
+          const visitorDrag = isPackery && d.mosaicAllowVisitorDrag !== false;
+          const stampFirst = isPackery && Boolean(d.mosaicStampFirst);
           const html = tiles
-            .map((tile) => {
+            .map((tile, tIdx) => {
               const safeImg = escapeHtml(mapUrl(tile.url));
               const cSpan = Math.max(1, Math.min(cols, Number(tile.colSpan) || 1));
               const rSpan = Math.max(1, Math.min(2, Number(tile.rowSpan) || 1));
-              return `<a href="${safeImg}" class="vsl-mosaic-tile vsl-lightbox-item" data-media-kind="image" data-caption="${escapeHtml(tile.caption || tile.alt)}" style="grid-column:span ${cSpan};grid-row:span ${rSpan}"><img src="${safeImg}" alt="${escapeHtml(tile.alt || tile.caption || '')}" loading="lazy" decoding="async" />${tile.caption ? `<span class="vsl-mosaic-cap">${escapeHtml(tile.caption)}</span>` : ''}</a>`;
+              const isStamped = stampFirst && tIdx === 0;
+              const dragAttrs = visitorDrag && !isStamped ? ' draggable="true" data-packery-tile="true"' : isStamped ? ' data-packery-stamped="true"' : '';
+              const dragBadge =
+                visitorDrag && !isStamped
+                  ? '<span class="vsl-packery-handle" aria-hidden="true" title="Drag tile to reorder">⋮⋮</span>'
+                  : isStamped
+                    ? '<span class="vsl-packery-pin" aria-hidden="true">PINNED</span>'
+                    : '';
+              return `<a href="${safeImg}" class="vsl-mosaic-tile vsl-lightbox-item${isStamped ? ' is-stamped' : ''}" data-media-kind="image" data-tile-id="${escapeHtml(tile.id || `tile-${tIdx}`)}" data-caption="${escapeHtml(tile.caption || tile.alt)}"${dragAttrs} style="grid-column:span ${cSpan};grid-row:span ${rSpan}">${dragBadge}<img src="${safeImg}" alt="${escapeHtml(tile.alt || tile.caption || '')}" loading="lazy" decoding="async" />${tile.caption ? `<span class="vsl-mosaic-cap">${escapeHtml(tile.caption)}</span>` : ''}</a>`;
             })
             .join('');
-          return `<div class="vsl-mosaic-grid" data-vsl-lightbox="true" style="--vsl-mosaic-cols:${cols};--vsl-mosaic-gap:${gap}px;--vsl-mosaic-row:${rowH}px"${scrollAttr}>${html}</div>`;
+          const packeryBar = visitorDrag
+            ? `<div class="vsl-packery-toolbar"><span>Packery Draggable Masonry · Drag tiles to rearrange</span><button type="button" class="vsl-packery-reset" data-vsl-packery-reset="true">Reset Order</button></div>`
+            : '';
+          return `${packeryBar}<div class="vsl-mosaic-grid${isPackery ? ' is-packery' : ''}${visitorDrag ? ' is-packery-draggable' : ''}" data-vsl-lightbox="true"${isPackery ? ` data-vsl-packery="true" data-packery-drag="${visitorDrag ? 'true' : 'false'}" data-packery-stamp="${stampFirst ? 'true' : 'false'}"` : ''} style="--vsl-mosaic-cols:${cols};--vsl-mosaic-gap:${gap}px;--vsl-mosaic-row:${rowH}px"${scrollAttr}>${html}</div>`;
         }
         case 'timeline': {
           const items = d.timelineItems || [];
@@ -676,6 +792,222 @@ export function renderBlocksToStaticHtml(
               : '';
           return `<figure class="vsl-chart-block" data-vsl-chart-type="${escapeHtml(sanitizedCfg.chartType)}"${scrollAttr}><div class="vsl-chart-header">${sanitizedCfg.title ? `<h3>${escapeHtml(sanitizedCfg.title)}</h3>` : ''}${sanitizedCfg.subtitle ? `<p>${escapeHtml(sanitizedCfg.subtitle)}</p>` : ''}</div>${legendHtml}<div class="vsl-chart-canvas">${svg}</div><script type="application/json" class="vsl-chart-config">${safeJson}</script></figure>`;
         }
+        case 'music_player': {
+          const cfg = normalizeMusicPlayerConfig(d.musicPlayer, media);
+          const resolvedTracks = cfg.tracks.map((trk) => ({
+            ...trk,
+            audioUrl: trk.audioUrl ? mapUrl(sanitizeStreamUrl(trk.audioUrl)) : '',
+            coverUrl: trk.coverUrl ? mapUrl(sanitizeMediaUrl(trk.coverUrl)) : '',
+          }));
+          const resolvedRadio = {
+            ...cfg.radio,
+            streamUrl: cfg.radio.streamUrl ? sanitizeStreamUrl(cfg.radio.streamUrl) : '',
+            fallbackHttpUrl: cfg.radio.fallbackHttpUrl
+              ? sanitizeStreamUrl(cfg.radio.fallbackHttpUrl)
+              : '',
+            coverUrl: cfg.radio.coverUrl ? mapUrl(sanitizeMediaUrl(cfg.radio.coverUrl)) : '',
+          };
+          const resolvedConfig = {
+            ...cfg,
+            tracks: resolvedTracks,
+            radio: resolvedRadio,
+            customBackgroundUrl: cfg.customBackgroundUrl
+              ? mapUrl(sanitizeMediaUrl(cfg.customBackgroundUrl))
+              : '',
+          };
+          const bgStyle = buildMusicPlayerBackgroundStyle(resolvedConfig);
+          const visibleTracks =
+            resolvedConfig.mode === 'single' ? resolvedTracks.slice(0, 1) : resolvedTracks;
+          const isInitialRadio = resolvedRadio.enabled && visibleTracks.length === 0;
+          const firstTrack = visibleTracks[0];
+          const initTitle = isInitialRadio
+            ? resolvedRadio.stationName
+            : firstTrack?.title || 'No Track Selected';
+          const initArtist = isInitialRadio
+            ? RADIO_PROTOCOL_LABELS[resolvedRadio.protocol]
+            : firstTrack?.artist || 'Unknown Musician';
+          const initAlbum = isInitialRadio
+            ? resolvedRadio.genre || 'Live Broadcast'
+            : firstTrack?.album || '';
+          const initCover = isInitialRadio
+            ? resolvedRadio.coverUrl || ''
+            : firstTrack?.coverUrl || '';
+          const initFormat = isInitialRadio
+            ? resolvedRadio.bitrateLabel || `${resolvedRadio.protocol.toUpperCase()} LIVE`
+            : firstTrack?.formatLabel || 'MP3 260 kbps';
+          const initDuration = isInitialRadio ? 0 : firstTrack?.durationSec || 0;
+          const initAudioSrc = isInitialRadio
+            ? resolvedRadio.protocol === 'rtmp' && resolvedRadio.fallbackHttpUrl
+              ? resolvedRadio.fallbackHttpUrl
+              : resolvedRadio.streamUrl
+            : firstTrack?.audioUrl || '';
+
+          const safeJson = JSON.stringify({
+            mode: resolvedConfig.mode,
+            playlistTitle: resolvedConfig.playlistTitle,
+            tracks: visibleTracks,
+            radio: resolvedRadio,
+            accent: bgStyle.accent,
+            widthPx: resolvedConfig.widthPx,
+            resizable: resolvedConfig.resizable,
+            showTrackListByDefault: resolvedConfig.showTrackListByDefault,
+            defaultShuffle: resolvedConfig.defaultShuffle,
+            defaultLoopMode: resolvedConfig.defaultLoopMode,
+            defaultVolume: resolvedConfig.defaultVolume,
+            enableChromecast: resolvedConfig.enableChromecast,
+          })
+            .replace(/</g, '\\u003c')
+            .replace(/>/g, '\\u003e')
+            .replace(/&/g, '\\u0026')
+            .replace(/<\/script/gi, '<\\/script');
+
+          const trackRowsHtml = visibleTracks
+            .map(
+              (trk, idx) =>
+                `<button type="button" class="vsl-mp-track-row${idx === 0 && !isInitialRadio ? ' is-active' : ''}" data-mp-track-idx="${idx}" aria-label="Play ${escapeHtml(trk.title)} by ${escapeHtml(trk.artist)}"><span class="vsl-mp-track-thumb">${trk.coverUrl ? `<img src="${escapeHtml(trk.coverUrl)}" alt="${escapeHtml(trk.title)}" loading="lazy" decoding="async" />` : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'}</span><span class="vsl-mp-track-meta"><strong>${escapeHtml(trk.title)}</strong><span>${escapeHtml(trk.artist)}</span></span><span class="vsl-mp-track-dur">${trk.durationSec > 0 ? escapeHtml(formatAudioTime(trk.durationSec)) : '--:--'}</span></button>`
+            )
+            .join('');
+
+          const radioRowHtml =
+            resolvedRadio.enabled && resolvedRadio.streamUrl
+              ? `<button type="button" class="vsl-mp-track-row vsl-mp-radio-row${isInitialRadio ? ' is-active' : ''}" data-mp-select-radio="true" aria-label="Switch to live radio ${escapeHtml(resolvedRadio.stationName)}"><span class="vsl-mp-track-thumb is-radio"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/><path d="M7.76 16.24a6 6 0 0 1 0-8.48"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></span><span class="vsl-mp-track-meta"><strong>${escapeHtml(resolvedRadio.stationName)}</strong><span>${escapeHtml(RADIO_PROTOCOL_LABELS[resolvedRadio.protocol])}</span></span><span class="vsl-mp-live-pill">LIVE</span></button>`
+              : '';
+
+          const radioToggleHtml = resolvedRadio.enabled
+            ? `<button type="button" class="vsl-mp-radio-switch${isInitialRadio ? ' is-active' : ''}" data-mp-toggle-radio="true" aria-label="Toggle live radio stream"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7.76 16.24a6 6 0 0 1 0-8.48"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48"/></svg><span data-mp-radio-btn-label="true">${isInitialRadio ? 'LIVE' : 'Radio'}</span></button>`
+            : '';
+
+          const tracksTabBtnHtml =
+            resolvedConfig.mode === 'playlist'
+              ? `<button type="button" role="tab" class="vsl-mp-tab" data-mp-tab="tracks" aria-selected="false" aria-label="Tracks List View"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></button>`
+              : '';
+
+          const castBtnHtml = resolvedConfig.enableChromecast
+            ? `<button type="button" class="vsl-mp-icon-btn" data-mp-cast="true" aria-label="Cast to Chromecast or AirPlay"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg></button>`
+            : '';
+
+          const resizeHandleHtml = resolvedConfig.resizable
+            ? `<button type="button" class="vsl-mp-resize-handle" data-mp-resize="true" aria-label="Drag to resize music player" title="Drag horizontally to resize"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>`
+            : '';
+
+          const coverImgHtml = initCover
+            ? `<img data-mp-cover-img="true" src="${escapeHtml(initCover)}" alt="${escapeHtml(initTitle)} cover artwork" loading="lazy" decoding="async" />`
+            : `<img data-mp-cover-img="true" src="" alt="" hidden />`;
+
+          return `<section class="vsl-mp-shell" data-vsl-music-player="true" data-mp-tone="${escapeHtml(bgStyle.tone)}" style="--mp-width:${resolvedConfig.widthPx}px;--mp-min-h:${resolvedConfig.minHeightPx}px;--mp-accent:${escapeHtml(bgStyle.accent)};--mp-surface:${escapeHtml(bgStyle.surfaceOverlay)};background:${escapeHtml(bgStyle.background)}"${scrollAttr}>
+  <audio class="vsl-mp-audio" data-mp-audio="true" preload="metadata"${initAudioSrc && !(isInitialRadio && resolvedRadio.protocol === 'rtmp' && !resolvedRadio.fallbackHttpUrl) ? ` src="${escapeHtml(initAudioSrc)}"` : ''}></audio>
+  <div class="vsl-mp-glass">
+    <div class="vsl-mp-topbar">
+      <div class="vsl-mp-spacer" aria-hidden="true"></div>
+      <div class="vsl-mp-tabs" role="tablist" aria-label="Music player views">
+        <button type="button" role="tab" class="vsl-mp-tab is-active" data-mp-tab="player" aria-selected="true" aria-label="Now Playing View"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+        ${tracksTabBtnHtml}
+        <button type="button" role="tab" class="vsl-mp-tab" data-mp-tab="info" aria-selected="false" aria-label="Music Information View"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></button>
+      </div>
+      <div class="vsl-mp-top-right">${radioToggleHtml}</div>
+    </div>
+
+    <div class="vsl-mp-layout" data-mp-layout="true">
+      <div class="vsl-mp-main">
+        <div class="vsl-mp-pane" data-mp-pane="player">
+          <div class="vsl-mp-cover-wrap">
+            <div class="vsl-mp-cover-box">
+              ${coverImgHtml}
+              <div class="vsl-mp-cover-fallback" data-mp-cover-fallback="true"${initCover ? ' hidden' : ''}><svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+              <span class="vsl-mp-cover-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg></span>
+            </div>
+          </div>
+          <div class="vsl-mp-meta-row">
+            <div class="vsl-mp-meta-text">
+              <h4 class="vsl-mp-title" data-mp-title="true">${escapeHtml(initTitle)}</h4>
+              <p class="vsl-mp-artist" data-mp-artist="true">${escapeHtml(initArtist)}</p>
+              <p class="vsl-mp-album" data-mp-album="true"${initAlbum ? '' : ' hidden'}>${escapeHtml(initAlbum)}</p>
+            </div>
+            <div class="vsl-mp-meta-actions">
+              <button type="button" class="vsl-mp-icon-btn" data-mp-fav="true" aria-label="Favorite track" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button>
+              <button type="button" class="vsl-mp-icon-btn" data-mp-share="true" aria-label="Share track link"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
+              <button type="button" class="vsl-mp-icon-btn" data-mp-open-info="true" aria-label="Open track information"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="vsl-mp-pane vsl-mp-info-pane" data-mp-pane="info" hidden>
+          <div class="vsl-mp-info-head">
+            <h4 data-mp-info-title="true">${escapeHtml(initTitle)}</h4>
+            <p data-mp-info-artist="true">${escapeHtml(initArtist)}</p>
+          </div>
+          <dl class="vsl-mp-info-grid">
+            <div><dt>Source</dt><dd data-mp-info-source="true">${isInitialRadio ? escapeHtml(RADIO_PROTOCOL_LABELS[resolvedRadio.protocol]) : 'Media Library'}</dd></div>
+            <div><dt>Format / Bitrate</dt><dd data-mp-info-format="true">${escapeHtml(initFormat)}</dd></div>
+            <div><dt>Album / Stream</dt><dd data-mp-info-album="true">${escapeHtml(initAlbum || '—')}</dd></div>
+            <div><dt>Genre</dt><dd data-mp-info-genre="true">${escapeHtml(isInitialRadio ? resolvedRadio.genre || 'Live Radio' : firstTrack?.genre || '—')}</dd></div>
+          </dl>
+          <p class="vsl-mp-info-notes" data-mp-info-notes="true">${escapeHtml(isInitialRadio ? resolvedRadio.description || '' : firstTrack?.notes || '')}</p>
+        </div>
+
+        <div class="vsl-mp-scrubber-wrap">
+          <div class="vsl-mp-bar-track">
+            <div class="vsl-mp-bar-fill" data-mp-bar-fill="true" style="width:0%"></div>
+            <input type="range" class="vsl-mp-range" data-mp-scrubber="true" min="0" max="${Math.max(1, initDuration)}" step="0.1" value="0" aria-label="Seek playback position" />
+          </div>
+          <div class="vsl-mp-time-row">
+            <span data-mp-elapsed="true">${isInitialRadio ? 'STANDBY' : '0:00'}</span>
+            <span class="vsl-mp-format-badge" data-mp-format="true">${escapeHtml(initFormat)}</span>
+            <span data-mp-remaining="true">${isInitialRadio ? escapeHtml(resolvedRadio.protocol.toUpperCase()) : escapeHtml(formatRemainingTime(0, initDuration))}</span>
+          </div>
+        </div>
+
+        <div class="vsl-mp-notice" data-mp-notice="true" hidden></div>
+
+        <div class="vsl-mp-transport">
+          <button type="button" class="vsl-mp-ctrl-btn vsl-mp-seek-btn" data-mp-seek="-10" aria-label="Rewind 10 seconds"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>10</span></button>
+          <button type="button" class="vsl-mp-ctrl-btn" data-mp-prev="true" aria-label="Previous track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="4" width="2.5" height="16" rx="1"/></svg></button>
+          <button type="button" class="vsl-mp-play-btn" data-mp-play="true" aria-label="Play audio"><svg data-mp-icon-play="true" viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg><svg class="vsl-mp-is-hidden" data-mp-icon-pause="true" viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1.2"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2"/></svg></button>
+          <button type="button" class="vsl-mp-ctrl-btn" data-mp-next="true" aria-label="Next track"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.5" y="4" width="2.5" height="16" rx="1"/></svg></button>
+          <button type="button" class="vsl-mp-ctrl-btn vsl-mp-seek-btn" data-mp-seek="10" aria-label="Forward 10 seconds"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>10</span></button>
+        </div>
+
+        <div class="vsl-mp-utility">
+          <div class="vsl-mp-util-group">
+            <button type="button" class="vsl-mp-icon-btn${resolvedConfig.defaultShuffle ? ' is-active' : ''}" data-mp-shuffle="true" aria-label="Toggle random shuffle playlist" aria-pressed="${resolvedConfig.defaultShuffle ? 'true' : 'false'}"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg></button>
+            <button type="button" class="vsl-mp-icon-btn${resolvedConfig.defaultLoopMode !== 'off' ? ' is-active' : ''}" data-mp-loop="true" aria-label="Loop mode: ${escapeHtml(resolvedConfig.defaultLoopMode)}" aria-pressed="${resolvedConfig.defaultLoopMode !== 'off' ? 'true' : 'false'}"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><span class="vsl-mp-loop-badge" data-mp-loop-one="true"${resolvedConfig.defaultLoopMode === 'track' ? '' : ' hidden'}>1</span></button>
+          </div>
+          <div class="vsl-mp-util-group">
+            ${castBtnHtml}
+            <button type="button" class="vsl-mp-icon-btn" data-mp-mute="true" aria-label="Mute audio" aria-pressed="false"><svg data-mp-icon-vol="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="vsl-mp-is-hidden" data-mp-icon-mute="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg></button>
+            <input type="range" class="vsl-mp-vol-slider" data-mp-volume="true" min="0" max="1" step="0.02" value="${resolvedConfig.defaultVolume}" aria-label="Volume level" />
+            <button type="button" class="vsl-mp-icon-btn" data-mp-more="true" aria-label="Toggle music information"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="12" r="0.8" fill="currentColor"/><circle cx="12" cy="12" r="0.8" fill="currentColor"/><circle cx="15.5" cy="12" r="0.8" fill="currentColor"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="vsl-mp-queue" data-mp-pane="tracks" hidden>
+        <div class="vsl-mp-queue-head">
+          <strong>${escapeHtml(resolvedConfig.playlistTitle || 'Songs')}</strong>
+          <span>${visibleTracks.length} ${visibleTracks.length === 1 ? 'track' : 'tracks'}</span>
+        </div>
+        <div class="vsl-mp-queue-list">${trackRowsHtml}${radioRowHtml}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="vsl-mp-cast-dialog" data-mp-cast-dialog="true" role="dialog" aria-label="Chromecast and streaming options" hidden>
+    <div class="vsl-mp-cast-head">
+      <strong>Chromecast &amp; Streaming</strong>
+      <button type="button" class="vsl-mp-icon-btn" data-mp-cast-close="true" aria-label="Close cast dialog">✕</button>
+    </div>
+    <p class="vsl-mp-cast-msg" data-mp-cast-msg="true">Select a Chromecast / AirPlay receiver in your browser menu or copy the stream URL below.</p>
+    <div class="vsl-mp-cast-url-row">
+      <code data-mp-cast-url="true">${escapeHtml(initAudioSrc)}</code>
+      <button type="button" class="vsl-mp-cast-copy" data-mp-cast-copy="true">Copy URL</button>
+    </div>
+  </div>
+
+  ${resizeHandleHtml}
+  <script type="application/json" class="vsl-mp-config">${safeJson}</script>
+  <noscript>${initAudioSrc ? `<audio controls preload="metadata" src="${escapeHtml(initAudioSrc)}"></audio>` : ''}</noscript>
+</section>`;
+        }
         case 'media': {
           const safeSrc = escapeHtml(mapUrl(d.url || ''));
           if (d.mediaType === 'audio') {
@@ -701,9 +1033,778 @@ export function renderBlocksToStaticHtml(
         }
         case 'custom_file':
           return `<p class="vsl-attachment"${scrollAttr}><a href="${escapeHtml(sanitizeUrl(d.fileUrl || '#'))}" download>${escapeHtml(d.fileName || 'Download attachment')}</a></p>`;
+
+        case 'hr_separator': {
+          const cfg = normalizeHrSeparator(d.hrSeparator);
+          const color = sanitizeCssColor(cfg.color, '#2563eb');
+          const secondary = sanitizeCssColor(cfg.secondaryColor || '#06b6d4', '#06b6d4');
+          const alignClass =
+            cfg.align === 'left' ? ' is-left' : cfg.align === 'right' ? ' is-right' : ' is-center';
+          const wrapStyle = `margin:${cfg.spacingY}px 0;`;
+          const innerStyle = `width:${cfg.widthPct}%;--vsl-hr-color:${color};--vsl-hr-color-2:${secondary};--vsl-hr-h:${cfg.thicknessPx}px;`;
+          const labelHtml = cfg.label
+            ? `<span class="vsl-hr-label">${escapeHtml(cfg.label)}</span>`
+            : '';
+          if (cfg.style === 'wave') {
+            return `<div class="vsl-hr-wrap vsl-hr-wave${alignClass}"${scrollAttr} style="${wrapStyle}"><div class="vsl-hr-inner" style="${innerStyle}"><svg viewBox="0 0 240 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 8 Q 15 1, 30 8 T 60 8 T 90 8 T 120 8 T 150 8 T 180 8 T 210 8 T 240 8" fill="none" stroke="${escapeHtml(color)}" stroke-width="${Math.max(1.5, cfg.thicknessPx)}" stroke-linecap="round"/></svg>${labelHtml}</div></div>`;
+          }
+          if (cfg.style === 'ornament') {
+            return `<div class="vsl-hr-wrap vsl-hr-ornament${alignClass}"${scrollAttr} style="${wrapStyle}"><div class="vsl-hr-inner" style="${innerStyle}"><span class="vsl-hr-line"></span><span class="vsl-hr-diamond" aria-hidden="true">◆</span>${labelHtml}<span class="vsl-hr-line"></span></div></div>`;
+          }
+          return `<div class="vsl-hr-wrap vsl-hr-${escapeHtml(cfg.style)}${alignClass}"${scrollAttr} style="${wrapStyle}"><div class="vsl-hr-inner" style="${innerStyle}">${
+            cfg.label
+              ? `<span class="vsl-hr-line"></span>${labelHtml}<span class="vsl-hr-line"></span>`
+              : `<hr class="vsl-hr-rule" />`
+          }</div></div>`;
+        }
+
+        case 'responsive_embed': {
+          const cfg = normalizeResponsiveEmbed(d.responsiveEmbed);
+          if (!isSafeHttpEmbedUrl(cfg.url)) return '';
+          const ratioMap: Record<string, string> = {
+            '16/9': '56.25%',
+            '4/3': '75%',
+            '1/1': '100%',
+            '21/9': '42.857%',
+            '9/16': '177.778%',
+          };
+          const padBottom = ratioMap[cfg.aspectRatio] || '56.25%';
+          const styleBox =
+            cfg.aspectRatio === 'custom'
+              ? `height:${cfg.customHeightPx}px;padding-bottom:0;`
+              : `padding-bottom:${padBottom};`;
+          const radiusStyle = `border-radius:${cfg.rounded ? '12px' : '0px'};${cfg.bordered ? '' : 'border:0;'}`;
+          return `<figure class="vsl-embed-figure"${scrollAttr} style="max-width:${cfg.maxWidthPx}px"><div class="vsl-embed-frame" style="${styleBox}${radiusStyle}"><iframe src="${escapeHtml(cfg.url)}" title="${escapeHtml(cfg.title)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" allowfullscreen></iframe></div>${
+            cfg.caption ? `<figcaption>${escapeHtml(cfg.caption)}</figcaption>` : ''
+          }</figure>`;
+        }
+
+        case 'social_embed': {
+          const cfg = normalizeSocialEmbed(d.socialEmbed);
+          const resolved = resolveSocialEmbed(cfg);
+          const themeCls = cfg.theme === 'dark' ? ' is-dark' : cfg.theme === 'light' ? ' is-light' : '';
+          if (resolved.embedSrc) {
+            const aspectMap: Record<string, string> = {
+              '16/9': '56.25%',
+              '4/3': '75%',
+              '1/1': '100%',
+              '9/16': '125%',
+              '21/9': '42.857%',
+            };
+            const isAudioCard = resolved.platform === 'spotify' || resolved.platform === 'soundcloud';
+            const boxStyle = isAudioCard
+              ? `height:${cfg.compact ? 152 : 232}px;padding-bottom:0;`
+              : `padding-bottom:${aspectMap[cfg.aspectRatio] || aspectMap[resolved.defaultAspect] || '56.25%'};`;
+            return `<figure class="vsl-social-embed vsl-social-${escapeHtml(resolved.platform)}${themeCls}"${scrollAttr}><div class="vsl-embed-frame" style="${boxStyle}"><iframe src="${escapeHtml(resolved.embedSrc)}" title="${escapeHtml(cfg.title || resolved.platformLabel)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" allowfullscreen></iframe></div>${
+              cfg.excerpt ? `<figcaption>${escapeHtml(cfg.excerpt)}</figcaption>` : ''
+            }</figure>`;
+          }
+          const safeLink = resolved.safeLinkUrl || '#';
+          return `<article class="vsl-social-card vsl-social-${escapeHtml(resolved.platform)}${themeCls}"${scrollAttr}><div class="vsl-social-card-head"><span class="vsl-social-badge" style="color:${escapeHtml(resolved.brandColor)}">${escapeHtml(resolved.platformLabel)}</span>${
+            cfg.authorHandle ? `<span class="vsl-social-handle">${escapeHtml(cfg.authorHandle)}</span>` : ''
+          }</div><div class="vsl-social-card-body"><h4>${escapeHtml(cfg.title || resolved.platformLabel)}</h4>${
+            cfg.excerpt ? `<p>${escapeHtml(cfg.excerpt)}</p>` : ''
+          }</div><div class="vsl-social-card-foot"><a href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">Open on ${escapeHtml(resolved.platformLabel)} →</a></div></article>`;
+        }
+
+        case 'cta_button': {
+          const cfg = normalizeCtaButton(d.ctaButton);
+          const safeHref = escapeHtml(sanitizeUrl(cfg.url || '#'));
+          const bg1 = sanitizeCssColor(cfg.bgColor, '#2563eb');
+          const bg2 = sanitizeCssColor(cfg.bgGradientTo || '#06b6d4', '#06b6d4');
+          const textC = sanitizeCssColor(cfg.textColor, '#ffffff');
+          const borderC = sanitizeCssColor(cfg.borderColor, '#1d4ed8');
+          const depthC = sanitizeCssColor(cfg.depthColor || '#1e3a8a', '#1e3a8a');
+          const bgVal = cfg.useGradient ? `linear-gradient(135deg, ${bg1}, ${bg2})` : bg1;
+          const alignCls =
+            cfg.align === 'center' ? ' is-center' : cfg.align === 'right' ? ' is-right' : ' is-left';
+          const iconSize = cfg.size === 'sm' ? 14 : cfg.size === 'xl' ? 20 : cfg.size === 'lg' ? 18 : 16;
+          const iconSvg = cfg.icon && cfg.icon !== 'none' ? renderCtaIconSvg(cfg.icon, iconSize) : '';
+          const iconHtml = iconSvg
+            ? `<span class="vsl-cta-icon" aria-hidden="true">${iconSvg}</span>`
+            : '';
+          const labelSpan = `<span>${escapeHtml(cfg.label)}${cfg.sublabel ? `<small class="vsl-cta-sub">${escapeHtml(cfg.sublabel)}</small>` : ''}</span>`;
+          const innerContent = cfg.iconPosition === 'left' ? `${iconHtml}${labelSpan}` : `${labelSpan}${iconHtml}`;
+          const rippleC = sanitizeCssColor(cfg.rippleColor || '#ffffff', '#ffffff');
+          const classes = [
+            'vsl-cta-btn',
+            `vsl-cta-shape-${cfg.shape}`,
+            `vsl-cta-size-${cfg.size}`,
+            `vsl-cta-shadow-${cfg.shadow}`,
+            `vsl-cta-anim-${cfg.animation}`,
+            cfg.is3D ? 'is-3d' : '',
+            cfg.rainbowEffect ? 'is-rainbow' : '',
+            cfg.rippleEffect ? 'has-ripple' : '',
+            cfg.align === 'full' ? 'is-full' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          const targetAttr = cfg.openInNewTab ? ' target="_blank" rel="noopener noreferrer"' : '';
+          const rippleAttr = cfg.rippleEffect ? ' data-vsl-ripple="true"' : '';
+          const styleAttr = `--vsl-cta-bg:${bgVal};--vsl-cta-color:${textC};--vsl-cta-border:${borderC};--vsl-cta-depth:${depthC};--vsl-cta-ripple:${rippleC};`;
+          return `<div class="vsl-cta-wrap${alignCls}"${scrollAttr}><a href="${safeHref}" class="${classes}" style="${styleAttr}"${rippleAttr}${targetAttr}>${innerContent}</a></div>`;
+        }
+
+        case 'share_buttons': {
+          const cfg = normalizeShareButtons(d.shareButtons);
+          const alignCls =
+            cfg.align === 'center' ? ' is-center' : cfg.align === 'right' ? ' is-right' : ' is-left';
+          const customTitle = cfg.customTitle || '';
+          const customUrl = cfg.customUrl ? sanitizeUrl(cfg.customUrl) : '';
+          const showLabels = cfg.layout !== 'icons-only';
+          const useTransparentPill = cfg.transparentPillLogo !== false;
+          const alpha = Math.max(0, Math.min(1, (cfg.pillOpacityPct ?? 18) / 100));
+          const buttonsHtml = cfg.networks
+            .map((net) => {
+              const meta = SHARE_NETWORK_META[net];
+              const label = meta ? meta.label : net;
+              const brandHex = meta ? meta.color : sanitizeCssColor(cfg.accentColor, '#2563eb');
+              const logoSvg = SHARE_NETWORK_SVGS[net] || '';
+              const logoSpan = logoSvg ? `<span class="vsl-share-logo" aria-hidden="true">${logoSvg}</span>` : '';
+              const textSpan = showLabels ? `<span class="vsl-share-text">${escapeHtml(label)}</span>` : '';
+              const pillBg = useTransparentPill
+                ? hexToRgba(cfg.style === 'brand' ? brandHex : sanitizeCssColor(cfg.accentColor, '#2563eb'), alpha)
+                : '';
+              const pillBorder = useTransparentPill
+                ? hexToRgba(cfg.style === 'brand' ? brandHex : sanitizeCssColor(cfg.accentColor, '#2563eb'), Math.min(0.65, alpha + 0.24))
+                : '';
+              const styleParts: string[] = [];
+              if (meta) styleParts.push(`--vsl-net-color:${escapeHtml(brandHex)}`);
+              if (useTransparentPill) {
+                styleParts.push(`--vsl-share-pill-bg:${pillBg}`);
+                styleParts.push(`--vsl-share-pill-border:${pillBorder}`);
+              }
+              const btnColorStyle = styleParts.length ? ` style="${styleParts.join(';')}"` : '';
+              const cls = `vsl-share-btn vsl-share-${escapeHtml(net)}${useTransparentPill ? ' is-transparent-pill' : ''}`;
+              if (net === 'copy') {
+                return `<button type="button" class="${cls}" data-vsl-share-copy="true" data-share-url="${escapeHtml(customUrl)}" aria-label="Copy page link"${btnColorStyle}>${logoSpan}${textSpan}</button>`;
+              }
+              if (net === 'native') {
+                return `<button type="button" class="${cls}" data-vsl-share-native="true" data-share-title="${escapeHtml(customTitle)}" data-share-url="${escapeHtml(customUrl)}" aria-label="Share via device"${btnColorStyle}>${logoSpan}${textSpan}</button>`;
+              }
+              const href = buildShareHref(net, customUrl || 'https://verselio.studio', customTitle || 'Verselio Publication');
+              return `<a href="${escapeHtml(href)}" class="${cls}" data-vsl-share-net="${escapeHtml(net)}" data-share-title="${escapeHtml(customTitle)}" data-share-url="${escapeHtml(customUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Share on ${escapeHtml(label)}"${btnColorStyle}>${logoSpan}${textSpan}</a>`;
+            })
+            .join('');
+          const accent = sanitizeCssColor(cfg.accentColor, '#2563eb');
+          return `<div class="vsl-share-bar vsl-share-layout-${escapeHtml(cfg.layout)} vsl-share-style-${escapeHtml(cfg.style)}${useTransparentPill ? ' has-transparent-pills' : ''}${alignCls}" data-vsl-share-bar="true"${scrollAttr} style="--vsl-share-accent:${accent};--vsl-share-pill-alpha:${alpha.toFixed(2)}">${
+            cfg.heading ? `<span class="vsl-share-heading">${escapeHtml(cfg.heading)}</span>` : ''
+          }<div class="vsl-share-list">${buttonsHtml}</div></div>`;
+        }
+
+        case 'qr_code': {
+          const cfg = normalizeQrCodeConfig(d.qrCode);
+          const resolvedCfg = cfg.logoUrl ? { ...cfg, logoUrl: mapUrl(cfg.logoUrl) } : cfg;
+          const qrResult = renderQrCodeSvg(resolvedCfg, `vslqr-${block.id}`);
+          const alignCls =
+            cfg.align === 'left' ? ' is-left' : cfg.align === 'right' ? ' is-right' : ' is-center';
+          const frameCls = `vsl-qr-frame-${escapeHtml(cfg.frameStyle)}`;
+          const animCls = `vsl-qr-anim-${escapeHtml(cfg.animation)}`;
+          const scanLineHtml =
+            cfg.animation === 'scan-laser' ? '<span class="vsl-qr-scan-beam" aria-hidden="true"></span>' : '';
+          const badgeHtml =
+            cfg.frameStyle === 'badge-bottom' || cfg.frameStyle === 'ticket'
+              ? `<div class="vsl-qr-frame-label">${escapeHtml(cfg.frameLabel || 'SCAN TO EXPLORE')}</div>`
+              : '';
+          return `<figure class="vsl-qr-wrap${alignCls}"${scrollAttr}><div class="vsl-qr-card ${frameCls} ${animCls}" data-vsl-qr-card="true" style="--vsl-qr-accent:${escapeHtml(sanitizeCssColor(cfg.eyeColor || cfg.fgColor, '#2563eb'))}"><div class="vsl-qr-stage">${qrResult.svg}${scanLineHtml}</div>${badgeHtml}${
+            cfg.caption ? `<figcaption class="vsl-qr-caption">${escapeHtml(cfg.caption)}</figcaption>` : ''
+          }<button type="button" class="vsl-qr-dl-btn" data-vsl-qr-download="true">Download QR (SVG)</button></div></figure>`;
+        }
+
+        case 'layout_grid': {
+          const cfg = normalizeLayoutGrid(d.layoutGrid);
+          const templateCols = cfg.columns.map((c) => `minmax(0, ${Math.max(1, c.weight)}fr)`).join(' ');
+          const bg = cfg.backgroundColor
+            ? `background:${sanitizeCssColor(cfg.backgroundColor, 'transparent')};`
+            : '';
+          const stackCls =
+            cfg.stackBelowPx === 960
+              ? 'vsl-stack-tablet'
+              : cfg.stackBelowPx === 640
+              ? 'vsl-stack-sm'
+              : 'vsl-stack-mobile';
+          const colsHtml = cfg.columns
+            .map((col) => {
+              const inner = renderBlocksToStaticHtml(col.blocks || [], animations, galleries, media, options);
+              return `<div class="vsl-grid-col">${inner || '<div class="vsl-grid-empty"></div>'}</div>`;
+            })
+            .join('');
+          return `<div class="vsl-layout-grid vsl-align-${escapeHtml(cfg.verticalAlign)} ${stackCls} vsl-surface-${escapeHtml(cfg.surface)}"${scrollAttr} style="--vsl-grid-cols:${templateCols};gap:${cfg.gapPx}px;padding:${cfg.paddingPx}px;${bg}">${colsHtml}</div>`;
+        }
+
+        case 'resizable_box': {
+          const cfg = normalizeResizableBox(d.resizableBox);
+          const inner = renderBlocksToStaticHtml(cfg.blocks || [], animations, galleries, media, options);
+          const alignStyle =
+            cfg.align === 'left'
+              ? 'margin-left:0;margin-right:auto'
+              : cfg.align === 'right'
+              ? 'margin-left:auto;margin-right:0'
+              : 'margin-left:auto;margin-right:auto';
+          const toolbarHtml =
+            cfg.allowVisitorResize || cfg.showSizePresets
+              ? `<div class="vsl-rbox-bar"><span class="vsl-rbox-title">${escapeHtml(cfg.title || 'Resizable Container')}</span>${
+                  cfg.showSizePresets
+                    ? `<div class="vsl-rbox-presets" role="group" aria-label="Container width presets"><button type="button" data-vsl-rbox-width="50">50%</button><button type="button" data-vsl-rbox-width="75">75%</button><button type="button" data-vsl-rbox-width="100">100%</button></div>`
+                    : ''
+                }</div>`
+              : '';
+          const handleHtml = cfg.allowVisitorResize
+            ? `<button type="button" class="vsl-resize-handle" data-vsl-resize-handle="true" aria-label="Drag to resize container width"><span></span></button>`
+            : '';
+          return `<section class="vsl-resizable-box vsl-rbox-surface-${escapeHtml(cfg.surface)}${cfg.allowVisitorResize ? ' is-user-resizable' : ''}" data-vsl-resizable="${cfg.allowVisitorResize ? 'true' : 'false'}" data-min-w="${cfg.minWidthPx}" data-max-w="${cfg.maxWidthPx}"${scrollAttr} style="width:${cfg.initialWidthPct}%;min-width:${Math.min(cfg.minWidthPx, 280)}px;max-width:${cfg.maxWidthPx}px;min-height:${cfg.initialHeightPx}px;padding:${cfg.paddingPx}px;${alignStyle}">${toolbarHtml}<div class="vsl-rbox-body">${inner}</div>${handleHtml}</section>`;
+        }
+
+        case 'asset_ticker': {
+          const cfg = normalizeAssetTickerConfig(d.assetTicker);
+          const designMeta = ASSET_TICKER_DESIGNS.find((x) => x.id === cfg.design) || ASSET_TICKER_DESIGNS[0];
+          const visibleAssets = cfg.assets.filter((a) => cfg.showCategories.includes(a.category));
+          const sentiment = computeOverallMarketSentiment(visibleAssets);
+          const accent = sanitizeCssColor(cfg.accentColor || designMeta.accentDefault, '#2563eb');
+          const defaultPeriod = cfg.defaultPeriod || '1M';
+          const initialChartAsset =
+            visibleAssets.find((a) => a.id === cfg.selectedChartAssetId) || visibleAssets[0];
+          const isDarkTheme = designMeta.theme === 'dark';
+
+          const safeConfigJson = JSON.stringify({
+            enableLiveRefresh: cfg.enableLiveRefresh,
+            refreshIntervalSec: cfg.refreshIntervalSec,
+            animation: cfg.animation,
+            speedSec: cfg.speedSec,
+            currency: 'USD',
+            showHistoricalChart: cfg.showHistoricalChart !== false,
+            defaultPeriod,
+            selectedAssetId: initialChartAsset?.id || '',
+          }).replace(/</g, '\\u003c');
+
+          const cgMap: Record<string, string> = {
+            BTC: 'bitcoin',
+            ETH: 'ethereum',
+            SOL: 'solana',
+            XRP: 'ripple',
+            LINK: 'chainlink',
+            ADA: 'cardano',
+            AVAX: 'avalanche-2',
+            USDC: 'usd-coin',
+            PYUSD: 'paypal-usd',
+            EURC: 'euro-coin',
+            USDT: 'tether',
+          };
+
+          const renderAssetCard = (asset: (typeof visibleAssets)[number]) => {
+            const drawdown = computeAthDrawdownPct(asset.priceUsd, asset.athUsd);
+            const isUp = asset.change24hPct >= 0;
+            const sparkSvg = renderSparklineSvg(asset.sparkline, isUp ? '#10b981' : '#f43f5e');
+            const catLabel = getAssetCategoryLabel(asset.category);
+            const isSelected = initialChartAsset && asset.id === initialChartAsset.id;
+            const regimeHtml = cfg.showBullBearBadge
+              ? `<span class="vsl-at-regime is-${asset.marketRegime}">${asset.marketRegime === 'bull' ? '▲ BULL' : asset.marketRegime === 'bear' ? '▼ BEAR' : '● PEG / NEUTRAL'}</span>`
+              : '';
+            const micHtml = asset.mic
+              ? `<span class="vsl-at-mic" title="ISO 10383 Market Identifier Code">${escapeHtml(asset.mic)}</span>`
+              : '';
+            const metricsHtml = [
+              cfg.showMarketCap
+                ? `<div><dt>Mkt Cap</dt><dd data-at-mcap="true">${escapeHtml(formatCompactUsd(asset.marketCapUsd))}</dd></div>`
+                : '',
+              cfg.showVolume24h
+                ? `<div><dt>24h Vol</dt><dd data-at-vol="true">${escapeHtml(formatCompactUsd(asset.volume24hUsd))}</dd></div>`
+                : '',
+              cfg.showAth
+                ? `<div><dt>ATH</dt><dd>${escapeHtml(formatAssetPriceUsd(asset.athUsd))} <em>(${drawdown.toFixed(1)}%)</em></dd></div>`
+                : '',
+              cfg.showCirculatingSupply
+                ? `<div><dt>Supply</dt><dd>${escapeHtml(formatCirculatingSupply(asset.circulatingSupply, asset.supplyUnit))}</dd></div>`
+                : '',
+            ]
+              .filter(Boolean)
+              .join('');
+            return `<article class="vsl-at-item${isSelected ? ' is-chart-active' : ''}" data-at-asset-id="${escapeHtml(asset.id)}" data-at-cat="${escapeHtml(asset.category)}" data-at-symbol="${escapeHtml(asset.symbol)}" data-at-mic="${escapeHtml(asset.mic || '')}" data-at-cg="${escapeHtml(cgMap[asset.symbol] || '')}" data-at-price="${asset.priceUsd}" data-at-chg="${asset.change24hPct}">
+  <div class="vsl-at-head">
+    <div class="vsl-at-id">
+      <div class="vsl-at-sym-row"><strong class="vsl-at-sym">${escapeHtml(asset.symbol)}</strong>${micHtml}</div>
+      <span class="vsl-at-name">${escapeHtml(asset.name)}</span>
+      <span class="vsl-at-cat">${escapeHtml(catLabel)}${asset.issuer ? ` · ${escapeHtml(asset.issuer)}` : ''}</span>
+    </div>
+    ${regimeHtml}
+  </div>
+  <div class="vsl-at-price-row">
+    <span class="vsl-at-price" data-at-price-el="true">${escapeHtml(formatAssetPriceUsd(asset.priceUsd))}</span>
+    <span class="vsl-at-chg ${isUp ? 'is-up' : 'is-down'}" data-at-chg-el="true">${isUp ? '+' : ''}${asset.change24hPct.toFixed(2)}%</span>
+    ${sparkSvg}
+  </div>
+  ${metricsHtml ? `<dl class="vsl-at-metrics">${metricsHtml}</dl>` : ''}
+</article>`;
+          };
+
+          const cardsHtml = visibleAssets.map(renderAssetCard).join('');
+          const trackBody =
+            cfg.animation === 'marquee'
+              ? `<div class="vsl-at-marquee-viewport"><div class="vsl-at-marquee-track" style="--vsl-at-dur:${cfg.speedSec}s">${cardsHtml}${cardsHtml}</div></div>`
+              : `<div class="vsl-at-grid">${cardsHtml}</div>`;
+
+          const filterHtml = `<div class="vsl-at-filters" role="tablist" aria-label="Filter asset classes">
+  <button type="button" class="is-active" data-at-filter="all">All (${visibleAssets.length})</button>
+  ${cfg.showCategories.includes('crypto') ? `<button type="button" data-at-filter="crypto">Crypto</button>` : ''}
+  ${cfg.showCategories.includes('bank-stablecoin') ? `<button type="button" data-at-filter="bank-stablecoin">Bank Stablecoins</button>` : ''}
+  ${cfg.showCategories.includes('bank-equity') ? `<button type="button" data-at-filter="bank-equity">Bank Equities</button>` : ''}
+</div>`;
+
+          let historyChartHtml = '';
+          let historyDataScript = '';
+          if (cfg.showHistoricalChart !== false && initialChartAsset) {
+            const initSeries = getAssetHistorySeries(initialChartAsset, defaultPeriod);
+            const initSvg = renderAssetHistoryChartSvg(initialChartAsset, defaultPeriod, accent, isDarkTheme);
+            const historyPayload: Record<
+              string,
+              {
+                symbol: string;
+                name: string;
+                mic: string;
+                priceUsd: number;
+                periods: Record<
+                  string,
+                  {
+                    labels: string[];
+                    pointLabels: string[];
+                    values: number[];
+                    changePct: number;
+                    high: number;
+                    low: number;
+                  }
+                >;
+              }
+            > = {};
+            for (const a of visibleAssets) {
+              const per: Record<
+                string,
+                {
+                  labels: string[];
+                  pointLabels: string[];
+                  values: number[];
+                  changePct: number;
+                  high: number;
+                  low: number;
+                }
+              > = {};
+              for (const p of ASSET_HISTORY_PERIODS) {
+                const s = getAssetHistorySeries(a, p);
+                per[p] = {
+                  labels: s.labels,
+                  pointLabels: s.pointLabels,
+                  values: s.values,
+                  changePct: s.changePct,
+                  high: s.high,
+                  low: s.low,
+                };
+              }
+              historyPayload[a.id] = {
+                symbol: a.symbol,
+                name: a.name,
+                mic: a.mic || '',
+                priceUsd: a.priceUsd,
+                periods: per,
+              };
+            }
+            historyDataScript = `<script type="application/json" class="vsl-at-history-data">${JSON.stringify(historyPayload).replace(/</g, '\\u003c')}</script>`;
+            const assetSelectOptions = visibleAssets
+              .map(
+                (a) =>
+                  `<option value="${escapeHtml(a.id)}"${a.id === initialChartAsset.id ? ' selected' : ''}>${escapeHtml(a.symbol)}${a.mic ? ` (${escapeHtml(a.mic)})` : ''} — ${escapeHtml(a.name)}</option>`
+              )
+              .join('');
+            const periodButtons = ASSET_HISTORY_PERIODS.map(
+              (p) =>
+                `<button type="button" class="${p === defaultPeriod ? 'is-active' : ''}" data-at-period="${p}">${p}</button>`
+            ).join('');
+            historyChartHtml = `<div class="vsl-at-chart-box" data-at-chart-box="true">
+  <div class="vsl-at-chart-head">
+    <div class="vsl-at-chart-meta">
+      <select class="vsl-at-chart-select" data-at-chart-select="true" aria-label="Select asset for historical graph">${assetSelectOptions}</select>
+      <span class="vsl-at-chart-chg ${initSeries.changePct >= 0 ? 'is-up' : 'is-down'}" data-at-chart-chg="true">${initSeries.changePct >= 0 ? '+' : ''}${initSeries.changePct.toFixed(2)}% (${defaultPeriod})</span>
+      <span class="vsl-at-chart-range" data-at-chart-range="true">H ${escapeHtml(formatAssetPriceUsd(initSeries.high))} · L ${escapeHtml(formatAssetPriceUsd(initSeries.low))}</span>
+    </div>
+    <div class="vsl-at-periods" role="group" aria-label="Select historical period">${periodButtons}</div>
+  </div>
+  <div class="vsl-at-chart-stage" data-at-chart-stage="true">${initSvg}<div class="vsl-at-chart-tip" data-at-chart-tip="true" hidden></div></div>
+</div>`;
+          }
+
+          const overallLabel =
+            sentiment.regime === 'bull'
+              ? 'Bull Market Bias'
+              : sentiment.regime === 'bear'
+              ? 'Bear Market Bias'
+              : 'Balanced Market';
+
+          return `<section class="vsl-asset-ticker vsl-at-design-${escapeHtml(designMeta.id)} vsl-at-anim-${escapeHtml(cfg.animation)}${cfg.compactMode ? ' is-compact' : ''} vsl-at-pause-hover" data-vsl-asset-ticker="true"${scrollAttr} style="--vsl-at-accent:${accent}">
+  <header class="vsl-at-top">
+    <div class="vsl-at-title-group">
+      <h3 class="vsl-at-title">${escapeHtml(cfg.title)}</h3>
+      <p class="vsl-at-sub">Total Mkt Cap ${escapeHtml(formatCompactUsd(sentiment.totalMarketCapUsd))} · 24h Vol ${escapeHtml(formatCompactUsd(sentiment.totalVolume24hUsd))}</p>
+    </div>
+    <div class="vsl-at-status">
+      ${cfg.showBullBearBadge ? `<span class="vsl-at-overall is-${sentiment.regime}">${sentiment.regime === 'bull' ? '▲' : sentiment.regime === 'bear' ? '▼' : '●'} ${escapeHtml(overallLabel)} · ${sentiment.bullCount} Bull / ${sentiment.bearCount} Bear</span>` : ''}
+      <span class="vsl-at-stamp" data-at-stamp="true">${cfg.enableLiveRefresh ? 'Live Feed Ready' : 'Snapshot Feed'}</span>
+    </div>
+  </header>
+  ${filterHtml}
+  ${historyChartHtml}
+  ${trackBody}
+  <script type="application/json" class="vsl-at-config">${safeConfigJson}</script>
+  ${historyDataScript}
+</section>`;
+        }
+
+        case 'flickity_slider': {
+          const cfg = normalizeFlickitySlider(d.flickitySlider, media);
+          if (cfg.slides.length === 0) return '';
+          const accent = sanitizeCssColor(cfg.accentColor, '#2563eb');
+          const groupCount = Math.max(1, Math.ceil(cfg.slides.length / cfg.groupCells));
+          const safeCfgJson = JSON.stringify({
+            selectorStyle: cfg.selectorStyle,
+            selectorPosition: cfg.selectorPosition,
+            parallax: cfg.parallax,
+            groupCells: cfg.groupCells,
+            autoPlayMs: cfg.autoPlayMs,
+            pauseAutoPlayOnHover: cfg.pauseAutoPlayOnHover,
+            wrapAround: cfg.wrapAround,
+            freeScroll: cfg.freeScroll,
+            fade: cfg.fade,
+            draggable: cfg.draggable,
+            cellAlign: cfg.cellAlign,
+          }).replace(/</g, '\\u003c');
+
+          const slidesHtml = cfg.slides
+            .map((s, idx) => {
+              const imgSrc = escapeHtml(mapUrl(s.imageUrl));
+              const hasCaption = cfg.showCaptionOverlay && (s.title || s.subtitle || s.badge || s.linkUrl);
+              const linkHtml =
+                s.linkUrl && s.linkLabel
+                  ? `<a class="vsl-flk-link" href="${escapeHtml(sanitizeUrl(s.linkUrl))}">${escapeHtml(s.linkLabel)} →</a>`
+                  : '';
+              const captionHtml = hasCaption
+                ? `<div class="vsl-flk-caption">${s.badge ? `<span class="vsl-flk-badge">${escapeHtml(s.badge)}</span>` : ''}${s.title ? `<h4>${escapeHtml(s.title)}</h4>` : ''}${s.subtitle ? `<p>${escapeHtml(s.subtitle)}</p>` : ''}${linkHtml}</div>`
+                : '';
+              return `<div class="vsl-flk-cell${idx === 0 ? ' is-selected' : ''}" data-flk-idx="${idx}" role="group" aria-roledescription="slide" aria-label="Slide ${idx + 1} of ${cfg.slides.length}"><div class="vsl-flk-media">${imgSrc ? `<img src="${imgSrc}" alt="${escapeHtml(s.alt || s.title || '')}" loading="lazy" decoding="async" draggable="false" />` : ''}</div>${captionHtml}</div>`;
+            })
+            .join('');
+
+          const selectorItems =
+            cfg.selectorStyle === 'none'
+              ? ''
+              : Array.from({ length: groupCount }, (_, gIdx) => {
+                  const thumbSlide = cfg.slides[gIdx * cfg.groupCells] || cfg.slides[0];
+                  const activeCls = gIdx === 0 ? ' is-active' : '';
+                  if (cfg.selectorStyle === 'numbers') {
+                    return `<button type="button" class="vsl-flk-sel-btn vsl-flk-sel-num${activeCls}" data-flk-go="${gIdx}" aria-label="Go to slide group ${gIdx + 1}">${String(gIdx + 1).padStart(2, '0')}</button>`;
+                  }
+                  if (cfg.selectorStyle === 'thumbnails' && thumbSlide?.imageUrl) {
+                    return `<button type="button" class="vsl-flk-sel-btn vsl-flk-sel-thumb${activeCls}" data-flk-go="${gIdx}" aria-label="Go to slide ${gIdx + 1}"><img src="${escapeHtml(mapUrl(thumbSlide.imageUrl))}" alt="" loading="lazy" /></button>`;
+                  }
+                  return `<button type="button" class="vsl-flk-sel-btn vsl-flk-sel-${escapeHtml(cfg.selectorStyle)}${activeCls}" data-flk-go="${gIdx}" aria-label="Go to slide ${gIdx + 1}"></button>`;
+                }).join('');
+
+          const selectorHtml =
+            cfg.selectorStyle !== 'none'
+              ? `<div class="vsl-flk-selectors is-style-${escapeHtml(cfg.selectorStyle)} is-pos-${escapeHtml(cfg.selectorPosition)}" role="tablist" aria-label="Slide selector">${selectorItems}</div>`
+              : '';
+
+          const prevNextHtml = cfg.prevNextButtons
+            ? `<button type="button" class="vsl-flk-nav vsl-flk-prev" data-flk-prev="true" aria-label="Previous slide">‹</button><button type="button" class="vsl-flk-nav vsl-flk-next" data-flk-next="true" aria-label="Next slide">›</button>`
+            : '';
+
+          const isSideRail = cfg.selectorPosition === 'left' || cfg.selectorPosition === 'right';
+          return `<section class="vsl-flickity is-sel-${escapeHtml(cfg.selectorPosition)}${cfg.parallax ? ' has-parallax' : ''}${cfg.fade ? ' is-fade' : ''}${cfg.freeScroll ? ' is-freescroll' : ''}${cfg.draggable ? ' is-draggable' : ''}${isSideRail ? ' has-side-rail' : ''}" data-vsl-flickity="true"${scrollAttr} style="--vsl-flk-h:${cfg.heightPx}px;--vsl-flk-gap:${cfg.gapPx}px;--vsl-flk-groups:${cfg.groupCells};--vsl-flk-accent:${accent}" tabindex="0" aria-roledescription="carousel" aria-label="${escapeHtml(cfg.title || 'Interactive media slider')}">
+  ${cfg.title ? `<header class="vsl-flk-header"><h3>${escapeHtml(cfg.title)}</h3><span class="vsl-flk-counter" data-flk-counter="true">01 / ${String(groupCount).padStart(2, '0')}</span></header>` : ''}
+  <div class="vsl-flk-frame">
+    ${cfg.selectorPosition === 'left' ? selectorHtml : ''}
+    <div class="vsl-flk-stage">
+      <div class="vsl-flk-viewport" data-flk-viewport="true">
+        <div class="vsl-flk-track" data-flk-track="true">${slidesHtml}</div>
+      </div>
+      ${prevNextHtml}
+      ${cfg.selectorPosition === 'bottom-inside' || cfg.selectorPosition === 'top-inside' ? selectorHtml : ''}
+    </div>
+    ${cfg.selectorPosition === 'right' ? selectorHtml : ''}
+  </div>
+  ${cfg.selectorPosition === 'bottom-outside' ? selectorHtml : ''}
+  <script type="application/json" class="vsl-flk-config">${safeCfgJson}</script>
+</section>`;
+        }
+
+        case 'infinite_scroll': {
+          const cfg = normalizeInfiniteScroll(d.infiniteScroll);
+          const accent = sanitizeCssColor(cfg.accentColor, '#2563eb');
+          const prefix = options.relativePrefix || '';
+          const authorById = new Map((options.authors || []).map((a) => [a.id, a.name]));
+          const allPosts = (options.publishedPosts || [])
+            .filter((p) => p.status === 'published')
+            .filter((p) => !cfg.categoryFilter || (p.categoryIds || []).includes(cfg.categoryFilter));
+
+          const paywallImgResolved = cfg.paywallImageUrl
+            ? mapUrl(cfg.paywallImageUrl)
+            : DEFAULT_PAYWALL_ILLUSTRATION_DATA_URI;
+
+          const serializedPosts = allPosts.map((p) => {
+            const safeSlug = String(p.slug || p.id)
+              .toLowerCase()
+              .replace(/[^a-z0-9-_]/g, '-')
+              .replace(/-+/g, '-')
+              .replace(/^-|-$/g, '') || p.id;
+            const words = `${p.excerpt || ''} ${p.contentMarkdown || ''}`.trim().split(/\s+/).filter(Boolean).length;
+            const readMin = Math.max(1, Math.round(words / 200));
+            return {
+              id: p.id,
+              title: p.title,
+              href: `${prefix}posts/${safeSlug}.html`,
+              monthFolder: p.monthFolder,
+              author: authorById.get(p.authorId) || 'Editorial',
+              readMin,
+              excerpt: p.excerpt || '',
+              heroImage: p.heroImage ? mapUrl(p.heroImage) : '',
+              paywalled: Boolean(p.paywall?.enabled),
+              paywallPrice: p.paywall?.enabled ? Number(p.paywall.price || 0) : 0,
+              paywallCurrency: p.paywall?.currency || 'USD',
+              paywallPreview: p.paywall?.previewExcerpt || p.excerpt || '',
+            };
+          });
+
+          const renderFeedItemHtml = (item: (typeof serializedPosts)[number]) => {
+            if (item.paywalled) {
+              return `<article class="vsl-inf-card vsl-inf-paywall-card">
+  <div class="vsl-inf-pw-media">
+    <img src="${escapeHtml(paywallImgResolved)}" alt="${escapeHtml(cfg.paywallHeading)}" loading="lazy" decoding="async" />
+    <span class="vsl-inf-pw-badge">${escapeHtml(cfg.paywallBadgeLabel)} · $${item.paywallPrice.toFixed(2)} ${escapeHtml(item.paywallCurrency)}</span>
+  </div>
+  <div class="vsl-inf-body">
+    <div class="vsl-inf-meta">${cfg.showDate ? `<span>${escapeHtml(item.monthFolder)}</span>` : ''}${cfg.showAuthor ? `<span>${escapeHtml(item.author)}</span>` : ''}</div>
+    <h4 class="vsl-inf-title"><a href="${escapeHtml(item.href)}">${escapeHtml(item.title)}</a></h4>
+    <p class="vsl-inf-pw-heading">${escapeHtml(cfg.paywallHeading)}</p>
+    <p class="vsl-inf-excerpt">${escapeHtml(cfg.paywallDescription)}</p>
+    <a class="vsl-inf-pw-btn" href="${escapeHtml(item.href)}">${escapeHtml(cfg.paywallButtonLabel)} →</a>
+  </div>
+</article>`;
+            }
+            return `<article class="vsl-inf-card">
+  ${item.heroImage ? `<a class="vsl-inf-thumb" href="${escapeHtml(item.href)}"><img src="${escapeHtml(item.heroImage)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" /></a>` : ''}
+  <div class="vsl-inf-body">
+    <div class="vsl-inf-meta">${cfg.showDate ? `<span>${escapeHtml(item.monthFolder)}</span>` : ''}${cfg.showAuthor ? `<span>${escapeHtml(item.author)}</span>` : ''}${cfg.showReadTime ? `<span>${item.readMin} min read</span>` : ''}</div>
+    <h4 class="vsl-inf-title"><a href="${escapeHtml(item.href)}">${escapeHtml(item.title)}</a></h4>
+    ${cfg.showExcerpt && item.excerpt ? `<p class="vsl-inf-excerpt">${escapeHtml(item.excerpt)}</p>` : ''}
+    <a class="vsl-inf-read" href="${escapeHtml(item.href)}">Read Article →</a>
+  </div>
+</article>`;
+          };
+
+          const initialSlice = serializedPosts.slice(0, cfg.postsPerBatch);
+          const remainingCount = Math.max(0, serializedPosts.length - initialSlice.length);
+          const payloadJson = JSON.stringify({
+            posts: serializedPosts,
+            batchSize: cfg.postsPerBatch,
+            loadMode: cfg.loadMode,
+            showExcerpt: cfg.showExcerpt,
+            showDate: cfg.showDate,
+            showAuthor: cfg.showAuthor,
+            showReadTime: cfg.showReadTime,
+            paywallImageUrl: paywallImgResolved,
+            paywallBadgeLabel: cfg.paywallBadgeLabel,
+            paywallHeading: cfg.paywallHeading,
+            paywallDescription: cfg.paywallDescription,
+            paywallButtonLabel: cfg.paywallButtonLabel,
+            endMessage: cfg.endMessage,
+          }).replace(/</g, '\\u003c');
+
+          return `<section class="vsl-inf-scroll vsl-inf-layout-${escapeHtml(cfg.layout)}" data-vsl-infinite-scroll="true" data-inf-rendered="${initialSlice.length}"${scrollAttr} style="--vsl-inf-accent:${accent}">
+  ${cfg.heading || cfg.subtitle ? `<header class="vsl-inf-head">${cfg.heading ? `<h3>${escapeHtml(cfg.heading)}</h3>` : ''}${cfg.subtitle ? `<p>${escapeHtml(cfg.subtitle)}</p>` : ''}</header>` : ''}
+  <div class="vsl-inf-list" data-inf-list="true">${initialSlice.map(renderFeedItemHtml).join('') || '<p class="vsl-inf-empty">No published posts match this feed yet.</p>'}</div>
+  <div class="vsl-inf-footer">
+    ${remainingCount > 0 ? `<button type="button" class="vsl-inf-more-btn" data-inf-more="true">Load More Posts (${remainingCount} remaining)</button>` : ''}
+    <div class="vsl-inf-sentinel" data-inf-sentinel="true" aria-hidden="true"></div>
+    <p class="vsl-inf-status" data-inf-status="true"${remainingCount > 0 ? ' hidden' : ''}>${escapeHtml(cfg.endMessage)}</p>
+  </div>
+  <script type="application/json" class="vsl-inf-data">${payloadJson}</script>
+</section>`;
+        }
+
+        case 'tabs': {
+          const cfg = normalizeTabsBlock(d.tabsBlock);
+          const accent = sanitizeCssColor(cfg.accentColor, '#2563eb');
+          const activeIdx = cfg.visibilityMode === 'hidden-until-selected' ? -1 : cfg.defaultActiveIndex;
+          const groupId = `vsl-tabs-${escapeHtml(block.id || String(blockIdx))}`;
+
+          const tabButtonsHtml = cfg.tabs
+            .map((tab, idx) => {
+              const isSelected = idx === activeIdx;
+              const tId = `${groupId}-tab-${idx}`;
+              const pId = `${groupId}-panel-${idx}`;
+              return `<button type="button" id="${tId}" role="tab" class="vsl-tab-btn${isSelected ? ' is-active' : ''}" aria-selected="${isSelected ? 'true' : 'false'}" aria-controls="${pId}" data-vsl-tab-idx="${idx}">${tab.badge ? `<span class="vsl-tab-badge">${escapeHtml(tab.badge)}</span>` : ''}<span class="vsl-tab-label">${escapeHtml(tab.title)}</span>${tab.subtitle ? `<span class="vsl-tab-sub">${escapeHtml(tab.subtitle)}</span>` : ''}</button>`;
+            })
+            .join('');
+
+          const panelsHtml = cfg.tabs
+            .map((tab, idx) => {
+              const isSelected = idx === activeIdx;
+              const tId = `${groupId}-tab-${idx}`;
+              const pId = `${groupId}-panel-${idx}`;
+              const mdHtml = tab.content ? markdownToSafeHtml(tab.content) : '';
+              const nestedHtml =
+                Array.isArray(tab.blocks) && tab.blocks.length > 0
+                  ? renderBlocksToStaticHtml(tab.blocks, animations, galleries, media, options)
+                  : '';
+              return `<div id="${pId}" role="tabpanel" aria-labelledby="${tId}" class="vsl-tab-panel${isSelected ? ' is-active' : ''}" data-vsl-panel-idx="${idx}"${isSelected ? '' : ' hidden'}>${mdHtml}${nestedHtml}</div>`;
+            })
+            .join('');
+
+          const toggleHideBtn =
+            cfg.allowHideContent || cfg.visibilityMode !== 'show-selected'
+              ? `<button type="button" class="vsl-tabs-hide-btn" data-vsl-tabs-hide="true"${activeIdx === -1 ? ' hidden' : ''}>Hide Content</button>`
+              : '';
+
+          return `<section class="vsl-tabs vsl-tabs-layout-${escapeHtml(cfg.layout)}" data-vsl-tabs="true" data-tabs-mode="${escapeHtml(cfg.visibilityMode)}" data-allow-hide="${cfg.allowHideContent || cfg.visibilityMode !== 'show-selected' ? 'true' : 'false'}"${scrollAttr} style="--vsl-tabs-accent:${accent}">
+  ${cfg.heading || toggleHideBtn ? `<header class="vsl-tabs-header">${cfg.heading ? `<h3>${escapeHtml(cfg.heading)}</h3>` : '<span></span>'}${toggleHideBtn}</header>` : ''}
+  <div class="vsl-tabs-shell">
+    <div class="vsl-tabs-list" role="tablist" aria-label="${escapeHtml(cfg.heading || 'Tabbed sections')}">${tabButtonsHtml}</div>
+    <div class="vsl-tabs-panels">
+      ${panelsHtml}
+      <div class="vsl-tabs-placeholder" data-vsl-tabs-empty="true"${activeIdx === -1 ? '' : ' hidden'}>Select any tab above to display its content.</div>
+    </div>
+  </div>
+</section>`;
+        }
+
+        case 'poll': {
+          const cfg = normalizePollBlock(d.pollBlock);
+          const accent = sanitizeCssColor(cfg.accentColor, '#2563eb');
+          const ledgerEntry = options.pollLedger?.[cfg.pollId];
+          const initialCounts: Record<string, number> = {};
+          for (const opt of cfg.options) {
+            initialCounts[opt.id] = Math.max(0, Number(ledgerEntry?.counts?.[opt.id]) || 0);
+          }
+          const initialResults = computePollResults(cfg.options, initialCounts);
+          const iconSvg = cfg.icon !== 'none' ? renderPollIconSvg(cfg.icon, 22) : '';
+
+          const bgStyles: string[] = [`--vsl-poll-accent:${accent}`];
+          let hasCustomBg = false;
+          if (cfg.backgroundType === 'color') {
+            bgStyles.push(`background:${sanitizeCssColor(cfg.backgroundColor, '#0f172a')}`);
+            hasCustomBg = true;
+          } else if (cfg.backgroundType === 'gradient') {
+            bgStyles.push(
+              `background:linear-gradient(135deg,${sanitizeCssColor(cfg.backgroundColor, '#0f172a')},${sanitizeCssColor(cfg.backgroundGradientTo, '#1e3a8a')})`
+            );
+            hasCustomBg = true;
+          } else if (cfg.backgroundType === 'image' && cfg.backgroundImageUrl) {
+            const safeImg = mapUrl(cfg.backgroundImageUrl).replace(/["'()\\]/g, '');
+            bgStyles.push(`background-image:url("${escapeHtml(safeImg)}")`);
+            bgStyles.push('background-size:cover');
+            bgStyles.push('background-position:center');
+            hasCustomBg = true;
+          }
+          const overlayAlpha = (Math.max(0, Math.min(90, cfg.backgroundOverlayOpacity)) / 100).toFixed(2);
+          bgStyles.push(`--vsl-poll-scrim:rgba(2,6,23,${overlayAlpha})`);
+
+          const optionsHtml = cfg.options
+            .map(
+              (opt) =>
+                `<button type="button" role="radio" aria-checked="false" class="vsl-poll-opt" data-poll-opt-id="${escapeHtml(opt.id)}"><span class="vsl-poll-radio" aria-hidden="true"></span><span class="vsl-poll-opt-copy"><strong>${escapeHtml(opt.label)}</strong>${opt.description ? `<small>${escapeHtml(opt.description)}</small>` : ''}</span></button>`
+            )
+            .join('');
+
+          const resultsRowsHtml = initialResults.rows
+            .map(
+              (row) =>
+                `<div class="vsl-poll-res-row" data-poll-res-id="${escapeHtml(row.id)}"><div class="vsl-poll-res-top"><span class="vsl-poll-res-label">${escapeHtml(row.label)}</span><span class="vsl-poll-res-stat" data-poll-res-stat="true">${cfg.showPercentages ? `${row.pct}%` : ''} (${row.votes})</span></div><div class="vsl-poll-res-track"><div class="vsl-poll-res-fill" data-poll-res-fill="true" style="width:${row.pct}%"></div></div></div>`
+            )
+            .join('');
+
+          const safePollData = JSON.stringify({
+            pollId: cfg.pollId,
+            question: cfg.question,
+            options: cfg.options,
+            counts: initialCounts,
+            showTotalVotes: cfg.showTotalVotes,
+            showPercentages: cfg.showPercentages,
+            oneVotePerIp: cfg.oneVotePerIp,
+          }).replace(/</g, '\\u003c');
+
+          return `<section class="vsl-poll vsl-poll-design-${escapeHtml(cfg.design)}${hasCustomBg ? ' has-custom-bg' : ''}${cfg.backgroundType === 'image' && cfg.backgroundImageUrl ? ' has-bg-image' : ''}" data-vsl-poll="true" data-poll-id="${escapeHtml(cfg.pollId)}"${scrollAttr} style="${bgStyles.join(';')}">
+  ${cfg.backgroundType === 'image' && cfg.backgroundImageUrl ? '<div class="vsl-poll-scrim" aria-hidden="true"></div>' : ''}
+  <div class="vsl-poll-inner">
+    <header class="vsl-poll-head">
+      ${iconSvg ? `<span class="vsl-poll-icon" aria-hidden="true">${iconSvg}</span>` : ''}
+      <div class="vsl-poll-head-copy">
+        <h3 class="vsl-poll-question">${escapeHtml(cfg.question)}</h3>
+        ${cfg.description ? `<p class="vsl-poll-desc">${escapeHtml(cfg.description)}</p>` : ''}
+      </div>
+    </header>
+    <div class="vsl-poll-ballot" data-poll-ballot="true" role="radiogroup" aria-label="${escapeHtml(cfg.question)}">
+      ${optionsHtml}
+      <div class="vsl-poll-actions">
+        <button type="button" class="vsl-poll-submit" data-poll-submit="true" disabled>${escapeHtml(cfg.voteButtonLabel)}</button>
+        <span class="vsl-poll-hint" data-poll-hint="true">Select an option — you can change it before clicking Vote.</span>
+      </div>
+    </div>
+    <div class="vsl-poll-results" data-poll-results="true" hidden>
+      ${resultsRowsHtml}
+      <div class="vsl-poll-foot">
+        <span class="vsl-poll-total" data-poll-total="true">${initialResults.totalVotes} vote${initialResults.totalVotes === 1 ? '' : 's'}</span>
+        <span class="vsl-poll-msg" data-poll-msg="true">Vote recorded · One vote per unique IP</span>
+      </div>
+    </div>
+  </div>
+  <script type="application/json" class="vsl-poll-data">${safePollData}</script>
+</section>`;
+        }
+
+        case 'stock_ticker': {
+          const cfg = normalizeStockTickerConfig(d.stockTicker);
+          const themeMeta =
+            STOCK_TICKER_THEMES.find((t) => t.id === cfg.theme) || STOCK_TICKER_THEMES[0];
+          const accent = sanitizeCssColor(cfg.accentColor || themeMeta.accentDefault, '#2563eb');
+          const itemsHtml = cfg.assets
+            .map((a) => {
+              const isUp = a.changePct >= 0;
+              const sign = isUp ? '+' : '';
+              const deltaVal =
+                cfg.showDeltaValue && Number.isFinite(a.change)
+                  ? ` (${sign}${a.change.toFixed(2)})`
+                  : '';
+              const chgHtml = `<span class="vsl-st-chg ${isUp ? 'is-up' : 'is-down'}">${isUp ? '▲' : '▼'} ${sign}${a.changePct.toFixed(2)}%${escapeHtml(deltaVal)}</span>`;
+              const exHtml =
+                cfg.showExchange && a.exchange
+                  ? `<span class="vsl-st-ex">${escapeHtml(a.exchange)}</span>`
+                  : '';
+              const nameHtml =
+                cfg.showAssetName && a.name
+                  ? `<span class="vsl-st-name">${escapeHtml(a.name)}</span>`
+                  : '';
+              return `<span class="vsl-st-item"><strong class="vsl-st-sym">${escapeHtml(a.symbol)}</strong>${exHtml}${nameHtml}<span class="vsl-st-price">${escapeHtml(formatStockTickerPrice(a.price, a.currency))}</span>${chgHtml}</span>`;
+            })
+            .join('<span class="vsl-st-sep" aria-hidden="true">•</span>');
+
+          const liveBadgeHtml = cfg.showLiveDot
+            ? `<span class="vsl-st-live"><i aria-hidden="true"></i>${escapeHtml(cfg.label || 'MARKET TAPE')}</span>`
+            : cfg.label
+            ? `<span class="vsl-st-live is-static">${escapeHtml(cfg.label)}</span>`
+            : '';
+
+          return `<section class="vsl-stock-ticker vsl-st-theme-${escapeHtml(themeMeta.id)} vsl-st-size-${escapeHtml(cfg.size)}${cfg.direction === 'right' ? ' is-reverse' : ''}${cfg.pauseOnHover ? ' is-pause-hover' : ''}" data-vsl-stock-ticker="true" aria-label="${escapeHtml(cfg.label || 'Stock Market Ticker')}"${scrollAttr} style="--vsl-st-accent:${accent};--vsl-st-dur:${cfg.speedSec}s">
+  ${liveBadgeHtml}
+  <div class="vsl-st-viewport">
+    <div class="vsl-st-track">
+      <div class="vsl-st-group">${itemsHtml}</div>
+      <div class="vsl-st-group" aria-hidden="true">${itemsHtml}</div>
+    </div>
+  </div>
+</section>`;
+        }
+
         default:
           return '';
       }
+      })();
+      return wrapWithBlockFrame(block, rawHtml);
     })
     .filter(Boolean)
     .join('\n');

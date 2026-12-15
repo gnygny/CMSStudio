@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Copy,
   Edit3,
   GripVertical,
   LayoutGrid,
@@ -232,7 +233,7 @@ export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onSt
             Posts
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Drag to set publication order, design interactive 3D post cards, and manage Block, WYSIWYG &amp; Markdown entries
+            Drag to set publication order, design interactive 3D post cards, and manage Block, Code &amp; Markdown entries
           </p>
         </div>
 
@@ -495,6 +496,28 @@ export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onSt
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                           <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const stamp = Date.now();
+                            const res = await api.createPost({
+                              ...post,
+                              id: `post-${stamp}`,
+                              title: `${post.title} (Copy)`,
+                              slug: `${post.slug}-copy-${String(stamp).slice(-4)}`,
+                              status: 'draft',
+                              revisions: [],
+                              revisionCounter: 1,
+                              views: 0,
+                            });
+                            onStateChange(res.state);
+                          }}
+                          aria-label={`Duplicate ${post.title}`}
+                          title="Duplicate post as draft"
+                          className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"

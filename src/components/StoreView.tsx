@@ -11,6 +11,10 @@ import {
   ArrowRight,
   Package,
   Lock,
+  Download,
+  FileText,
+  ShoppingBag,
+  ExternalLink,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, StoreCoupon, StoreOrder, StoreProduct } from '../types/cms';
@@ -22,6 +26,7 @@ import {
   type CartItem,
 } from '../utils/store';
 import { slugify } from '../utils/blueprints';
+import { triggerInvoicePdfDownload } from '../utils/invoicePdf';
 import { PaymentSecretsCard } from './PaymentSecretsCard';
 import { CheckoutModal } from './CheckoutModal';
 
@@ -50,6 +55,10 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
   const [prodSizes, setProdSizes] = useState('Standard, Collector');
   const [prodOptions, setProdOptions] = useState('Unsigned, Signed');
   const [prodDesc, setProdDesc] = useState('');
+  const [prodIsDigital, setProdIsDigital] = useState(false);
+  const [prodDigitalFileName, setProdDigitalFileName] = useState('');
+  const [prodDigitalFileUrl, setProdDigitalFileUrl] = useState('');
+  const [prodShopifyVariantId, setProdShopifyVariantId] = useState('');
 
   // Coupon form
   const [cpnCode, setCpnCode] = useState('');
@@ -57,7 +66,17 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
   const [cpnVal, setCpnVal] = useState(10);
   const [cpnMin, setCpnMin] = useState(25);
 
-  const [gwDraft, setGwDraft] = useState(state.paymentGateways);
+  const [gwDraft, setGwDraft] = useState(() => ({
+    ...state.paymentGateways,
+    shopify: state.paymentGateways.shopify || {
+      enabled: false,
+      label: 'Shopify Checkout',
+      storeDomain: 'verselio-studio.myshopify.com',
+      checkoutMode: 'cart-permalink' as const,
+      defaultVariantId: '',
+      notePrefix: 'Verselio Store',
+    },
+  }));
 
   const summary = useMemo(
     () => calculateCartSummary(cart, state.products, state.coupons, couponInput),
@@ -143,12 +162,20 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
       sizes: prodSizes.split(',').map((s) => s.trim()).filter(Boolean),
       options: prodOptions.split(',').map((s) => s.trim()).filter(Boolean),
       stock: Math.max(0, Number(prodStock) || 0),
+      isDigital: prodIsDigital,
+      digitalFileName: prodIsDigital ? (prodDigitalFileName.trim() || `${slugify(prodTitle)}.pdf`) : undefined,
+      digitalFileUrl: prodIsDigital && prodDigitalFileUrl.trim() ? prodDigitalFileUrl.trim() : undefined,
+      shopifyVariantId: prodShopifyVariantId.trim() || undefined,
       active: true,
     };
     const res = await api.saveCollection('products', [item, ...state.products]);
     onStateChange(res.state);
     setProdTitle('');
     setProdDesc('');
+    setProdIsDigital(false);
+    setProdDigitalFileName('');
+    setProdDigitalFileUrl('');
+    setProdShopifyVariantId('');
   };
 
   const createCoupon = async (e: React.FormEvent) => {
@@ -656,6 +683,40 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
               placeholder="Product description"
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={prodIsDigital}
+                onChange={(e) => setProdIsDigital(e.target.checked)}
+                className="accent-blue-600"
+              />
+              <span>Digital Product (instant download after payment)</span>
+            </label>
+            {prodIsDigital && (
+              <div className="space-y-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <input
+                  type="text"
+                  value={prodDigitalFileName}
+                  onChange={(e) => setProdDigitalFileName(e.target.value)}
+                  placeholder="Download file name (e.g. Monograph-Edition.pdf)"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <input
+                  type="text"
+                  value={prodDigitalFileUrl}
+                  onChange={(e) => setProdDigitalFileUrl(e.target.value)}
+                  placeholder="Optional Media Library URL (/api/media/...)"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+              </div>
+            )}
+            <input
+              type="text"
+              value={prodShopifyVariantId}
+              onChange={(e) => setProdShopifyVariantId(e.target.value)}
+              placeholder="Shopify Variant ID (optional, e.g. 44123456789012)"
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
             <button
               type="submit"
               className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
@@ -669,9 +730,17 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
             {state.products.map((p) => (
               <div key={p.id} className="px-5 py-4 flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white">{p.title}</div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                    <span>{p.title}</span>
+                    {p.isDigital && (
+                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+                        Digital
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-slate-500 mt-0.5">
                     <span className="font-mono">{formatCurrency(p.price, p.currency)}</span> · Stock {p.stock} · Sizes: {p.sizes.join(', ')}
+                    {p.isDigital && p.digitalFileName ? ` · File: ${p.digitalFileName}` : ''}
                   </div>
                 </div>
                 <button
@@ -802,34 +871,117 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
                 [
                   ['stripe', 'Stripe Cards (Visa / Mastercard / Amex)'],
                   ['paypal', 'PayPal Express & Post Paywall'],
+                  ['shopify', 'Shopify Checkout (Shop Pay / Cards)'],
                   ['applePay', 'Apple Pay'],
                   ['googlePay', 'Google Pay'],
                   ['sepaBank', 'SEPA Instant Bank Transfer'],
                   ['klarna', 'Klarna Pay Later'],
                 ] as const
-              ).map(([key, title]) => (
-                <label
-                  key={key}
-                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 cursor-pointer"
-                >
-                  <div>
-                    <div className="text-sm font-medium text-slate-900 dark:text-white">{title}</div>
-                    <div className="text-xs text-slate-500">
-                      {gwDraft[key].enabled ? 'Active at checkout' : 'Disabled'}
+              ).map(([key, title]) => {
+                const enabled = Boolean(gwDraft[key]?.enabled);
+                return (
+                  <label
+                    key={key}
+                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-white">{title}</div>
+                      <div className="text-xs text-slate-500">
+                        {enabled ? 'Active at checkout' : 'Disabled'}
+                      </div>
                     </div>
-                  </div>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      onChange={(e) =>
+                        setGwDraft((prev) => ({
+                          ...prev,
+                          [key]: { ...prev[key], enabled: e.target.checked },
+                        }))
+                      }
+                    />
+                  </label>
+                );
+              })}
+            </div>
+
+            {/* Shopify Checkout Configuration */}
+            <div className="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/60 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                  <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Shopify Checkout Settings</span>
+                </div>
+                <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                  HTTPS Verified Domain · Cart Permalink &amp; Storefront API
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="shopify-store-domain" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Shopify Store Domain *
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={gwDraft[key].enabled}
+                    id="shopify-store-domain"
+                    type="text"
+                    value={gwDraft.shopify?.storeDomain || ''}
                     onChange={(e) =>
                       setGwDraft((prev) => ({
                         ...prev,
-                        [key]: { ...prev[key], enabled: e.target.checked },
+                        shopify: {
+                          ...(prev.shopify || { enabled: true, label: 'Shopify Checkout', storeDomain: '', checkoutMode: 'cart-permalink' }),
+                          storeDomain: e.target.value,
+                        },
                       }))
                     }
+                    placeholder="your-brand.myshopify.com"
+                    className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                   />
-                </label>
-              ))}
+                </div>
+                <div>
+                  <label htmlFor="shopify-checkout-mode" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Checkout Mode
+                  </label>
+                  <select
+                    id="shopify-checkout-mode"
+                    value={gwDraft.shopify?.checkoutMode || 'cart-permalink'}
+                    onChange={(e) =>
+                      setGwDraft((prev) => ({
+                        ...prev,
+                        shopify: {
+                          ...(prev.shopify || { enabled: true, label: 'Shopify Checkout', storeDomain: '', checkoutMode: 'cart-permalink' }),
+                          checkoutMode: e.target.value as 'cart-permalink' | 'storefront-api',
+                        },
+                      }))
+                    }
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="cart-permalink">Cart Permalink (Zero-API Static Friendly)</option>
+                    <option value="storefront-api">Storefront API + Permalink Fallback</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="shopify-default-variant" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Fallback Variant ID (Optional)
+                  </label>
+                  <input
+                    id="shopify-default-variant"
+                    type="text"
+                    value={gwDraft.shopify?.defaultVariantId || ''}
+                    onChange={(e) =>
+                      setGwDraft((prev) => ({
+                        ...prev,
+                        shopify: {
+                          ...(prev.shopify || { enabled: true, label: 'Shopify Checkout', storeDomain: '', checkoutMode: 'cart-permalink' }),
+                          defaultVariantId: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="44123456789012"
+                    className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -873,13 +1025,53 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
                     {ord.couponCode ? ` · Coupon ${ord.couponCode}` : ''}
                   </div>
                   {ord.shippingAddress && (
-                    <div className="text-[11px] text-slate-400">Ship to: {ord.shippingAddress}</div>
+                    <div className="text-[11px] text-slate-400">
+                      Address: {ord.shippingAddress}
+                      {ord.customerPhone ? ` · ${ord.customerPhone}` : ''}
+                      {ord.customerCompany ? ` · ${ord.customerCompany}` : ''}
+                    </div>
+                  )}
+                  {ord.shopifyCheckoutUrl && (
+                    <div className="pt-1">
+                      <a
+                        href={ord.shopifyCheckoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 hover:underline"
+                      >
+                        <ShoppingBag className="w-3 h-3" />
+                        <span>Open Shopify Checkout</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
+                  )}
+                  {ord.digitalDownloads && ord.digitalDownloads.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {ord.digitalDownloads.map((dl) => (
+                        <a
+                          key={dl.productId}
+                          href={dl.downloadUrl}
+                          download={dl.fileName}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 hover:underline"
+                        >
+                          <Download className="w-3 h-3" /> {dl.fileName}
+                        </a>
+                      ))}
+                    </div>
                   )}
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <div className="font-mono text-sm font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                     {formatCurrency(ord.total, ord.currency)} · {ord.status}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => triggerInvoicePdfDownload(ord, state.siteSettings)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  >
+                    <FileText className="w-3 h-3" />
+                    <span>Invoice PDF</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => toggleOrderFulfilled(ord.id)}

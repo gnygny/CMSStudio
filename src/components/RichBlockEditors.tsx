@@ -385,11 +385,24 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
   const cols = data.mosaicColumns || 4;
   const gap = data.mosaicGapPx ?? 14;
   const rowH = data.mosaicRowHeightPx ?? 160;
+  const draggableMasonry = Boolean(data.mosaicDraggableMasonry);
+  const allowVisitorDrag = data.mosaicAllowVisitorDrag !== false;
+  const stampFirst = Boolean(data.mosaicStampFirst);
+  const [dragIdx, setDragIdx] = React.useState<number | null>(null);
+  const [overIdx, setOverIdx] = React.useState<number | null>(null);
   const imageMedia = media.filter((m) => m.kind === 'image' || m.kind === 'vector');
 
   const updateTile = (idx: number, patch: Partial<MosaicTile>) => {
     const next = [...tiles];
     next[idx] = { ...next[idx], ...patch };
+    onChange({ mosaicTiles: next });
+  };
+
+  const reorderTiles = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= tiles.length || toIdx >= tiles.length) return;
+    const next = [...tiles];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
     onChange({ mosaicTiles: next });
   };
 
@@ -416,6 +429,11 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
           <Grid className="w-4 h-4 text-blue-600 dark:text-blue-400" />
           <span>CSS Grid Mosaic Gallery</span>
+          {draggableMasonry && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-600/10 text-blue-600 dark:text-blue-400">
+              Packery Masonry
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <select
@@ -446,39 +464,105 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
         </div>
       </div>
 
-      {/* Live CSS Grid Preview */}
+      {/* Optional Packery Draggable Masonry Controls */}
+      <div className="flex flex-wrap items-center gap-4 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-xs">
+        <label className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={draggableMasonry}
+            onChange={(e) => onChange({ mosaicDraggableMasonry: e.target.checked })}
+          />
+          Enable Draggable Masonry Layout (Packery-style bin-packing)
+        </label>
+        {draggableMasonry && (
+          <>
+            <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowVisitorDrag}
+                onChange={(e) => onChange({ mosaicAllowVisitorDrag: e.target.checked })}
+              />
+              Allow visitors to drag &amp; rearrange tiles
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={stampFirst}
+                onChange={(e) => onChange({ mosaicStampFirst: e.target.checked })}
+              />
+              Stamp first tile (pinned corner)
+            </label>
+          </>
+        )}
+      </div>
+
+      {/* Live CSS Grid / Packery Draggable Preview */}
       {tiles.length > 0 && (
-        <div
-          className="grid rounded-xl border border-slate-200 dark:border-slate-800 p-2 bg-slate-50 dark:bg-slate-950"
-          style={{
-            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-            gridAutoRows: `${Math.min(130, rowH)}px`,
-            gap: `${gap}px`,
-          }}
-        >
-          {tiles.map((tile) => (
-            <div
-              key={tile.id}
-              className="relative rounded-lg overflow-hidden bg-slate-200 dark:bg-slate-800"
-              style={{
-                gridColumn: `span ${Math.min(cols, tile.colSpan || 1)}`,
-                gridRow: `span ${tile.rowSpan || 1}`,
-              }}
-            >
-              {tile.url && (
-                <img
-                  src={tile.url}
-                  alt={tile.alt}
-                  className="w-full h-full object-cover"
-                />
-              )}
-              {tile.caption && (
-                <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-slate-950/70 text-[11px] text-white truncate">
-                  {tile.caption}
-                </div>
-              )}
+        <div className="space-y-1">
+          {draggableMasonry && (
+            <div className="text-[11px] text-slate-500">
+              Drag any tile below to rearrange the masonry packing order.
             </div>
-          ))}
+          )}
+          <div
+            className="grid rounded-xl border border-slate-200 dark:border-slate-800 p-2 bg-slate-50 dark:bg-slate-950"
+            style={{
+              gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              gridAutoRows: `${Math.min(130, rowH)}px`,
+              gridAutoFlow: draggableMasonry ? 'dense' : undefined,
+              gap: `${gap}px`,
+            }}
+          >
+            {tiles.map((tile, idx) => {
+              const isPinned = draggableMasonry && stampFirst && idx === 0;
+              return (
+                <div
+                  key={tile.id}
+                  draggable={draggableMasonry && !isPinned}
+                  onDragStart={() => setDragIdx(idx)}
+                  onDragOver={(e) => {
+                    if (!draggableMasonry) return;
+                    e.preventDefault();
+                    setOverIdx(idx);
+                  }}
+                  onDrop={() => {
+                    if (dragIdx !== null && !isPinned) reorderTiles(dragIdx, idx);
+                    setDragIdx(null);
+                    setOverIdx(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragIdx(null);
+                    setOverIdx(null);
+                  }}
+                  className={`relative rounded-lg overflow-hidden bg-slate-200 dark:bg-slate-800 transition-all ${
+                    draggableMasonry && !isPinned ? 'cursor-grab active:cursor-grabbing' : ''
+                  } ${overIdx === idx && dragIdx !== idx ? 'ring-2 ring-blue-500 scale-[0.98]' : ''}`}
+                  style={{
+                    gridColumn: `span ${Math.min(cols, tile.colSpan || 1)}`,
+                    gridRow: `span ${tile.rowSpan || 1}`,
+                  }}
+                >
+                  {tile.url && (
+                    <img
+                      src={tile.url}
+                      alt={tile.alt}
+                      className="w-full h-full object-cover pointer-events-none"
+                    />
+                  )}
+                  {draggableMasonry && (
+                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-white">
+                      {isPinned ? 'STAMP' : 'DRAG'}
+                    </span>
+                  )}
+                  {tile.caption && (
+                    <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-slate-950/70 text-[11px] text-white truncate">
+                      {tile.caption}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

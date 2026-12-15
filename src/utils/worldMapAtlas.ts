@@ -2,6 +2,7 @@ import {
   geoBounds,
   geoEqualEarth,
   geoEquirectangular,
+  geoGraticule,
   geoGraticule10,
   geoMercator,
   geoNaturalEarth1,
@@ -11,6 +12,7 @@ import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson';
 import countries110m from 'world-atlas/countries-110m.json';
+import countries50m from 'world-atlas/countries-50m.json';
 import type { WorldMapContinentId, WorldMapDatum, WorldMapScope } from '../types/cms';
 
 export type WorldAtlasProjectionId = 'natural-earth' | 'equal-earth' | 'equirectangular';
@@ -25,9 +27,32 @@ export interface WorldMapRegionDef {
   isFocused?: boolean;
 }
 
+export interface WorldMapCityMarker {
+  name: string;
+  x: number;
+  y: number;
+  isCapital: boolean;
+  lon: number;
+  lat: number;
+}
+
+export interface WorldMapNeighborLabel {
+  code: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+export interface WorldMapScaleBar {
+  km: number;
+  widthPx: number;
+  label: string;
+}
+
 export interface CompiledWorldAtlas {
   projectionId: WorldAtlasProjectionId;
   projectionLabel: string;
+  atlasScale: '110m' | '50m';
   scope: WorldMapScope;
   focusKey: string;
   focusLabel: string;
@@ -39,6 +64,9 @@ export interface CompiledWorldAtlas {
   equatorPath: string;
   regions: WorldMapRegionDef[];
   byCode: Map<string, WorldMapRegionDef>;
+  cities: WorldMapCityMarker[];
+  neighborLabels: WorldMapNeighborLabel[];
+  scaleBar?: WorldMapScaleBar;
 }
 
 export interface ContinentPresetMeta {
@@ -342,12 +370,346 @@ const ISO_NUM_TO_META: Record<string, CountryMeta> = {
   '862': { code: 'VE', name: 'Venezuela', continent: 'South America' },
   '887': { code: 'YE', name: 'Yemen', continent: 'Middle East' },
   '894': { code: 'ZM', name: 'Zambia', continent: 'Africa' },
+  // High-detail 1:50m territories & city-states
+  '020': { code: 'AD', name: 'Andorra', continent: 'Europe' },
+  '048': { code: 'BH', name: 'Bahrain', continent: 'Middle East' },
+  '344': { code: 'HK', name: 'Hong Kong', continent: 'Asia' },
+  '438': { code: 'LI', name: 'Liechtenstein', continent: 'Europe' },
+  '470': { code: 'MT', name: 'Malta', continent: 'Europe' },
+  '480': { code: 'MU', name: 'Mauritius', continent: 'Africa' },
+  '492': { code: 'MC', name: 'Monaco', continent: 'Europe' },
+  '674': { code: 'SM', name: 'San Marino', continent: 'Europe' },
+  '702': { code: 'SG', name: 'Singapore', continent: 'Asia' },
 };
 
 const NAME_FALLBACK_META: Record<string, CountryMeta> = {
   Kosovo: { code: 'XK', name: 'Kosovo', continent: 'Europe' },
   Somaliland: { code: 'XS', name: 'Somaliland', continent: 'Africa' },
   'N. Cyprus': { code: 'XN', name: 'Northern Cyprus', continent: 'Europe' },
+  Singapore: { code: 'SG', name: 'Singapore', continent: 'Asia' },
+  'Hong Kong': { code: 'HK', name: 'Hong Kong', continent: 'Asia' },
+};
+
+interface CityCoord {
+  name: string;
+  lon: number;
+  lat: number;
+  isCapital?: boolean;
+}
+
+// Curated capitals & major cities for crisp cartographic orientation in per-country focus mode
+const COUNTRY_MAJOR_CITIES: Record<string, CityCoord[]> = {
+  FR: [
+    { name: 'Paris', lon: 2.35, lat: 48.86, isCapital: true },
+    { name: 'Lyon', lon: 4.83, lat: 45.76 },
+    { name: 'Marseille', lon: 5.37, lat: 43.3 },
+    { name: 'Bordeaux', lon: -0.58, lat: 44.84 },
+    { name: 'Lille', lon: 3.06, lat: 50.63 },
+    { name: 'Strasbourg', lon: 7.75, lat: 48.57 },
+  ],
+  US: [
+    { name: 'Washington, D.C.', lon: -77.04, lat: 38.91, isCapital: true },
+    { name: 'New York', lon: -74.01, lat: 40.71 },
+    { name: 'Chicago', lon: -87.63, lat: 41.88 },
+    { name: 'Los Angeles', lon: -118.24, lat: 34.05 },
+    { name: 'San Francisco', lon: -122.42, lat: 37.77 },
+    { name: 'Dallas', lon: -96.8, lat: 32.78 },
+  ],
+  GB: [
+    { name: 'London', lon: -0.13, lat: 51.51, isCapital: true },
+    { name: 'Manchester', lon: -2.24, lat: 53.48 },
+    { name: 'Edinburgh', lon: -3.19, lat: 55.95 },
+    { name: 'Bristol', lon: -2.59, lat: 51.45 },
+    { name: 'Belfast', lon: -5.93, lat: 54.6 },
+  ],
+  DE: [
+    { name: 'Berlin', lon: 13.4, lat: 52.52, isCapital: true },
+    { name: 'Munich', lon: 11.58, lat: 48.14 },
+    { name: 'Hamburg', lon: 9.99, lat: 53.55 },
+    { name: 'Frankfurt', lon: 8.68, lat: 50.11 },
+    { name: 'Cologne', lon: 6.96, lat: 50.94 },
+  ],
+  IT: [
+    { name: 'Rome', lon: 12.5, lat: 41.9, isCapital: true },
+    { name: 'Milan', lon: 9.19, lat: 45.46 },
+    { name: 'Naples', lon: 14.27, lat: 40.85 },
+    { name: 'Venice', lon: 12.32, lat: 45.44 },
+    { name: 'Palermo', lon: 13.36, lat: 38.12 },
+  ],
+  ES: [
+    { name: 'Madrid', lon: -3.7, lat: 40.42, isCapital: true },
+    { name: 'Barcelona', lon: 2.17, lat: 41.39 },
+    { name: 'Seville', lon: -5.98, lat: 37.39 },
+    { name: 'Valencia', lon: -0.38, lat: 39.47 },
+    { name: 'Bilbao', lon: -2.93, lat: 43.26 },
+  ],
+  CH: [
+    { name: 'Bern', lon: 7.45, lat: 46.95, isCapital: true },
+    { name: 'Zurich', lon: 8.54, lat: 47.37 },
+    { name: 'Geneva', lon: 6.14, lat: 46.2 },
+    { name: 'Basel', lon: 7.59, lat: 47.56 },
+    { name: 'Lugano', lon: 8.95, lat: 46.0 },
+  ],
+  NL: [
+    { name: 'Amsterdam', lon: 4.9, lat: 52.37, isCapital: true },
+    { name: 'Rotterdam', lon: 4.48, lat: 51.92 },
+    { name: 'Eindhoven', lon: 5.47, lat: 51.44 },
+    { name: 'Groningen', lon: 6.57, lat: 53.22 },
+  ],
+  BE: [
+    { name: 'Brussels', lon: 4.35, lat: 50.85, isCapital: true },
+    { name: 'Antwerp', lon: 4.4, lat: 51.22 },
+    { name: 'Ghent', lon: 3.72, lat: 51.05 },
+    { name: 'Liège', lon: 5.57, lat: 50.63 },
+  ],
+  PT: [
+    { name: 'Lisbon', lon: -9.14, lat: 38.72, isCapital: true },
+    { name: 'Porto', lon: -8.63, lat: 41.16 },
+    { name: 'Faro', lon: -7.93, lat: 37.02 },
+  ],
+  JP: [
+    { name: 'Tokyo', lon: 139.69, lat: 35.69, isCapital: true },
+    { name: 'Osaka', lon: 135.5, lat: 34.69 },
+    { name: 'Sapporo', lon: 141.35, lat: 43.06 },
+    { name: 'Fukuoka', lon: 130.4, lat: 33.59 },
+    { name: 'Sendai', lon: 140.87, lat: 38.27 },
+  ],
+  CN: [
+    { name: 'Beijing', lon: 116.4, lat: 39.9, isCapital: true },
+    { name: 'Shanghai', lon: 121.47, lat: 31.23 },
+    { name: 'Shenzhen', lon: 114.06, lat: 22.54 },
+    { name: 'Chengdu', lon: 104.07, lat: 30.67 },
+    { name: "Xi'an", lon: 108.94, lat: 34.34 },
+  ],
+  IN: [
+    { name: 'New Delhi', lon: 77.21, lat: 28.61, isCapital: true },
+    { name: 'Mumbai', lon: 72.88, lat: 19.08 },
+    { name: 'Bengaluru', lon: 77.59, lat: 12.97 },
+    { name: 'Kolkata', lon: 88.36, lat: 22.57 },
+    { name: 'Chennai', lon: 80.27, lat: 13.08 },
+  ],
+  BR: [
+    { name: 'Brasília', lon: -47.93, lat: -15.79, isCapital: true },
+    { name: 'São Paulo', lon: -46.63, lat: -23.55 },
+    { name: 'Rio de Janeiro', lon: -43.17, lat: -22.91 },
+    { name: 'Salvador', lon: -38.51, lat: -12.97 },
+    { name: 'Manaus', lon: -60.02, lat: -3.12 },
+  ],
+  CA: [
+    { name: 'Ottawa', lon: -75.7, lat: 45.42, isCapital: true },
+    { name: 'Toronto', lon: -79.38, lat: 43.65 },
+    { name: 'Montreal', lon: -73.57, lat: 45.5 },
+    { name: 'Vancouver', lon: -123.12, lat: 49.28 },
+    { name: 'Calgary', lon: -114.07, lat: 51.05 },
+  ],
+  AU: [
+    { name: 'Canberra', lon: 149.13, lat: -35.28, isCapital: true },
+    { name: 'Sydney', lon: 151.21, lat: -33.87 },
+    { name: 'Melbourne', lon: 144.96, lat: -37.81 },
+    { name: 'Brisbane', lon: 153.03, lat: -27.47 },
+    { name: 'Perth', lon: 115.86, lat: -31.95 },
+  ],
+  SE: [
+    { name: 'Stockholm', lon: 18.07, lat: 59.33, isCapital: true },
+    { name: 'Gothenburg', lon: 11.97, lat: 57.71 },
+    { name: 'Malmö', lon: 13.0, lat: 55.61 },
+    { name: 'Umeå', lon: 20.26, lat: 63.83 },
+  ],
+  NO: [
+    { name: 'Oslo', lon: 10.75, lat: 59.91, isCapital: true },
+    { name: 'Bergen', lon: 5.32, lat: 60.39 },
+    { name: 'Trondheim', lon: 10.4, lat: 63.43 },
+    { name: 'Tromsø', lon: 18.96, lat: 69.65 },
+  ],
+  DK: [
+    { name: 'Copenhagen', lon: 12.57, lat: 55.68, isCapital: true },
+    { name: 'Aarhus', lon: 10.21, lat: 56.16 },
+    { name: 'Odense', lon: 10.39, lat: 55.4 },
+  ],
+  FI: [
+    { name: 'Helsinki', lon: 24.94, lat: 60.17, isCapital: true },
+    { name: 'Tampere', lon: 23.76, lat: 61.5 },
+    { name: 'Oulu', lon: 25.47, lat: 65.01 },
+  ],
+  PL: [
+    { name: 'Warsaw', lon: 21.01, lat: 52.23, isCapital: true },
+    { name: 'Kraków', lon: 19.94, lat: 50.06 },
+    { name: 'Gdańsk', lon: 18.65, lat: 54.35 },
+    { name: 'Wrocław', lon: 17.04, lat: 51.11 },
+  ],
+  AT: [
+    { name: 'Vienna', lon: 16.37, lat: 48.21, isCapital: true },
+    { name: 'Graz', lon: 15.44, lat: 47.07 },
+    { name: 'Salzburg', lon: 13.05, lat: 47.8 },
+    { name: 'Innsbruck', lon: 11.4, lat: 47.27 },
+  ],
+  GR: [
+    { name: 'Athens', lon: 23.73, lat: 37.98, isCapital: true },
+    { name: 'Thessaloniki', lon: 22.94, lat: 40.64 },
+    { name: 'Heraklion', lon: 25.14, lat: 35.34 },
+  ],
+  IE: [
+    { name: 'Dublin', lon: -6.26, lat: 53.35, isCapital: true },
+    { name: 'Cork', lon: -8.47, lat: 51.9 },
+    { name: 'Galway', lon: -9.05, lat: 53.27 },
+  ],
+  CZ: [
+    { name: 'Prague', lon: 14.44, lat: 50.08, isCapital: true },
+    { name: 'Brno', lon: 16.61, lat: 49.2 },
+    { name: 'Ostrava', lon: 18.26, lat: 49.82 },
+  ],
+  UA: [
+    { name: 'Kyiv', lon: 30.52, lat: 50.45, isCapital: true },
+    { name: 'Lviv', lon: 24.03, lat: 49.84 },
+    { name: 'Odesa', lon: 30.72, lat: 46.48 },
+    { name: 'Kharkiv', lon: 36.23, lat: 49.99 },
+  ],
+  TR: [
+    { name: 'Ankara', lon: 32.86, lat: 39.93, isCapital: true },
+    { name: 'Istanbul', lon: 28.98, lat: 41.01 },
+    { name: 'Izmir', lon: 27.14, lat: 38.42 },
+    { name: 'Antalya', lon: 30.71, lat: 36.9 },
+  ],
+  RU: [
+    { name: 'Moscow', lon: 37.62, lat: 55.76, isCapital: true },
+    { name: 'Saint Petersburg', lon: 30.34, lat: 59.93 },
+    { name: 'Novosibirsk', lon: 82.92, lat: 55.03 },
+    { name: 'Vladivostok', lon: 131.89, lat: 43.12 },
+  ],
+  KR: [
+    { name: 'Seoul', lon: 126.98, lat: 37.57, isCapital: true },
+    { name: 'Busan', lon: 129.08, lat: 35.18 },
+    { name: 'Daegu', lon: 128.6, lat: 35.87 },
+  ],
+  SG: [{ name: 'Singapore', lon: 103.82, lat: 1.35, isCapital: true }],
+  ID: [
+    { name: 'Jakarta', lon: 106.85, lat: -6.21, isCapital: true },
+    { name: 'Surabaya', lon: 112.75, lat: -7.25 },
+    { name: 'Medan', lon: 98.67, lat: 3.59 },
+    { name: 'Makassar', lon: 119.43, lat: -5.14 },
+  ],
+  TH: [
+    { name: 'Bangkok', lon: 100.5, lat: 13.76, isCapital: true },
+    { name: 'Chiang Mai', lon: 98.98, lat: 18.79 },
+    { name: 'Phuket', lon: 98.39, lat: 7.88 },
+  ],
+  VN: [
+    { name: 'Hanoi', lon: 105.85, lat: 21.03, isCapital: true },
+    { name: 'Ho Chi Minh City', lon: 106.63, lat: 10.82 },
+    { name: 'Da Nang', lon: 108.2, lat: 16.05 },
+  ],
+  MY: [
+    { name: 'Kuala Lumpur', lon: 101.69, lat: 3.14, isCapital: true },
+    { name: 'George Town', lon: 100.33, lat: 5.41 },
+    { name: 'Kota Kinabalu', lon: 116.07, lat: 5.98 },
+  ],
+  PH: [
+    { name: 'Manila', lon: 120.98, lat: 14.6, isCapital: true },
+    { name: 'Cebu', lon: 123.89, lat: 10.32 },
+    { name: 'Davao', lon: 125.61, lat: 7.19 },
+  ],
+  MX: [
+    { name: 'Mexico City', lon: -99.13, lat: 19.43, isCapital: true },
+    { name: 'Guadalajara', lon: -103.35, lat: 20.66 },
+    { name: 'Monterrey', lon: -100.32, lat: 25.69 },
+    { name: 'Cancún', lon: -86.85, lat: 21.16 },
+  ],
+  AR: [
+    { name: 'Buenos Aires', lon: -58.38, lat: -34.6, isCapital: true },
+    { name: 'Córdoba', lon: -64.18, lat: -31.42 },
+    { name: 'Mendoza', lon: -68.83, lat: -32.89 },
+    { name: 'Ushuaia', lon: -68.3, lat: -54.8 },
+  ],
+  CL: [
+    { name: 'Santiago', lon: -70.67, lat: -33.45, isCapital: true },
+    { name: 'Valparaíso', lon: -71.61, lat: -33.05 },
+    { name: 'Antofagasta', lon: -70.4, lat: -23.65 },
+    { name: 'Punta Arenas', lon: -70.92, lat: -53.16 },
+  ],
+  CO: [
+    { name: 'Bogotá', lon: -74.07, lat: 4.71, isCapital: true },
+    { name: 'Medellín', lon: -75.56, lat: 6.24 },
+    { name: 'Cartagena', lon: -75.48, lat: 10.39 },
+  ],
+  PE: [
+    { name: 'Lima', lon: -77.04, lat: -12.05, isCapital: true },
+    { name: 'Cusco', lon: -71.97, lat: -13.53 },
+    { name: 'Arequipa', lon: -71.54, lat: -16.41 },
+  ],
+  ZA: [
+    { name: 'Pretoria', lon: 28.19, lat: -25.75, isCapital: true },
+    { name: 'Cape Town', lon: 18.42, lat: -33.92 },
+    { name: 'Johannesburg', lon: 28.05, lat: -26.2 },
+    { name: 'Durban', lon: 31.02, lat: -29.86 },
+  ],
+  EG: [
+    { name: 'Cairo', lon: 31.24, lat: 30.04, isCapital: true },
+    { name: 'Alexandria', lon: 29.92, lat: 31.2 },
+    { name: 'Luxor', lon: 32.64, lat: 25.69 },
+  ],
+  MA: [
+    { name: 'Rabat', lon: -6.85, lat: 34.02, isCapital: true },
+    { name: 'Casablanca', lon: -7.59, lat: 33.57 },
+    { name: 'Marrakech', lon: -7.98, lat: 31.63 },
+    { name: 'Tangier', lon: -5.83, lat: 35.76 },
+  ],
+  NG: [
+    { name: 'Abuja', lon: 7.49, lat: 9.08, isCapital: true },
+    { name: 'Lagos', lon: 3.38, lat: 6.52 },
+    { name: 'Kano', lon: 8.52, lat: 12.0 },
+  ],
+  KE: [
+    { name: 'Nairobi', lon: 36.82, lat: -1.29, isCapital: true },
+    { name: 'Mombasa', lon: 39.67, lat: -4.04 },
+    { name: 'Kisumu', lon: 34.76, lat: -0.09 },
+  ],
+  AE: [
+    { name: 'Abu Dhabi', lon: 54.37, lat: 24.45, isCapital: true },
+    { name: 'Dubai', lon: 55.27, lat: 25.2 },
+  ],
+  SA: [
+    { name: 'Riyadh', lon: 46.68, lat: 24.71, isCapital: true },
+    { name: 'Jeddah', lon: 39.19, lat: 21.49 },
+    { name: 'Dammam', lon: 50.1, lat: 26.42 },
+  ],
+  IL: [
+    { name: 'Jerusalem', lon: 35.21, lat: 31.77, isCapital: true },
+    { name: 'Tel Aviv', lon: 34.78, lat: 32.09 },
+    { name: 'Haifa', lon: 34.99, lat: 32.79 },
+  ],
+  NZ: [
+    { name: 'Wellington', lon: 174.78, lat: -41.29, isCapital: true },
+    { name: 'Auckland', lon: 174.76, lat: -36.85 },
+    { name: 'Christchurch', lon: 172.64, lat: -43.53 },
+  ],
+  RO: [
+    { name: 'Bucharest', lon: 26.1, lat: 44.43, isCapital: true },
+    { name: 'Cluj-Napoca', lon: 23.62, lat: 46.77 },
+    { name: 'Timișoara', lon: 21.23, lat: 45.75 },
+  ],
+  HU: [
+    { name: 'Budapest', lon: 19.04, lat: 47.5, isCapital: true },
+    { name: 'Debrecen', lon: 21.63, lat: 47.53 },
+  ],
+  HR: [
+    { name: 'Zagreb', lon: 15.98, lat: 45.81, isCapital: true },
+    { name: 'Split', lon: 16.44, lat: 43.51 },
+    { name: 'Dubrovnik', lon: 18.09, lat: 42.65 },
+  ],
+  TW: [
+    { name: 'Taipei', lon: 121.56, lat: 25.03, isCapital: true },
+    { name: 'Kaohsiung', lon: 120.3, lat: 22.63 },
+  ],
+  PK: [
+    { name: 'Islamabad', lon: 73.05, lat: 33.68, isCapital: true },
+    { name: 'Karachi', lon: 67.01, lat: 24.86 },
+    { name: 'Lahore', lon: 74.36, lat: 31.52 },
+  ],
+  DZ: [
+    { name: 'Algiers', lon: 3.06, lat: 36.75, isCapital: true },
+    { name: 'Oran', lon: -0.63, lat: 35.7 },
+    { name: 'Constantine', lon: 6.61, lat: 36.37 },
+  ],
 };
 
 // Explicit mainland lon/lat bubble anchors for countries with distant territories, islands, or concave shapes
@@ -411,11 +773,13 @@ const COUNTRY_MAINLAND_FIT_BOX: Record<string, [[number, number], [number, numbe
   IN: [[67.5, 6.5], [98.0, 36.0]],
 };
 
-let cachedGeoFeatures: Array<{ feat: Feature<Geometry, { name?: string }>; meta: CountryMeta }> | null = null;
+let cachedGeoFeatures110m: Array<{ feat: Feature<Geometry, { name?: string }>; meta: CountryMeta }> | null = null;
+let cachedGeoFeatures50m: Array<{ feat: Feature<Geometry, { name?: string }>; meta: CountryMeta }> | null = null;
 
-function getInhabitedGeoFeatures(): Array<{ feat: Feature<Geometry, { name?: string }>; meta: CountryMeta }> {
-  if (cachedGeoFeatures) return cachedGeoFeatures;
-  const topology = countries110m as unknown as Topology<{
+function extractInhabitedFeatures(
+  rawTopology: unknown
+): Array<{ feat: Feature<Geometry, { name?: string }>; meta: CountryMeta }> {
+  const topology = rawTopology as Topology<{
     countries: GeometryCollection<{ name?: string }>;
   }>;
   const geoCollection = feature(topology, topology.objects.countries) as FeatureCollection<
@@ -433,8 +797,19 @@ function getInhabitedGeoFeatures(): Array<{ feat: Feature<Geometry, { name?: str
     seen.add(meta.code);
     list.push({ feat, meta });
   }
-  cachedGeoFeatures = list;
   return list;
+}
+
+function getInhabitedGeoFeatures(): Array<{ feat: Feature<Geometry, { name?: string }>; meta: CountryMeta }> {
+  if (cachedGeoFeatures110m) return cachedGeoFeatures110m;
+  cachedGeoFeatures110m = extractInhabitedFeatures(countries110m);
+  return cachedGeoFeatures110m;
+}
+
+function getHighResGeoFeatures(): Array<{ feat: Feature<Geometry, { name?: string }>; meta: CountryMeta }> {
+  if (cachedGeoFeatures50m) return cachedGeoFeatures50m;
+  cachedGeoFeatures50m = extractInhabitedFeatures(countries50m);
+  return cachedGeoFeatures50m;
 }
 
 export function getWorldCountryOptions(): Array<{ code: string; name: string; continent: string }> {
@@ -489,9 +864,10 @@ export function getCompiledScopedAtlas(options: ScopedAtlasOptions = {}): Compil
 
   const width = 960;
   const height = 524;
-  const inhabited = getInhabitedGeoFeatures();
-
   const isRegional = scope === 'continent' || scope === 'country';
+  const atlasScale: '110m' | '50m' = isRegional ? '50m' : '110m';
+  const inhabited = isRegional ? getHighResGeoFeatures() : getInhabitedGeoFeatures();
+
   const frameX = 24;
   const frameY = 16;
   const frameW = width - 48;
@@ -617,11 +993,41 @@ export function getCompiledScopedAtlas(options: ScopedAtlasOptions = {}): Compil
           : 'Natural Earth';
   }
 
+  let countryFitBoxUsed: [[number, number], [number, number]] | null = null;
+  if (scope === 'country') {
+    const match = inhabited.find((x) => x.meta.code === countryCode);
+    const msMatch = MICROSTATE_MARKERS.find((m) => m.code === countryCode);
+    if (COUNTRY_MAINLAND_FIT_BOX[countryCode]) {
+      countryFitBoxUsed = COUNTRY_MAINLAND_FIT_BOX[countryCode];
+    } else if (match) {
+      const b = geoBounds(match.feat);
+      countryFitBoxUsed = [
+        [b[0][0], b[0][1]],
+        [b[1][0], b[1][1]],
+      ];
+    } else if (msMatch) {
+      countryFitBoxUsed = [
+        [msMatch.lonLat[0] - 4.5, msMatch.lonLat[1] - 3.0],
+        [msMatch.lonLat[0] + 4.5, msMatch.lonLat[1] + 3.0],
+      ];
+    }
+  }
+
   const pathGen = geoPath(projection);
   const spherePath = isRegional
     ? makeRoundedRectPath(frameX, frameY, frameW, frameH, 10)
     : roundPathCoords(pathGen({ type: 'Sphere' }) || '');
-  const graticulePath = roundPathCoords(pathGen(geoGraticule10()) || '');
+
+  // Use a finer cartographic graticule when zoomed into a single country
+  let graticuleGeo = geoGraticule10();
+  if (scope === 'country' && countryFitBoxUsed) {
+    const lonSpan = Math.abs(countryFitBoxUsed[1][0] - countryFitBoxUsed[0][0]);
+    const latSpan = Math.abs(countryFitBoxUsed[1][1] - countryFitBoxUsed[0][1]);
+    const stepLon = lonSpan <= 10 ? 2 : lonSpan <= 26 ? 4 : lonSpan <= 55 ? 6 : 10;
+    const stepLat = latSpan <= 8 ? 2 : latSpan <= 22 ? 4 : latSpan <= 45 ? 6 : 10;
+    graticuleGeo = geoGraticule().step([stepLon, stepLat])();
+  }
+  const graticulePath = roundPathCoords(pathGen(graticuleGeo) || '');
   const equatorPath = roundPathCoords(
     pathGen({
       type: 'LineString',
@@ -743,9 +1149,107 @@ export function getCompiledScopedAtlas(options: ScopedAtlasOptions = {}): Compil
 
   regions.sort((a, b) => a.name.localeCompare(b.name));
 
+  // Project curated capital & major cities + muted neighbor labels + metric scale bar for Country Focus maps
+  const cities: WorldMapCityMarker[] = [];
+  const neighborLabels: WorldMapNeighborLabel[] = [];
+  let scaleBar: WorldMapScaleBar | undefined;
+
+  if (scope === 'country') {
+    const cityList = COUNTRY_MAJOR_CITIES[countryCode] || [];
+    for (const c of cityList) {
+      const pt = projection([c.lon, c.lat]);
+      if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+      if (
+        pt[0] < frameX + 20 ||
+        pt[0] > frameX + frameW - 20 ||
+        pt[1] < frameY + 20 ||
+        pt[1] > frameY + frameH - 20
+      ) {
+        continue;
+      }
+      cities.push({
+        name: c.name,
+        x: Math.round(pt[0] * 10) / 10,
+        y: Math.round(pt[1] * 10) / 10,
+        isCapital: Boolean(c.isCapital),
+        lon: c.lon,
+        lat: c.lat,
+      });
+    }
+
+    const focusedRegion = byCode.get(countryCode);
+    const focusX = focusedRegion ? focusedRegion.cx : width / 2;
+    const focusY = focusedRegion ? focusedRegion.cy : height / 2;
+    const microstateNeighborSkip = new Set(['MC', 'AD', 'SM', 'LI', 'VA', 'MT', 'BH']);
+    const candidateNeighbors = regions
+      .filter(
+        (r) =>
+          !r.isFocused &&
+          !microstateNeighborSkip.has(r.code) &&
+          r.cx >= frameX + 46 &&
+          r.cx <= frameX + frameW - 46 &&
+          r.cy >= frameY + 40 &&
+          r.cy <= frameY + frameH - 38
+      )
+      .sort(
+        (a, b) =>
+          Math.hypot(a.cx - focusX, a.cy - focusY) - Math.hypot(b.cx - focusX, b.cy - focusY)
+      );
+
+    for (const n of candidateNeighbors) {
+      if (neighborLabels.length >= 6) break;
+      const tooCloseToNeighbor = neighborLabels.some(
+        (placed) => Math.abs(placed.x - n.cx) < 82 && Math.abs(placed.y - n.cy) < 26
+      );
+      if (tooCloseToNeighbor) continue;
+      const tooCloseToCity = cities.some(
+        (c) => Math.abs(c.x - n.cx) < 58 && Math.abs(c.y - n.cy) < 28
+      );
+      if (tooCloseToCity) continue;
+      neighborLabels.push({
+        code: n.code,
+        name: n.name,
+        x: n.cx,
+        y: n.cy,
+      });
+    }
+
+    // Compute accurate geodesic metric scale bar at the focus country's center latitude
+    const midLon = countryFitBoxUsed ? (countryFitBoxUsed[0][0] + countryFitBoxUsed[1][0]) / 2 : 0;
+    const midLat = countryFitBoxUsed ? (countryFitBoxUsed[0][1] + countryFitBoxUsed[1][1]) / 2 : 45;
+    const clampedLat = Math.max(-72, Math.min(72, midLat));
+    const pA = projection([midLon - 0.5, clampedLat]);
+    const pB = projection([midLon + 0.5, clampedLat]);
+    if (pA && pB) {
+      const pxPerDegLon = Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
+      const kmPerDegLon = Math.max(10, 111.32 * Math.cos((clampedLat * Math.PI) / 180));
+      const pxPerKm = pxPerDegLon / kmPerDegLon;
+      if (Number.isFinite(pxPerKm) && pxPerKm > 0) {
+        const niceKm = [10, 20, 50, 100, 200, 250, 500, 1000, 2000];
+        let chosenKm = 200;
+        let bestDiff = Infinity;
+        for (const km of niceKm) {
+          const w = km * pxPerKm;
+          const diff = Math.abs(w - 102);
+          if (w >= 46 && w <= 165 && diff < bestDiff) {
+            bestDiff = diff;
+            chosenKm = km;
+          }
+        }
+        const widthPx = Math.max(44, Math.min(165, Math.round(chosenKm * pxPerKm)));
+        scaleBar = {
+          km: chosenKm,
+          widthPx,
+          label: `${chosenKm.toLocaleString('en-US')} km`,
+        };
+      }
+    }
+  }
+
   const compiled: CompiledWorldAtlas = {
     projectionId,
     projectionLabel,
+    atlasScale,
     scope,
     focusKey,
     focusLabel,
@@ -757,6 +1261,9 @@ export function getCompiledScopedAtlas(options: ScopedAtlasOptions = {}): Compil
     equatorPath,
     regions,
     byCode,
+    cities,
+    neighborLabels,
+    scaleBar,
   };
   cachedScopedAtlas.set(cacheKey, compiled);
   return compiled;

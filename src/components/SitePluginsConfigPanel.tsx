@@ -1673,6 +1673,69 @@ const TickerPluginEditor: React.FC<SitePluginsConfigPanelProps> = ({
           </label>
         </div>
 
+        {/* Auto-Hide & Dismiss Behavior */}
+        <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 space-y-2.5">
+          <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+            Auto-Hide &amp; Dismiss Behavior
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.autoHideEnabled)}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, autoHideEnabled: e.target.checked }));
+                  setSaved(false);
+                }}
+                className="accent-blue-600"
+              />
+              <span>Auto-hide after timer</span>
+            </label>
+            <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <label htmlFor="ticker-autohide-sec" className="text-[11px] text-slate-500 whitespace-nowrap">
+                Delay (sec):
+              </label>
+              <input
+                id="ticker-autohide-sec"
+                type="number"
+                min={3}
+                max={120}
+                disabled={!draft.autoHideEnabled}
+                value={draft.autoHideAfterSec ?? 12}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, autoHideAfterSec: Number(e.target.value) }));
+                  setSaved(false);
+                }}
+                className="w-20 px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.autoHideOnScroll)}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, autoHideOnScroll: e.target.checked }));
+                  setSaved(false);
+                }}
+                className="accent-blue-600"
+              />
+              <span>Auto-hide on scroll down</span>
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.allowDismiss !== false}
+              onChange={(e) => {
+                setDraft((p) => ({ ...p, allowDismiss: e.target.checked }));
+                setSaved(false);
+              }}
+              className="accent-blue-600"
+            />
+            <span>Show manual close (×) button on the ticker banner</span>
+          </label>
+        </div>
+
         {/* Ticker Items (Text + Optional Links) */}
         <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
           <div className="flex items-center justify-between">
