@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   FileText,
@@ -164,8 +164,17 @@ export default function App() {
   const [openItemId, setOpenItemId] = useState<string | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewRoute, setPreviewRoute] = useState<string>('index.html');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const leaveGuardRef = useRef<((proceed: () => void) => void) | null>(null);
+  const registerLeaveGuard = useCallback((guard: ((proceed: () => void) => void) | null) => {
+    leaveGuardRef.current = guard;
+  }, []);
+  const openPreview = useCallback((route = 'index.html') => {
+    setPreviewRoute(route || 'index.html');
+    setPreviewOpen(true);
+  }, []);
   const { platform } = usePWAInstall();
   const shortcutLabel = platform === 'macOS' ? '⌘K' : 'Ctrl+K';
 
@@ -300,9 +309,16 @@ export default function App() {
   };
 
   const handleNavigate = (nextSec: string, itemId?: string) => {
-    setSection(nextSec as SectionId);
-    setOpenItemId(itemId);
-    setMobileMenuOpen(false);
+    const proceed = () => {
+      setSection(nextSec as SectionId);
+      setOpenItemId(itemId);
+      setMobileMenuOpen(false);
+    };
+    if (leaveGuardRef.current) {
+      leaveGuardRef.current(proceed);
+    } else {
+      proceed();
+    }
   };
 
   const toggleDarkTheme = async () => {
@@ -577,7 +593,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setPreviewOpen(true)}
+              onClick={() => openPreview('index.html')}
               aria-label="Preview Site"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -611,6 +627,8 @@ export default function App() {
               <PostsView
                 state={cmsState}
                 initialOpenId={openItemId}
+                onOpenPreview={openPreview}
+                registerLeaveGuard={registerLeaveGuard}
                 onStateChange={(next) => {
                   setCmsState(next);
                   setOpenItemId(undefined);
@@ -621,6 +639,8 @@ export default function App() {
               <PagesView
                 state={cmsState}
                 initialOpenId={openItemId}
+                onOpenPreview={openPreview}
+                registerLeaveGuard={registerLeaveGuard}
                 onStateChange={(next) => {
                   setCmsState(next);
                   setOpenItemId(undefined);
@@ -649,7 +669,7 @@ export default function App() {
               <ToolsAndExportView
                 state={cmsState}
                 onStateChange={setCmsState}
-                onOpenPreview={() => setPreviewOpen(true)}
+                onOpenPreview={() => openPreview('index.html')}
               />
             )}
             {section === 'system' && (
@@ -716,6 +736,8 @@ export default function App() {
         <Suspense fallback={null}>
           <LivePreviewModal
             open={previewOpen}
+            initialRoute={previewRoute}
+            state={cmsState}
             onClose={() => {
               setPreviewOpen(false);
               api.fetchState().then(setCmsState).catch(() => {});

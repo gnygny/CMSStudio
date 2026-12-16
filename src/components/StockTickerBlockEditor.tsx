@@ -100,7 +100,7 @@ export const StockTickerBlockEditor: React.FC<StockTickerBlockEditorProps> = ({ 
           <Activity className="w-4 h-4 text-[var(--accent)]" />
           <span className="text-xs font-semibold text-[var(--ink)]">Stock Ticker Marquee</span>
           <span className="text-[11px] font-mono text-[var(--muted)]">
-            10 Themes · {cfg.assets.length} Selected Assets
+            20 Themes · {cfg.assets.length} Selected Assets
           </span>
         </div>
         <button
@@ -112,11 +112,11 @@ export const StockTickerBlockEditor: React.FC<StockTickerBlockEditorProps> = ({ 
         </button>
       </div>
 
-      {/* 10 Customizable Themes */}
+      {/* 20 Customizable Themes */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] flex items-center gap-1.5">
-            <Palette className="w-3.5 h-3.5" /> 10 Stock Ticker Themes
+            <Palette className="w-3.5 h-3.5" /> 20 Stock Ticker Themes
           </span>
           <span className="text-[11px] text-[var(--muted)]">{activeTheme.summary}</span>
         </div>

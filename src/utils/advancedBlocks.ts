@@ -500,7 +500,7 @@ export const SHARE_NETWORK_META: Record<
   ShareNetworkId,
   { label: string; color: string; short: string }
 > = {
-  x: { label: 'X / Twitter', color: '#0f172a', short: 'X' },
+  x: { label: 'X / Twitter', color: '#64748b', short: 'X' },
   linkedin: { label: 'LinkedIn', color: '#0a66c2', short: 'in' },
   facebook: { label: 'Facebook', color: '#1877f2', short: 'f' },
   mastodon: { label: 'Mastodon', color: '#6366f1', short: 'M' },

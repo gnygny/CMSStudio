@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {
   ContentBlock,
+  ContentBlockType,
   CtaButtonAnimation,
   CtaButtonConfig,
   CtaButtonShadow,
@@ -879,11 +880,19 @@ export const ShareButtonsBlockEditor: React.FC<{
                   usePillLogo
                     ? {
                         backgroundColor: hexToRgba(
-                          cfg.style === 'monochrome' ? '#0f172a' : meta.color,
+                          cfg.style === 'monochrome' ? '#64748b' : meta.color,
                           alpha
                         ),
-                        border: `1px solid ${hexToRgba(meta.color, Math.min(0.65, alpha + 0.22))}`,
-                        color: alpha >= 0.55 ? '#ffffff' : meta.color,
+                        border: `1px solid ${hexToRgba(
+                          cfg.style === 'monochrome' ? '#64748b' : meta.color,
+                          Math.min(0.75, alpha + 0.25)
+                        )}`,
+                        color:
+                          alpha >= 0.55
+                            ? '#ffffff'
+                            : net === 'x' || cfg.style === 'monochrome'
+                            ? '#94a3b8'
+                            : meta.color,
                         backdropFilter: 'blur(8px)',
                       }
                     : isBrand
@@ -922,10 +931,18 @@ const GRID_PRESET_OPTIONS: Array<{ id: LayoutGridPreset; label: string }> = [
   { id: '25-25-25-25', label: '4 Cols (Equal)' },
 ];
 
+export type NestedBlocksRenderer = (
+  blocks: ContentBlock[],
+  onChangeBlocks: (next: ContentBlock[]) => void,
+  disallowedTypes: ContentBlockType[],
+  containerLabel: string
+) => React.ReactNode;
+
 export const LayoutGridBlockEditor: React.FC<{
   value?: LayoutGridConfig;
   onChange: (next: LayoutGridConfig) => void;
-}> = ({ value, onChange }) => {
+  renderNestedBlocks?: NestedBlocksRenderer;
+}> = ({ value, onChange, renderNestedBlocks }) => {
   const cfg = normalizeLayoutGrid(value);
   const patch = (u: Partial<LayoutGridConfig>) => onChange(normalizeLayoutGrid({ ...cfg, ...u }));
 
@@ -1072,74 +1089,88 @@ export const LayoutGridBlockEditor: React.FC<{
               </div>
             </div>
 
-            {col.blocks.map((cb) => (
-              <div key={cb.id} className="p-2 rounded bg-[var(--surface)] border border-[var(--border)] space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] uppercase font-mono text-[var(--muted)]">
-                  <span>{cb.type}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeChildBlock(col.id, cb.id)}
-                    aria-label={`Remove ${cb.type}`}
-                    className="text-rose-500 hover:opacity-80"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-                {(cb.type === 'heading' || cb.type === 'paragraph' || cb.type === 'callout') && (
-                  <textarea
-                    rows={cb.type === 'heading' ? 1 : 2}
-                    value={cb.data.text || ''}
-                    onChange={(e) => updateChildBlock(col.id, cb.id, { text: e.target.value })}
-                    className="input-base text-xs"
-                  />
-                )}
-                {cb.type === 'image' && (
-                  <input
-                    value={cb.data.url || ''}
-                    onChange={(e) => updateChildBlock(col.id, cb.id, { url: e.target.value })}
-                    placeholder="Image URL..."
-                    className="input-base text-xs font-mono"
-                  />
-                )}
-                {cb.type === 'cta_button' && (
-                  <div className="space-y-1">
-                    <input
-                      value={cb.data.ctaButton?.label || ''}
-                      onChange={(e) =>
-                        updateChildBlock(col.id, cb.id, {
-                          ctaButton: normalizeCtaButton({ ...cb.data.ctaButton, label: e.target.value }),
-                        })
-                      }
-                      placeholder="Button label"
-                      className="input-base text-xs"
-                    />
-                    <input
-                      value={cb.data.ctaButton?.url || ''}
-                      onChange={(e) =>
-                        updateChildBlock(col.id, cb.id, {
-                          ctaButton: normalizeCtaButton({ ...cb.data.ctaButton, url: e.target.value }),
-                        })
-                      }
-                      placeholder="https://..."
-                      className="input-base text-xs font-mono"
-                    />
+            {renderNestedBlocks ? (
+              renderNestedBlocks(
+                col.blocks,
+                (nextBlocks) =>
+                  patch({
+                    columns: cfg.columns.map((c) => (c.id === col.id ? { ...c, blocks: nextBlocks } : c)),
+                  }),
+                ['layout_grid'],
+                `Column ${idx + 1}`
+              )
+            ) : (
+              <>
+                {col.blocks.map((cb) => (
+                  <div key={cb.id} className="p-2 rounded bg-[var(--surface)] border border-[var(--border)] space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] uppercase font-mono text-[var(--muted)]">
+                      <span>{cb.type}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeChildBlock(col.id, cb.id)}
+                        aria-label={`Remove ${cb.type}`}
+                        className="text-rose-500 hover:opacity-80"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                    {(cb.type === 'heading' || cb.type === 'paragraph' || cb.type === 'callout') && (
+                      <textarea
+                        rows={cb.type === 'heading' ? 1 : 2}
+                        value={cb.data.text || ''}
+                        onChange={(e) => updateChildBlock(col.id, cb.id, { text: e.target.value })}
+                        className="input-base text-xs"
+                      />
+                    )}
+                    {cb.type === 'image' && (
+                      <input
+                        value={cb.data.url || ''}
+                        onChange={(e) => updateChildBlock(col.id, cb.id, { url: e.target.value })}
+                        placeholder="Image URL..."
+                        className="input-base text-xs font-mono"
+                      />
+                    )}
+                    {cb.type === 'cta_button' && (
+                      <div className="space-y-1">
+                        <input
+                          value={cb.data.ctaButton?.label || ''}
+                          onChange={(e) =>
+                            updateChildBlock(col.id, cb.id, {
+                              ctaButton: normalizeCtaButton({ ...cb.data.ctaButton, label: e.target.value }),
+                            })
+                          }
+                          placeholder="Button label"
+                          className="input-base text-xs"
+                        />
+                        <input
+                          value={cb.data.ctaButton?.url || ''}
+                          onChange={(e) =>
+                            updateChildBlock(col.id, cb.id, {
+                              ctaButton: normalizeCtaButton({ ...cb.data.ctaButton, url: e.target.value }),
+                            })
+                          }
+                          placeholder="https://..."
+                          className="input-base text-xs font-mono"
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            ))}
+                ))}
 
-            <div className="flex flex-wrap gap-1 pt-1">
-              {(['heading', 'paragraph', 'image', 'cta_button', 'callout'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => addChildBlock(col.id, t)}
-                  className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] inline-flex items-center gap-0.5"
-                >
-                  <Plus className="w-2.5 h-2.5" /> {t === 'cta_button' ? 'Button' : t}
-                </button>
-              ))}
-            </div>
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {(['heading', 'paragraph', 'image', 'cta_button', 'callout'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => addChildBlock(col.id, t)}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] inline-flex items-center gap-0.5"
+                    >
+                      <Plus className="w-2.5 h-2.5" /> {t === 'cta_button' ? 'Button' : t}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -1151,7 +1182,8 @@ export const LayoutGridBlockEditor: React.FC<{
 export const ResizableBoxBlockEditor: React.FC<{
   value?: ResizableBoxConfig;
   onChange: (next: ResizableBoxConfig) => void;
-}> = ({ value, onChange }) => {
+  renderNestedBlocks?: NestedBlocksRenderer;
+}> = ({ value, onChange, renderNestedBlocks }) => {
   const cfg = normalizeResizableBox(value);
   const patch = (u: Partial<ResizableBoxConfig>) => onChange(normalizeResizableBox({ ...cfg, ...u }));
 
@@ -1290,38 +1322,49 @@ export const ResizableBoxBlockEditor: React.FC<{
             <span className="inline-flex items-center gap-1 font-semibold text-[var(--ink)]">
               <Maximize2 className="w-3 h-3 text-[var(--accent)]" /> {cfg.title || 'Resizable Container'} ({cfg.initialWidthPct}%)
             </span>
-            <div className="flex items-center gap-1">
-              {(['heading', 'paragraph', 'callout'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => addInnerBlock(t)}
-                  className="px-1.5 py-0.5 rounded text-[10px] border border-[var(--border)] hover:border-[var(--accent)]"
-                >
-                  + {t}
-                </button>
-              ))}
-            </div>
+            {!renderNestedBlocks && (
+              <div className="flex items-center gap-1">
+                {(['heading', 'paragraph', 'callout'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => addInnerBlock(t)}
+                    className="px-1.5 py-0.5 rounded text-[10px] border border-[var(--border)] hover:border-[var(--accent)]"
+                  >
+                    + {t}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {cfg.blocks.map((b) => (
-            <div key={b.id} className="flex items-start gap-2">
-              <textarea
-                rows={b.type === 'heading' ? 1 : 2}
-                value={b.data.text || ''}
-                onChange={(e) => updateInner(b.id, e.target.value)}
-                className={`input-base text-xs flex-1 ${b.type === 'heading' ? 'font-bold' : ''}`}
-              />
-              <button
-                type="button"
-                onClick={() => removeInner(b.id)}
-                aria-label="Remove inner block"
-                className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
+          {renderNestedBlocks ? (
+            renderNestedBlocks(
+              cfg.blocks,
+              (nextBlocks) => patch({ blocks: nextBlocks }),
+              ['resizable_box'],
+              cfg.title || 'Resizable Container'
+            )
+          ) : (
+            cfg.blocks.map((b) => (
+              <div key={b.id} className="flex items-start gap-2">
+                <textarea
+                  rows={b.type === 'heading' ? 1 : 2}
+                  value={b.data.text || ''}
+                  onChange={(e) => updateInner(b.id, e.target.value)}
+                  className={`input-base text-xs flex-1 ${b.type === 'heading' ? 'font-bold' : ''}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => removeInner(b.id)}
+                  aria-label="Remove inner block"
+                  className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

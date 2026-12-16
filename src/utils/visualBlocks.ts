@@ -725,3 +725,191 @@ export function computeAlignedCoords(
   if (action === 'bottom') y = Math.max(padding, Math.round(stageHeight - layer.height - padding));
   return { x, y };
 }
+
+export interface AnimPathPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Converts an array of user-drawn anchor points into a clean SVG path `d` string.
+ * Supports smooth Catmull-Rom cubic Bézier curves or crisp straight segments,
+ * as well as open paths and closed shapes.
+ */
+export function buildVectorPathFromPoints(
+  points: AnimPathPoint[],
+  closed = false,
+  smooth = true,
+  tension = 0.5
+): string {
+  if (!Array.isArray(points) || points.length === 0) return '';
+  if (points.length === 1) {
+    return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  }
+  const n = points.length;
+  if (!smooth || n === 2) {
+    const segs = points
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
+    return closed && n >= 3 ? `${segs} Z` : segs;
+  }
+
+  const getPt = (idx: number): AnimPathPoint => {
+    if (closed) return points[((idx % n) + n) % n];
+    return points[Math.max(0, Math.min(n - 1, idx))];
+  };
+
+  const count = closed ? n : n - 1;
+  const parts: string[] = [`M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`];
+  const k = tension / 3;
+  for (let i = 0; i < count; i++) {
+    const p0 = getPt(i - 1);
+    const p1 = getPt(i);
+    const p2 = getPt(i + 1);
+    const p3 = getPt(i + 2);
+    const cp1x = p1.x + (p2.x - p0.x) * k;
+    const cp1y = p1.y + (p2.y - p0.y) * k;
+    const cp2x = p2.x - (p3.x - p1.x) * k;
+    const cp2y = p2.y - (p3.y - p1.y) * k;
+    parts.push(
+      `C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)} ${cp2x.toFixed(1)} ${cp2y.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
+    );
+  }
+  if (closed) parts.push('Z');
+  return parts.join(' ');
+}
+
+/**
+ * Computes bounding box and normalized local points (relative to minX/minY)
+ * for a mouse-drawn vector path so it integrates cleanly with stage coordinates.
+ */
+export function computePathBounds(points: AnimPathPoint[]): {
+  minX: number;
+  minY: number;
+  width: number;
+  height: number;
+  localPoints: AnimPathPoint[];
+} {
+  if (!points.length) {
+    return { minX: 0, minY: 0, width: 100, height: 100, localPoints: [] };
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const width = Math.max(24, Math.round(maxX - minX));
+  const height = Math.max(24, Math.round(maxY - minY));
+  const localPoints = points.map((p) => ({
+    x: Number((p.x - minX).toFixed(1)),
+    y: Number((p.y - minY).toFixed(1)),
+  }));
+  return {
+    minX: Math.round(minX),
+    minY: Math.round(minY),
+    width,
+    height,
+    localPoints,
+  };
+}
+
+/**
+ * Evaluates a position and tangent angle (in degrees) at progress t in [0, 1]
+ * along a vector path defined by anchor points (Catmull-Rom cubic or polyline).
+ */
+export function samplePointOnPathPoints(
+  points: AnimPathPoint[],
+  tInput: number,
+  closed = false,
+  smooth = true,
+  tension = 0.5
+): { x: number; y: number; angleDeg: number } {
+  if (!points.length) return { x: 0, y: 0, angleDeg: 0 };
+  if (points.length === 1) return { x: points[0].x, y: points[0].y, angleDeg: 0 };
+  const t = Math.max(0, Math.min(1, tInput));
+  const n = points.length;
+  const segCount = closed && n >= 3 ? n : n - 1;
+  const getPt = (idx: number): AnimPathPoint => {
+    if (closed && n >= 3) return points[((idx % n) + n) % n];
+    return points[Math.max(0, Math.min(n - 1, idx))];
+  };
+
+  // Approximate arc-length parameterization across segments for constant speed
+  const samplesPerSeg = 12;
+  const lut: Array<{ x: number; y: number; dx: number; dy: number; dist: number }> = [];
+  const k = tension / 3;
+  let totalDist = 0;
+
+  const evalSeg = (i: number, u: number): { x: number; y: number; dx: number; dy: number } => {
+    const p1 = getPt(i);
+    const p2 = getPt(i + 1);
+    if (!smooth || n === 2) {
+      return {
+        x: p1.x + (p2.x - p1.x) * u,
+        y: p1.y + (p2.y - p1.y) * u,
+        dx: p2.x - p1.x,
+        dy: p2.y - p1.y,
+      };
+    }
+    const p0 = getPt(i - 1);
+    const p3 = getPt(i + 2);
+    const c1x = p1.x + (p2.x - p0.x) * k;
+    const c1y = p1.y + (p2.y - p0.y) * k;
+    const c2x = p2.x - (p3.x - p1.x) * k;
+    const c2y = p2.y - (p3.y - p1.y) * k;
+    const mt = 1 - u;
+    const mt2 = mt * mt;
+    const u2 = u * u;
+    const x = mt2 * mt * p1.x + 3 * mt2 * u * c1x + 3 * mt * u2 * c2x + u2 * u * p2.x;
+    const y = mt2 * mt * p1.y + 3 * mt2 * u * c1y + 3 * mt * u2 * c2y + u2 * u * p2.y;
+    const dx =
+      3 * mt2 * (c1x - p1.x) +
+      6 * mt * u * (c2x - c1x) +
+      3 * u2 * (p2.x - c2x);
+    const dy =
+      3 * mt2 * (c1y - p1.y) +
+      6 * mt * u * (c2y - c1y) +
+      3 * u2 * (p2.y - c2y);
+    return { x, y, dx, dy };
+  };
+
+  for (let s = 0; s < segCount; s++) {
+    const startStep = s === 0 ? 0 : 1;
+    for (let step = startStep; step <= samplesPerSeg; step++) {
+      const u = step / samplesPerSeg;
+      const pt = evalSeg(s, u);
+      if (lut.length > 0) {
+        const prev = lut[lut.length - 1];
+        totalDist += Math.hypot(pt.x - prev.x, pt.y - prev.y);
+      }
+      lut.push({ ...pt, dist: totalDist });
+    }
+  }
+
+  if (totalDist <= 0.0001 || lut.length === 1) {
+    return { x: lut[0].x, y: lut[0].y, angleDeg: 0 };
+  }
+  const targetDist = t * totalDist;
+  for (let i = 1; i < lut.length; i++) {
+    if (lut[i].dist >= targetDist || i === lut.length - 1) {
+      const a = lut[i - 1];
+      const b = lut[i];
+      const span = Math.max(0.0001, b.dist - a.dist);
+      const ratio = Math.max(0, Math.min(1, (targetDist - a.dist) / span));
+      const x = a.x + (b.x - a.x) * ratio;
+      const y = a.y + (b.y - a.y) * ratio;
+      const dx = a.dx + (b.dx - a.dx) * ratio;
+      const dy = a.dy + (b.dy - a.dy) * ratio;
+      const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      return { x, y, angleDeg };
+    }
+  }
+  const last = lut[lut.length - 1];
+  return { x: last.x, y: last.y, angleDeg: (Math.atan2(last.dy, last.dx) * 180) / Math.PI };
+}
+

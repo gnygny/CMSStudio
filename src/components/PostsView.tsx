@@ -26,6 +26,8 @@ interface PostsViewProps {
   state: CmsStateBundle;
   initialOpenId?: string;
   onStateChange: (next: CmsStateBundle) => void;
+  onOpenPreview?: (route: string) => void;
+  registerLeaveGuard?: (guard: ((proceed: () => void) => void) | null) => void;
 }
 
 type PostsViewMode = 'list' | 'cards' | 'designer';
@@ -69,7 +71,13 @@ function makeBlankPost(state: CmsStateBundle): PostEntry {
   };
 }
 
-export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onStateChange }) => {
+export const PostsView: React.FC<PostsViewProps> = ({
+  state,
+  initialOpenId,
+  onStateChange,
+  onOpenPreview,
+  registerLeaveGuard,
+}) => {
   const [viewMode, setViewMode] = useState<PostsViewMode>('list');
   const [filter, setFilter] = useState<'all' | EntryStatus>('all');
   const [query, setQuery] = useState('');
@@ -202,23 +210,29 @@ export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onSt
   if (editing) {
     return (
       <EntryEditor
+        key={editing.entry.id}
         kind="post"
         entry={editing.entry}
         state={state}
         isNew={editing.isNew}
         onCancel={() => setEditing(null)}
+        onOpenPreview={onOpenPreview}
+        registerLeaveGuard={registerLeaveGuard}
         onSave={async (draft, note) => {
           const postDraft = draft as PostEntry;
           const res = editing.isNew
-            ? await api.createPost(postDraft)
+            ? await api.createPost({ ...postDraft, revisionNote: note })
             : await api.updatePost(postDraft.id, { ...postDraft, revisionNote: note });
           onStateChange(res.state);
           setEditing({ entry: res.post, isNew: false });
+          return res.post;
         }}
         onUpdateRevisions={async (revs) => {
           if (editing.isNew) return;
           const res = await api.updatePostRevisions(editing.entry.id, revs);
           onStateChange(res.state);
+          const refreshed = res.state.posts.find((p) => p.id === editing.entry.id);
+          if (refreshed) setEditing({ entry: refreshed, isNew: false });
         }}
       />
     );
@@ -317,7 +331,7 @@ export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onSt
           {/* Filter Tabs + Search */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
-              {(['all', 'published', 'draft', 'scheduled', 'archived'] as const).map((tab) => (
+              {(['all', 'published', 'draft', 'archived'] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
@@ -438,9 +452,7 @@ export const PostsView: React.FC<PostsViewProps> = ({ state, initialOpenId, onSt
                               className={
                                 post.status === 'published'
                                   ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                                  : post.status === 'scheduled'
-                                    ? 'text-amber-700 dark:text-amber-400 font-medium'
-                                    : 'text-slate-500'
+                                  : 'text-slate-500'
                               }
                             >
                               {post.status}

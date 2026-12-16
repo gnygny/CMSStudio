@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Eye,
+  FolderOpen,
   Layers,
   Lightbulb,
   MapPin,
+  Play,
   Plus,
+  RotateCcw,
   Sparkles,
   Trash2,
   Wand2,
@@ -30,6 +34,7 @@ import {
   normalizeLampEffect,
   normalizePin3d,
 } from '../utils/visualBlocks';
+import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
 // ============================================================================
 // 1. Background Studio Block Editor (14 variants + 20 customizable presets)
@@ -67,11 +72,13 @@ function buildBackgroundPreviewStyle(cfg: BackgroundBlockConfig): React.CSSPrope
 
 export const BackgroundBlockEditor: React.FC<{
   value?: Partial<BackgroundBlockConfig>;
+  media?: MediaItem[];
   onChange: (next: BackgroundBlockConfig) => void;
-}> = ({ value, onChange }) => {
+}> = ({ value, media = [], onChange }) => {
   const cfg = normalizeBackgroundBlock(value);
   const [presetCat, setPresetCat] = useState<'All' | 'Shader' | 'Vector' | 'Grid' | 'Video' | 'Minimal'>('All');
   const [rippleHit, setRippleHit] = useState<number | null>(null);
+  const [mediaPickTarget, setMediaPickTarget] = useState<'video' | 'poster' | null>(null);
 
   const patch = (partial: Partial<BackgroundBlockConfig>) =>
     onChange(normalizeBackgroundBlock({ ...cfg, ...partial }));
@@ -216,30 +223,48 @@ export const BackgroundBlockEditor: React.FC<{
       {cfg.variant === 'video' && (
         <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 space-y-2 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <label className="space-y-1">
-              <span className="font-medium text-slate-600 dark:text-slate-300">
+            <div className="space-y-1">
+              <span className="font-medium text-slate-600 dark:text-slate-300 block">
                 Background Video URL (MP4 / WebM)
               </span>
-              <input
-                type="url"
-                value={cfg.videoUrl || ''}
-                onChange={(e) => patch({ videoUrl: e.target.value })}
-                placeholder="https://cdn.example.com/ambient-loop.mp4"
-                className="w-full px-2.5 py-1.5 font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="font-medium text-slate-600 dark:text-slate-300">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="url"
+                  value={cfg.videoUrl || ''}
+                  onChange={(e) => patch({ videoUrl: e.target.value })}
+                  placeholder="https://cdn.example.com/ambient-loop.mp4"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setMediaPickTarget('video')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-blue-600" /> Library
+                </button>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <span className="font-medium text-slate-600 dark:text-slate-300 block">
                 Poster Image URL (optional)
               </span>
-              <input
-                type="url"
-                value={cfg.videoPosterUrl || ''}
-                onChange={(e) => patch({ videoPosterUrl: e.target.value })}
-                placeholder="https://cdn.example.com/poster.jpg"
-                className="w-full px-2.5 py-1.5 font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              />
-            </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="url"
+                  value={cfg.videoPosterUrl || ''}
+                  onChange={(e) => patch({ videoPosterUrl: e.target.value })}
+                  placeholder="https://cdn.example.com/poster.jpg"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setMediaPickTarget('poster')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-blue-600" /> Library
+                </button>
+              </div>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -441,6 +466,29 @@ export const BackgroundBlockEditor: React.FC<{
           })}
         </div>
       </div>
+      <MediaLibraryPickerModal
+        open={mediaPickTarget !== null}
+        media={media}
+        accept={mediaPickTarget === 'video' ? 'video' : 'image'}
+        title={
+          mediaPickTarget === 'video'
+            ? 'Choose Background Video from Media Library'
+            : 'Choose Video Poster Image from Media Library'
+        }
+        selectedUrls={
+          mediaPickTarget === 'video' && cfg.videoUrl
+            ? [cfg.videoUrl]
+            : mediaPickTarget === 'poster' && cfg.videoPosterUrl
+              ? [cfg.videoPosterUrl]
+              : []
+        }
+        onClose={() => setMediaPickTarget(null)}
+        onSelect={(picked) => {
+          if (!picked[0]) return;
+          if (mediaPickTarget === 'video') patch({ videoUrl: picked[0].url });
+          if (mediaPickTarget === 'poster') patch({ videoPosterUrl: picked[0].url });
+        }}
+      />
     </div>
   );
 };
@@ -635,9 +683,9 @@ export const Pin3dBlockEditor: React.FC<{
 }> = ({ value, media, onChange }) => {
   const cfg = normalizePin3d(value);
   const [hovered, setHovered] = useState(false);
+  const [visualPickerOpen, setVisualPickerOpen] = useState(false);
   const patch = (partial: Partial<Pin3dConfig>) => onChange(normalizePin3d({ ...cfg, ...partial }));
   const themeMeta = PIN_THEMES.find((t) => t.id === cfg.theme) || PIN_THEMES[0];
-  const imageMedia = media.filter((m) => m.kind === 'image' || m.kind === 'animated');
 
   return (
     <div className="space-y-3">
@@ -741,21 +789,28 @@ export const Pin3dBlockEditor: React.FC<{
             className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
           />
         </label>
-        <label className="space-y-1">
-          <span className="font-medium text-slate-600 dark:text-slate-300">Card Visual (optional)</span>
-          <select
-            value={cfg.imageUrl || ''}
-            onChange={(e) => patch({ imageUrl: e.target.value })}
-            className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-          >
-            <option value="">Gradient Artwork (default)</option>
-            {imageMedia.map((m) => (
-              <option key={m.id} value={m.url}>
-                {m.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="space-y-1">
+          <span className="font-medium text-slate-600 dark:text-slate-300 block">Card Visual (optional)</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setVisualPickerOpen(true)}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-blue-600" />
+              <span className="truncate">{cfg.imageUrl ? 'Change Visual from Library' : 'Choose Visual from Library'}</span>
+            </button>
+            {cfg.imageUrl && (
+              <button
+                type="button"
+                onClick={() => patch({ imageUrl: '' })}
+                className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
         <label className="space-y-1 sm:col-span-2">
           <span className="font-medium text-slate-600 dark:text-slate-300">Description</span>
           <input
@@ -833,6 +888,17 @@ export const Pin3dBlockEditor: React.FC<{
           <span>Pulse rings</span>
         </label>
       </div>
+      <MediaLibraryPickerModal
+        open={visualPickerOpen}
+        media={media}
+        accept="image"
+        title="Choose 3D Pin Card Visual"
+        selectedUrls={cfg.imageUrl ? [cfg.imageUrl] : []}
+        onClose={() => setVisualPickerOpen(false)}
+        onSelect={(picked) => {
+          if (picked[0]) patch({ imageUrl: picked[0].url });
+        }}
+      />
     </div>
   );
 };
@@ -847,24 +913,28 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
   onChange: (next: DisintegratingGalleryConfig) => void;
 }> = ({ value, media, onChange }) => {
   const cfg = normalizeDisintegratingGallery(value);
-  const imageMedia = media.filter((m) => m.kind === 'image' || m.kind === 'animated');
+  const [pickerState, setPickerState] = useState<{ open: boolean; targetIdx: number | 'add' }>({
+    open: false,
+    targetIdx: 'add',
+  });
+  const [previewActive, setPreviewActive] = useState(false);
+  const [previewIdx, setPreviewIdx] = useState(0);
+  const [dissolveTick, setDissolveTick] = useState(0);
+  const [shattering, setShattering] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const patch = (partial: Partial<DisintegratingGalleryConfig>) =>
     onChange(normalizeDisintegratingGallery({ ...cfg, ...partial }));
 
-  const addFromMedia = (m: MediaItem) => {
-    patch({
-      items: [
-        ...cfg.items,
-        {
-          id: `dg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          url: m.url,
-          title: m.title,
-          subtitle: m.caption || '',
-          alt: m.alt || m.title,
-        },
-      ],
-    });
+  const addFromMediaList = (picked: MediaItem[]) => {
+    const appended = picked.map((m, idx) => ({
+      id: `dg-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      url: m.url,
+      title: m.title,
+      subtitle: m.caption || '',
+      alt: m.alt || m.title,
+    }));
+    patch({ items: [...cfg.items, ...appended] });
   };
 
   const updateItem = (idx: number, field: 'title' | 'subtitle' | 'url', val: string) => {
@@ -886,49 +956,195 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
     patch({ items: cfg.items.filter((_, i) => i !== idx) });
   };
 
+  // Interactive canvas particle disintegration animation when Preview is open
+  useEffect(() => {
+    if (!previewActive || !canvasRef.current || cfg.items.length === 0) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = (canvas.width = 480);
+    const h = (canvas.height = 220);
+    let rafId = 0;
+    let progress = 0;
+    const pSize = Math.max(3, Math.min(14, cfg.particleSize));
+    const spread = Math.max(20, Math.min(150, cfg.scatterSpread));
+    const dirSign = cfg.direction === 'right' ? 1 : -1;
+
+    const particles: Array<{ x: number; y: number; vx: number; vy: number; hue: number; delay: number }> = [];
+    for (let y = 16; y < h - 16; y += pSize + 3) {
+      for (let x = 24; x < w - 24; x += pSize + 3) {
+        const edgeBias = cfg.direction === 'right' ? x / w : 1 - x / w;
+        particles.push({
+          x,
+          y,
+          vx: dirSign * (0.4 + Math.random() * 1.4) * (spread / 36),
+          vy: (Math.random() - 0.5) * 1.6 * (spread / 45),
+          hue: 205 + ((x + y) % 85),
+          delay: edgeBias * 0.55 + Math.random() * 0.25,
+        });
+      }
+    }
+
+    const step = () => {
+      ctx.clearRect(0, 0, w, h);
+      progress += 0.016 * Math.max(0.35, cfg.speed);
+      if (progress > 1.35) {
+        setShattering(false);
+        return;
+      }
+      for (const p of particles) {
+        const local = Math.max(0, (progress - p.delay) / 0.7);
+        if (local <= 0 || local >= 1) continue;
+        const px = p.x + p.vx * local * 42;
+        const py = p.y + p.vy * local * 38;
+        ctx.fillStyle = `hsla(${p.hue}, 82%, 68%, ${(1 - local) * 0.9})`;
+        ctx.fillRect(px, py, pSize, pSize);
+      }
+      rafId = requestAnimationFrame(step);
+    };
+
+    if (shattering) {
+      rafId = requestAnimationFrame(step);
+    } else {
+      ctx.clearRect(0, 0, w, h);
+    }
+
+    return () => cancelAnimationFrame(rafId);
+  }, [previewActive, shattering, dissolveTick, cfg.particleSize, cfg.scatterSpread, cfg.speed, cfg.direction, cfg.items.length]);
+
+  const triggerDisintegratePreview = (nextIndex?: number) => {
+    setShattering(true);
+    setDissolveTick((t) => t + 1);
+    if (typeof nextIndex === 'number' && cfg.items.length > 0) {
+      window.setTimeout(() => {
+        setPreviewIdx(((nextIndex % cfg.items.length) + cfg.items.length) % cfg.items.length);
+      }, 220);
+    }
+  };
+
+  const activePreviewItem = cfg.items[previewIdx % Math.max(1, cfg.items.length)];
+
   return (
     <div className="space-y-3">
-      {/* Live Strip Preview with Dissolve Edge Indicators */}
+      {/* Live Strip Preview + Interactive Preview Button */}
       <div
         className="relative rounded-xl overflow-hidden border border-slate-800 p-4"
         style={{ backgroundColor: cfg.bgColor }}
       >
-        <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
           <div>
             <div className="text-sm font-semibold text-white">{cfg.heading}</div>
             {cfg.subtitle && <div className="text-[11px] text-slate-400">{cfg.subtitle}</div>}
           </div>
-          <span className="text-[11px] font-mono text-slate-300 tabular-nums">
-            {cfg.items.length} frames · {cfg.particleSize}px dust
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-mono text-slate-300 tabular-nums">
+              {cfg.items.length} frames · {cfg.particleSize}px dust
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const nextOpen = !previewActive;
+                setPreviewActive(nextOpen);
+                if (nextOpen && cfg.items.length > 0) {
+                  setShattering(true);
+                  setDissolveTick((t) => t + 1);
+                }
+              }}
+              aria-pressed={previewActive}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                previewActive
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>{previewActive ? 'Close Preview' : 'Preview'}</span>
+            </button>
+          </div>
         </div>
-        <div className="relative flex items-center gap-3 overflow-x-auto pb-1">
-          {cfg.items.length === 0 ? (
-            <div className="w-full py-8 text-center text-xs text-slate-400 border border-dashed border-slate-700 rounded-lg">
-              Add images from your Media Library below to build the disintegrating gallery.
+
+        {previewActive ? (
+          <div className="space-y-2.5">
+            <div className="relative rounded-xl overflow-hidden border border-white/15 bg-slate-950 h-56 flex items-center justify-center">
+              {activePreviewItem ? (
+                <>
+                  <img
+                    src={activePreviewItem.url}
+                    alt={activePreviewItem.alt || activePreviewItem.title}
+                    referrerPolicy="no-referrer"
+                    className={`w-full h-full object-cover transition-all duration-500 ${
+                      shattering ? 'opacity-35 scale-105 blur-[2px]' : 'opacity-100 scale-100'
+                    }`}
+                  />
+                  <canvas
+                    ref={canvasRef}
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                  />
+                  {cfg.showCaptions && (
+                    <div className="absolute inset-x-0 bottom-0 px-3.5 py-2 bg-gradient-to-t from-slate-950/90 to-transparent text-white flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold">{activePreviewItem.title}</div>
+                        <div className="text-[10px] font-mono text-slate-300">
+                          Mode: {cfg.mode} · Frame {(previewIdx % cfg.items.length) + 1} / {cfg.items.length}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => triggerDisintegratePreview()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-[11px] font-semibold text-white cursor-pointer"
+                        >
+                          <Play className="w-3 h-3" /> Dissolve
+                        </button>
+                        {cfg.items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => triggerDisintegratePreview(previewIdx + 1)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[11px] font-medium text-white cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Next Frame
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs text-slate-400">
+                  Add at least one image from the Media Library to preview disintegration.
+                </div>
+              )}
             </div>
-          ) : (
-            cfg.items.map((item, idx) => (
-              <div
-                key={item.id}
-                className="shrink-0 w-36 rounded-lg overflow-hidden border border-white/15 bg-slate-900"
-                style={{
-                  opacity: idx === 0 || idx === cfg.items.length - 1 ? 0.68 : 1,
-                }}
-              >
-                <img
-                  src={item.url}
-                  alt={item.alt || item.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-24 object-cover"
-                />
-                {cfg.showCaptions && (
-                  <div className="px-2 py-1 text-[11px] text-slate-200 truncate">{item.title}</div>
-                )}
+          </div>
+        ) : (
+          <div className="relative flex items-center gap-3 overflow-x-auto pb-1">
+            {cfg.items.length === 0 ? (
+              <div className="w-full py-8 text-center text-xs text-slate-400 border border-dashed border-slate-700 rounded-lg">
+                Add images from your Media Library below to build the disintegrating gallery.
               </div>
-            ))
-          )}
-        </div>
+            ) : (
+              cfg.items.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="shrink-0 w-36 rounded-lg overflow-hidden border border-white/15 bg-slate-900"
+                  style={{
+                    opacity: idx === 0 || idx === cfg.items.length - 1 ? 0.68 : 1,
+                  }}
+                >
+                  <img
+                    src={item.url}
+                    alt={item.alt || item.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-24 object-cover"
+                  />
+                  {cfg.showCaptions && (
+                    <div className="px-2 py-1 text-[11px] text-slate-200 truncate">{item.title}</div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -1051,20 +1267,19 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
         </div>
       </div>
 
-      {/* Add from Media Library */}
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        <span className="text-[11px] font-medium text-slate-500">Add Media Frame:</span>
-        {imageMedia.slice(0, 6).map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => addFromMedia(m)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3 h-3 text-blue-600" />
-            <span>{m.title}</span>
-          </button>
-        ))}
+      {/* Add from Media Library Popup */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="text-[11px] font-medium text-slate-500">
+          Frames ({cfg.items.length}) — select one or several images from your Media Library
+        </span>
+        <button
+          type="button"
+          onClick={() => setPickerState({ open: true, targetIdx: 'add' })}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          <span>Add Frames from Media Library</span>
+        </button>
       </div>
 
       {/* Items List */}
@@ -1088,13 +1303,14 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
                 placeholder="Frame title"
                 className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
               />
-              <input
-                type="text"
-                value={it.url}
-                onChange={(e) => updateItem(idx, 'url', e.target.value)}
-                placeholder="Image URL"
-                className="w-36 hidden sm:block px-2 py-1 font-mono text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-              />
+              <button
+                type="button"
+                onClick={() => setPickerState({ open: true, targetIdx: idx })}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer whitespace-nowrap"
+              >
+                <FolderOpen className="w-3 h-3 text-blue-600" />
+                <span>Replace</span>
+              </button>
               <button
                 type="button"
                 aria-label={`Move frame ${idx + 1} up`}
@@ -1123,6 +1339,31 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
           ))}
         </div>
       )}
+
+      <MediaLibraryPickerModal
+        open={pickerState.open}
+        media={media}
+        accept="image"
+        multiple={pickerState.targetIdx === 'add'}
+        title={
+          pickerState.targetIdx === 'add'
+            ? 'Add Disintegrating Gallery Frames'
+            : `Replace Frame #${Number(pickerState.targetIdx) + 1}`
+        }
+        selectedUrls={
+          typeof pickerState.targetIdx === 'number' && cfg.items[pickerState.targetIdx]?.url
+            ? [cfg.items[pickerState.targetIdx].url]
+            : []
+        }
+        onClose={() => setPickerState((p) => ({ ...p, open: false }))}
+        onSelect={(picked) => {
+          if (pickerState.targetIdx === 'add') {
+            addFromMediaList(picked);
+          } else if (picked[0]) {
+            updateItem(pickerState.targetIdx, 'url', picked[0].url);
+          }
+        }}
+      />
     </div>
   );
 };

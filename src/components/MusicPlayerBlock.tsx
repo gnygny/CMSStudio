@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Disc3,
+  FolderOpen,
   Heart,
   Info,
   ListMusic,
@@ -51,6 +52,7 @@ import {
   pickNextTrackIndex,
   sanitizeStreamUrl,
 } from '../utils/musicPlayer';
+import { MediaLibraryPickerModal, type MediaPickerKind } from './MediaLibraryPickerModal';
 
 interface MusicPlayerLiveProps {
   config: MusicPlayerConfig;
@@ -1002,7 +1004,14 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
 }) => {
   const cfg = useMemo(() => normalizeMusicPlayerConfig(config, media), [config, media]);
   const [editorTab, setEditorTab] = useState<'tracks' | 'radio' | 'backgrounds' | 'layout'>('tracks');
-  const [selectedMediaId, setSelectedMediaId] = useState<string>('');
+  const [picker, setPicker] = useState<{
+    open: boolean;
+    title: string;
+    accept: MediaPickerKind;
+    multiple: boolean;
+    selectedUrls: string[];
+    onPicked: (items: MediaItem[]) => void;
+  } | null>(null);
 
   const audioMedia = useMemo(() => media.filter((m) => m.kind === 'audio'), [media]);
   const imageMedia = useMemo(
@@ -1014,17 +1023,16 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
     onChange({ ...cfg, ...patch });
   };
 
-  const addTrackFromMedia = (mediaId?: string) => {
-    const chosen = audioMedia.find((m) => m.id === (mediaId || selectedMediaId)) || audioMedia[0];
+  const buildTrackFromMedia = (chosen: MediaItem | undefined, indexOffset: number): MusicPlayerTrack => {
     const ext = chosen ? (chosen.filename.split('.').pop() || 'WAV').toUpperCase() : 'MP3';
-    const nextTrack: MusicPlayerTrack = {
-      id: `trk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    return {
+      id: `trk-${Date.now()}-${indexOffset}-${Math.random().toString(36).slice(2, 5)}`,
       mediaId: chosen?.id,
-      title: chosen?.title || `Track ${cfg.tracks.length + 1}`,
+      title: chosen?.title || `Track ${cfg.tracks.length + indexOffset + 1}`,
       artist: chosen?.tags?.find((t) => t.startsWith('artist:'))?.slice(7) || 'Artist Name',
       album: chosen?.caption || 'Studio Album',
       audioUrl: chosen?.url || '/api/media/demo-audio',
-      coverUrl: imageMedia[cfg.tracks.length % Math.max(1, imageMedia.length)]?.url || '',
+      coverUrl: imageMedia[(cfg.tracks.length + indexOffset) % Math.max(1, imageMedia.length)]?.url || '',
       durationSec: chosen?.url.includes('demo-audio-2')
         ? 20
         : chosen?.url.includes('demo-audio-3')
@@ -1035,7 +1043,11 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
       year: '2026',
       notes: chosen?.alt || '',
     };
-    patchConfig({ tracks: [...cfg.tracks, nextTrack] });
+  };
+
+  const addTracksFromMediaItems = (items: MediaItem[]) => {
+    const added = items.map((m, idx) => buildTrackFromMedia(m, idx));
+    patchConfig({ tracks: [...cfg.tracks, ...added] });
   };
 
   const updateTrack = (id: string, patch: Partial<MusicPlayerTrack>) => {
@@ -1158,32 +1170,36 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
-            <select
-              aria-label="Choose audio file from Media Library"
-              value={selectedMediaId}
-              onChange={(e) => setSelectedMediaId(e.target.value)}
-              className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-            >
-              <option value="">
-                {audioMedia.length > 0
-                  ? `Select Media Library audio (${audioMedia.length} available)...`
-                  : 'No audio files uploaded yet — add default track'}
-              </option>
-              {audioMedia.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title} ({m.filename})
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => addTrackFromMedia()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Track from Media Library</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              {audioMedia.length} audio file{audioMedia.length === 1 ? '' : 's'} in Media Library
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setPicker({
+                    open: true,
+                    title: 'Select Audio Tracks from Media Library',
+                    accept: 'audio',
+                    multiple: true,
+                    selectedUrls: [],
+                    onPicked: (items) => addTracksFromMediaItems(items),
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Add Tracks from Media Library</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => patchConfig({ tracks: [...cfg.tracks, buildTrackFromMedia(audioMedia[0], 0)] })}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Blank Track
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -1255,45 +1271,70 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
-                    value={track.audioUrl}
-                    onChange={(e) => {
-                      const found = audioMedia.find((m) => m.url === e.target.value);
-                      updateTrack(track.id, {
-                        audioUrl: e.target.value,
-                        mediaId: found?.id,
-                      });
-                    }}
-                    aria-label={`Track ${idx + 1} media library audio`}
-                    className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  >
-                    <option value="">Select audio file from Media Library...</option>
-                    {audioMedia.map((m) => (
-                      <option key={m.id} value={m.url}>
-                        Audio: {m.title} ({m.filename})
-                      </option>
-                    ))}
-                    {track.audioUrl && !audioMedia.some((m) => m.url === track.audioUrl) && (
-                      <option value={track.audioUrl}>Current: {track.audioUrl}</option>
-                    )}
-                  </select>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={track.audioUrl}
+                      onChange={(e) => updateTrack(track.id, { audioUrl: e.target.value })}
+                      placeholder="Audio file URL"
+                      aria-label={`Track ${idx + 1} audio URL`}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPicker({
+                          open: true,
+                          title: `Choose Audio File for Track #${idx + 1}`,
+                          accept: 'audio',
+                          multiple: false,
+                          selectedUrls: track.audioUrl ? [track.audioUrl] : [],
+                          onPicked: (items) => {
+                            if (items[0]) {
+                              updateTrack(track.id, {
+                                audioUrl: items[0].url,
+                                mediaId: items[0].id,
+                              });
+                            }
+                          },
+                        })
+                      }
+                      aria-label={`Choose Track ${idx + 1} audio from Media Library`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-blue-600" /> Audio
+                    </button>
+                  </div>
 
-                  <select
-                    value={track.coverUrl || ''}
-                    onChange={(e) => updateTrack(track.id, { coverUrl: e.target.value })}
-                    aria-label={`Track ${idx + 1} cover art`}
-                    className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  >
-                    <option value="">Cover Image (Default Vinyl Art)</option>
-                    {imageMedia.map((m) => (
-                      <option key={m.id} value={m.url}>
-                        Cover: {m.title}
-                      </option>
-                    ))}
-                    {track.coverUrl && !imageMedia.some((m) => m.url === track.coverUrl) && (
-                      <option value={track.coverUrl}>Custom Cover</option>
-                    )}
-                  </select>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={track.coverUrl || ''}
+                      onChange={(e) => updateTrack(track.id, { coverUrl: e.target.value })}
+                      placeholder="Cover artwork URL (optional)"
+                      aria-label={`Track ${idx + 1} cover art URL`}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPicker({
+                          open: true,
+                          title: `Choose Cover Image for Track #${idx + 1}`,
+                          accept: 'image',
+                          multiple: false,
+                          selectedUrls: track.coverUrl ? [track.coverUrl] : [],
+                          onPicked: (items) => {
+                            if (items[0]) updateTrack(track.id, { coverUrl: items[0].url });
+                          },
+                        })
+                      }
+                      aria-label={`Choose Track ${idx + 1} cover from Media Library`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-blue-600" /> Cover
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1445,21 +1486,41 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select
-              value={cfg.radio.coverUrl || ''}
-              onChange={(e) =>
-                patchConfig({ radio: { ...cfg.radio, coverUrl: e.target.value } })
-              }
-              aria-label="Radio station cover image"
-              className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            >
-              <option value="">Station Cover (Default)</option>
-              {imageMedia.map((m) => (
-                <option key={m.id} value={m.url}>
-                  Cover: {m.title}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setPicker({
+                    open: true,
+                    title: 'Choose Radio Station Cover Image',
+                    accept: 'image',
+                    multiple: false,
+                    selectedUrls: cfg.radio.coverUrl ? [cfg.radio.coverUrl] : [],
+                    onPicked: (items) => {
+                      if (items[0]) {
+                        patchConfig({ radio: { ...cfg.radio, coverUrl: items[0].url } });
+                      }
+                    },
+                  })
+                }
+                aria-label="Choose radio station cover from Media Library"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-blue-600" />
+                <span className="truncate">
+                  {cfg.radio.coverUrl ? 'Change Station Cover' : 'Station Cover from Library'}
+                </span>
+              </button>
+              {cfg.radio.coverUrl && (
+                <button
+                  type="button"
+                  onClick={() => patchConfig({ radio: { ...cfg.radio, coverUrl: '' } })}
+                  className="px-2 py-1.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 text-rose-500 cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
             <input
               type="text"
               value={cfg.radio.genre || ''}
@@ -1563,19 +1624,39 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
               <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Custom Background Image (Optional)
               </label>
-              <select
-                value={cfg.customBackgroundUrl || ''}
-                onChange={(e) => patchConfig({ customBackgroundUrl: e.target.value })}
-                aria-label="Custom background image from Media Library"
-                className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="">Use Selected Preset Above</option>
-                {imageMedia.map((m) => (
-                  <option key={m.id} value={m.url}>
-                    {m.title}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPicker({
+                      open: true,
+                      title: 'Choose Music Player Background Image',
+                      accept: 'image',
+                      multiple: false,
+                      selectedUrls: cfg.customBackgroundUrl ? [cfg.customBackgroundUrl] : [],
+                      onPicked: (items) => {
+                        if (items[0]) patchConfig({ customBackgroundUrl: items[0].url });
+                      },
+                    })
+                  }
+                  aria-label="Choose custom background image from Media Library"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-blue-600" />
+                  <span className="truncate">
+                    {cfg.customBackgroundUrl ? 'Change Background Image' : 'Choose from Library'}
+                  </span>
+                </button>
+                {cfg.customBackgroundUrl && (
+                  <button
+                    type="button"
+                    onClick={() => patchConfig({ customBackgroundUrl: '' })}
+                    className="px-2 py-1.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 text-rose-500 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
 
             <div>
@@ -1716,6 +1797,18 @@ export const MusicPlayerBlockEditor: React.FC<MusicPlayerBlockEditorProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {picker && (
+        <MediaLibraryPickerModal
+          open={picker.open}
+          media={media}
+          accept={picker.accept}
+          multiple={picker.multiple}
+          title={picker.title}
+          selectedUrls={picker.selectedUrls}
+          onClose={() => setPicker(null)}
+          onSelect={(items) => picker.onPicked(items)}
+        />
       )}
     </div>
   );

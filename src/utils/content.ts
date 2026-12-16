@@ -41,6 +41,7 @@ import {
 } from './musicPlayer';
 import {
   buildAnimRasterCssFilter,
+  buildVectorPathFromPoints,
   normalizeAnimDrawPath,
   normalizeBackgroundBlock,
   normalizeChromaticImage,
@@ -87,6 +88,7 @@ import {
   normalizeAssetTickerConfig,
   renderAssetHistoryChartSvg,
   renderSparklineSvg,
+  resolveDisplayedAssets,
 } from './assetTicker';
 import {
   DEFAULT_PAYWALL_ILLUSTRATION_DATA_URI,
@@ -192,8 +194,25 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
   const styles: string[] = [];
   const shapes: string[] = [];
 
+  const resolveAbsoluteMotionPathD = (pathLayer: AnimationProject['layers'][number]): string => {
+    const firstKf = [...pathLayer.keyframes].sort((a, b) => a.timeMs - b.timeMs)[0] ?? {
+      x: 0,
+      y: 0,
+    };
+    if (Array.isArray(pathLayer.pathPoints) && pathLayer.pathPoints.length >= 2) {
+      const absPts = pathLayer.pathPoints.map((pt) => ({
+        x: pt.x + firstKf.x,
+        y: pt.y + firstKf.y,
+      }));
+      return sanitizeSvgPathData(
+        buildVectorPathFromPoints(absPts, Boolean(pathLayer.pathClosed), pathLayer.pathSmooth !== false)
+      );
+    }
+    return sanitizeSvgPathData(pathLayer.pathData);
+  };
+
   project.layers.forEach((layer, idx) => {
-    if (layer.hidden) return;
+    if (layer.hidden || layer.isMotionGuideOnly) return;
     const kfs = [...layer.keyframes].sort((a, b) => a.timeMs - b.timeMs);
     const animName = `${safeId}-l${idx}`;
     const layerOpacity =
@@ -206,8 +225,29 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
         ? layer.blendMode
         : 'normal';
     const drawCfg = layer.drawPath?.enabled ? normalizeAnimDrawPath(layer.drawPath) : null;
+    const motionPathLayer = layer.motionPathLayerId
+      ? project.layers.find((p) => p.id === layer.motionPathLayerId && p.shape === 'path')
+      : undefined;
+    const motionPathD = motionPathLayer ? resolveAbsoluteMotionPathD(motionPathLayer) : '';
+    const usesMotionPath = Boolean(motionPathLayer && motionPathD);
 
-    if (kfs.length >= 2) {
+    const first = kfs[0] ?? { x: 40, y: 40, scale: 1, rotation: 0, opacity: 1 };
+    const last = kfs[kfs.length - 1] ?? first;
+
+    if (usesMotionPath) {
+      const startDist = layer.motionPathReverse ? '100%' : '0%';
+      const endDist = layer.motionPathReverse ? '0%' : '100%';
+      const startOp = Number((Math.max(0, Math.min(1, first.opacity)) * layerOpacity).toFixed(3));
+      const endOp = Number((Math.max(0, Math.min(1, last.opacity)) * layerOpacity).toFixed(3));
+      const rotateRule = layer.motionPathAutoOrient !== false ? 'auto' : '0deg';
+      const cssPathSafe = motionPathD.replace(/["\\]/g, '');
+      styles.push(
+        `@keyframes ${animName} { 0% { offset-distance: ${startDist}; opacity: ${startOp}; } 100% { offset-distance: ${endDist}; opacity: ${endOp}; } }`
+      );
+      styles.push(
+        `.${animName} { offset-path: path("${cssPathSafe}"); offset-rotate: ${rotateRule}; offset-anchor: center; transform-box: fill-box; transform-origin: center; animation: ${animName} ${project.durationMs}ms linear infinite; }`
+      );
+    } else if (kfs.length >= 2) {
       const stops = kfs.map((kf) => {
         const pct = Math.min(100, Math.max(0, Math.round((kf.timeMs / Math.max(1, project.durationMs)) * 100)));
         const effOp = Number((Math.max(0, Math.min(1, kf.opacity)) * layerOpacity).toFixed(3));
@@ -233,9 +273,8 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
       }
     }
 
-    const first = kfs[0] ?? { x: 40, y: 40, scale: 1, rotation: 0, opacity: 1 };
     const staticStyleParts: string[] = [];
-    if (kfs.length < 2) {
+    if (!usesMotionPath && kfs.length < 2) {
       const effOp = Number((Math.max(0, Math.min(1, first.opacity)) * layerOpacity).toFixed(3));
       staticStyleParts.push(`transform:translate(${first.x}px,${first.y}px) scale(${first.scale}) rotate(${first.rotation}deg)`);
       staticStyleParts.push(`opacity:${effOp}`);
@@ -258,12 +297,17 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
       const h = layer.height;
       innerEl = `<polygon${innerClassAttr} points="${w / 2},0 ${w},${h} 0,${h}" fill="${drawCfg ? 'none' : safeFill}" stroke="${safeStroke}" stroke-width="${strokeW}"${strokeCapAttr} />`;
     } else if (layer.shape === 'path') {
-      const dStr = escapeHtml(sanitizeSvgPathData(layer.pathData));
+      const computedD =
+        Array.isArray(layer.pathPoints) && layer.pathPoints.length >= 2
+          ? buildVectorPathFromPoints(layer.pathPoints, Boolean(layer.pathClosed), layer.pathSmooth !== false)
+          : layer.pathData;
+      const dStr = escapeHtml(sanitizeSvgPathData(computedD));
       const strokeCol = safeStroke === 'none' ? safeFill : safeStroke;
+      const fillVal = drawCfg || !layer.pathClosed && layer.fill === 'none' ? 'none' : safeFill;
       const ghostPath = drawCfg
         ? `<path d="${dStr}" fill="none" stroke="${strokeCol}" stroke-opacity="0.16" stroke-width="${strokeW}"${strokeCapAttr} />`
         : '';
-      innerEl = `${ghostPath}<path${innerClassAttr} d="${dStr}" fill="${drawCfg ? 'none' : safeFill}" stroke="${strokeCol}" stroke-width="${strokeW}"${strokeCapAttr} />`;
+      innerEl = `${ghostPath}<path${innerClassAttr} d="${dStr}" fill="${fillVal}" stroke="${strokeCol}" stroke-width="${strokeW}"${strokeCapAttr} />`;
     } else if (layer.shape === 'image' && layer.imageUrl) {
       const safeImg = escapeHtml(sanitizeMediaUrl(layer.imageUrl));
       if (safeImg) {
@@ -276,7 +320,10 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
     }
 
     if (innerEl) {
-      shapes.push(`<g class="${animName}"${groupStyleAttr}>${innerEl}</g>`);
+      const wrappedInner = usesMotionPath
+        ? `<g transform="translate(${(-layer.width / 2).toFixed(1)}, ${(-layer.height / 2).toFixed(1)})">${innerEl}</g>`
+        : innerEl;
+      shapes.push(`<g class="${animName}"${groupStyleAttr}>${wrappedInner}</g>`);
     }
   });
 
@@ -1341,7 +1388,8 @@ export function renderBlocksToStaticHtml(
         case 'asset_ticker': {
           const cfg = normalizeAssetTickerConfig(d.assetTicker);
           const designMeta = ASSET_TICKER_DESIGNS.find((x) => x.id === cfg.design) || ASSET_TICKER_DESIGNS[0];
-          const visibleAssets = cfg.assets.filter((a) => cfg.showCategories.includes(a.category));
+          const visibleAssets = resolveDisplayedAssets(cfg);
+          const isSingleDisplay = cfg.displayMode === 'single' || visibleAssets.length <= 1;
           const sentiment = computeOverallMarketSentiment(visibleAssets);
           const accent = sanitizeCssColor(cfg.accentColor || designMeta.accentDefault, '#2563eb');
           const defaultPeriod = cfg.defaultPeriod || '1M';
@@ -1422,11 +1470,13 @@ export function renderBlocksToStaticHtml(
 
           const cardsHtml = visibleAssets.map(renderAssetCard).join('');
           const trackBody =
-            cfg.animation === 'marquee'
+            cfg.animation === 'marquee' && !isSingleDisplay
               ? `<div class="vsl-at-marquee-viewport"><div class="vsl-at-marquee-track" style="--vsl-at-dur:${cfg.speedSec}s">${cardsHtml}${cardsHtml}</div></div>`
-              : `<div class="vsl-at-grid">${cardsHtml}</div>`;
+              : `<div class="vsl-at-grid${isSingleDisplay ? ' is-single' : ''}">${cardsHtml}</div>`;
 
-          const filterHtml = `<div class="vsl-at-filters" role="tablist" aria-label="Filter asset classes">
+          const filterHtml = isSingleDisplay
+            ? ''
+            : `<div class="vsl-at-filters" role="tablist" aria-label="Filter asset classes">
   <button type="button" class="is-active" data-at-filter="all">All (${visibleAssets.length})</button>
   ${cfg.showCategories.includes('crypto') ? `<button type="button" data-at-filter="crypto">Crypto</button>` : ''}
   ${cfg.showCategories.includes('bank-stablecoin') ? `<button type="button" data-at-filter="bank-stablecoin">Bank Stablecoins</button>` : ''}
@@ -1500,10 +1550,13 @@ export function renderBlocksToStaticHtml(
               (p) =>
                 `<button type="button" class="${p === defaultPeriod ? 'is-active' : ''}" data-at-period="${p}">${p}</button>`
             ).join('');
+            const chartHeaderLabel = isSingleDisplay
+              ? `<span class="vsl-at-chart-select" style="display:inline-flex;align-items:center;pointer-events:none">${escapeHtml(initialChartAsset.symbol)}${initialChartAsset.mic ? ` (${escapeHtml(initialChartAsset.mic)})` : ''} — ${escapeHtml(initialChartAsset.name)}</span>`
+              : `<select class="vsl-at-chart-select" data-at-chart-select="true" aria-label="Select asset for historical graph">${assetSelectOptions}</select>`;
             historyChartHtml = `<div class="vsl-at-chart-box" data-at-chart-box="true">
   <div class="vsl-at-chart-head">
     <div class="vsl-at-chart-meta">
-      <select class="vsl-at-chart-select" data-at-chart-select="true" aria-label="Select asset for historical graph">${assetSelectOptions}</select>
+      ${chartHeaderLabel}
       <span class="vsl-at-chart-chg ${initSeries.changePct >= 0 ? 'is-up' : 'is-down'}" data-at-chart-chg="true">${initSeries.changePct >= 0 ? '+' : ''}${initSeries.changePct.toFixed(2)}% (${defaultPeriod})</span>
       <span class="vsl-at-chart-range" data-at-chart-range="true">H ${escapeHtml(formatAssetPriceUsd(initSeries.high))} · L ${escapeHtml(formatAssetPriceUsd(initSeries.low))}</span>
     </div>
@@ -1520,7 +1573,7 @@ export function renderBlocksToStaticHtml(
               ? 'Bear Market Bias'
               : 'Balanced Market';
 
-          return `<section class="vsl-asset-ticker vsl-at-design-${escapeHtml(designMeta.id)} vsl-at-anim-${escapeHtml(cfg.animation)}${cfg.compactMode ? ' is-compact' : ''} vsl-at-pause-hover" data-vsl-asset-ticker="true"${scrollAttr} style="--vsl-at-accent:${accent}">
+          return `<section class="vsl-asset-ticker vsl-at-design-${escapeHtml(designMeta.id)} vsl-at-anim-${escapeHtml(cfg.animation)}${cfg.compactMode ? ' is-compact' : ''} vsl-at-pause-hover" data-vsl-asset-ticker="true" data-display-mode="${escapeHtml(cfg.displayMode || 'multiple')}"${scrollAttr} style="--vsl-at-accent:${accent}">
   <header class="vsl-at-top">
     <div class="vsl-at-title-group">
       <h3 class="vsl-at-title">${escapeHtml(cfg.title)}</h3>
@@ -2100,13 +2153,16 @@ export function renderEntryBodyHtml(
   media: MediaItem[] = [],
   options: RenderBlocksOptions = {}
 ): string {
-  if (entry.editorMode === 'blocks' && entry.blocks.length > 0) {
-    return renderBlocksToStaticHtml(entry.blocks, animations, galleries, media, options);
+  if (entry.editorMode === 'blocks') {
+    if (Array.isArray(entry.blocks) && entry.blocks.length > 0) {
+      return renderBlocksToStaticHtml(entry.blocks, animations, galleries, media, options);
+    }
+    return '';
   }
   if (entry.editorMode === 'markdown') {
     return markdownToSafeHtml(entry.contentMarkdown);
   }
-  // Strict allowlist HTML sanitizer for WYSIWYG content
+  // Strict allowlist HTML sanitizer for Code/HTML content
   return sanitizeHtmlStrict(entry.contentHtml || markdownToSafeHtml(entry.contentMarkdown));
 }
 

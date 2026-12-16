@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Clock,
   Columns,
+  FolderOpen,
   Grid,
   MapPin,
   Plus,
@@ -15,6 +16,7 @@ import type {
   TimelineItem,
 } from '../types/cms';
 import { buildOpenStreetMapEmbedUrl } from '../utils/content';
+import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
 interface FlexGalleryEditorProps {
   data: ContentBlock['data'];
@@ -29,6 +31,10 @@ export const FlexGalleryBlockEditor: React.FC<FlexGalleryEditorProps> = ({
 }) => {
   const slides = data.flexSlides || [];
   const [activeIdx, setActiveIdx] = useState(0);
+  const [pickerState, setPickerState] = useState<{ open: boolean; targetIdx: number | 'add' }>({
+    open: false,
+    targetIdx: 'add',
+  });
   const imageMedia = media.filter((m) => m.kind === 'image' || m.kind === 'vector');
 
   const updateSlide = (idx: number, patch: Partial<FlexGallerySlide>) => {
@@ -60,7 +66,7 @@ export const FlexGalleryBlockEditor: React.FC<FlexGalleryEditorProps> = ({
           <Columns className="w-4 h-4 text-blue-600 dark:text-blue-400" />
           <span>Flex Gallery Accordion</span>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <label className="text-slate-500">Height:</label>
           <input
             type="number"
@@ -71,6 +77,13 @@ export const FlexGalleryBlockEditor: React.FC<FlexGalleryEditorProps> = ({
             onChange={(e) => onChange({ flexHeightPx: Number(e.target.value) || 420 })}
             className="w-20 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
           />
+          <button
+            type="button"
+            onClick={() => setPickerState({ open: true, targetIdx: 'add' })}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-medium hover:border-blue-500 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-blue-600" /> Add from Library
+          </button>
           <button
             type="button"
             onClick={addSlide}
@@ -150,21 +163,14 @@ export const FlexGalleryBlockEditor: React.FC<FlexGalleryEditorProps> = ({
               placeholder="Image URL"
               className="md:col-span-3 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
             />
-            <select
-              value=""
-              onChange={(e) => {
-                const chosen = imageMedia.find((m) => m.id === e.target.value);
-                if (chosen) updateSlide(idx, { url: chosen.url, alt: chosen.alt || chosen.title });
-              }}
-              className="md:col-span-2 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+            <button
+              type="button"
+              onClick={() => setPickerState({ open: true, targetIdx: idx })}
+              className="md:col-span-2 inline-flex items-center justify-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
             >
-              <option value="">Library…</option>
-              {imageMedia.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title}
-                </option>
-              ))}
-            </select>
+              <FolderOpen className="w-3 h-3 text-blue-600 shrink-0" />
+              <span className="truncate">Library…</span>
+            </button>
             <button
               type="button"
               onClick={() => onChange({ flexSlides: slides.filter((_, i) => i !== idx) })}
@@ -176,6 +182,41 @@ export const FlexGalleryBlockEditor: React.FC<FlexGalleryEditorProps> = ({
           </div>
         ))}
       </div>
+
+      <MediaLibraryPickerModal
+        open={pickerState.open}
+        media={media}
+        accept="image"
+        multiple={pickerState.targetIdx === 'add'}
+        title={
+          pickerState.targetIdx === 'add'
+            ? 'Add Panels from Media Library'
+            : `Choose Image for Panel #${Number(pickerState.targetIdx) + 1}`
+        }
+        selectedUrls={
+          typeof pickerState.targetIdx === 'number' && slides[pickerState.targetIdx]?.url
+            ? [slides[pickerState.targetIdx].url]
+            : []
+        }
+        onClose={() => setPickerState((p) => ({ ...p, open: false }))}
+        onSelect={(picked) => {
+          if (pickerState.targetIdx === 'add') {
+            const appended: FlexGallerySlide[] = picked.map((m, idx) => ({
+              id: `fg-${Date.now()}-${idx}`,
+              title: m.title || `Panel ${slides.length + idx + 1}`,
+              subtitle: m.caption || 'Expanding flex gallery panel',
+              url: m.url,
+              alt: m.alt || m.title,
+            }));
+            onChange({ flexSlides: [...slides, ...appended] });
+          } else if (picked[0]) {
+            updateSlide(pickerState.targetIdx, {
+              url: picked[0].url,
+              alt: picked[0].alt || picked[0].title,
+            });
+          }
+        }}
+      />
     </div>
   );
 };
@@ -194,7 +235,7 @@ export const TimelineBlockEditor: React.FC<TimelineEditorProps> = ({
   const items = data.timelineItems || [];
   const orientation = data.timelineOrientation || 'vertical';
   const scrollable = Boolean(data.timelineScrollable);
-  const imageMedia = media.filter((m) => m.kind === 'image' || m.kind === 'vector');
+  const [pickerIdx, setPickerIdx] = useState<number | null>(null);
 
   const updateItem = (idx: number, patch: Partial<TimelineItem>) => {
     const next = [...items];
@@ -335,18 +376,14 @@ export const TimelineBlockEditor: React.FC<TimelineEditorProps> = ({
                 placeholder="Badge (optional)"
                 className="sm:col-span-2 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
               />
-              <select
-                value={item.imageUrl || ''}
-                onChange={(e) => updateItem(idx, { imageUrl: e.target.value })}
-                className="sm:col-span-2 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+              <button
+                type="button"
+                onClick={() => setPickerIdx(idx)}
+                className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
               >
-                <option value="">No image</option>
-                {imageMedia.map((m) => (
-                  <option key={m.id} value={m.url}>
-                    {m.title}
-                  </option>
-                ))}
-              </select>
+                <FolderOpen className="w-3 h-3 text-blue-600 shrink-0" />
+                <span className="truncate">{item.imageUrl ? 'Change' : 'Image…'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => onChange({ timelineItems: items.filter((_, i) => i !== idx) })}
@@ -366,6 +403,20 @@ export const TimelineBlockEditor: React.FC<TimelineEditorProps> = ({
           </div>
         ))}
       </div>
+
+      <MediaLibraryPickerModal
+        open={pickerIdx !== null}
+        media={media}
+        accept="image"
+        title={pickerIdx !== null ? `Choose Image for Event #${pickerIdx + 1}` : 'Choose Event Image'}
+        selectedUrls={pickerIdx !== null && items[pickerIdx]?.imageUrl ? [items[pickerIdx].imageUrl!] : []}
+        onClose={() => setPickerIdx(null)}
+        onSelect={(picked) => {
+          if (pickerIdx !== null && picked[0]) {
+            updateItem(pickerIdx, { imageUrl: picked[0].url });
+          }
+        }}
+      />
     </div>
   );
 };
@@ -390,6 +441,10 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
   const stampFirst = Boolean(data.mosaicStampFirst);
   const [dragIdx, setDragIdx] = React.useState<number | null>(null);
   const [overIdx, setOverIdx] = React.useState<number | null>(null);
+  const [pickerState, setPickerState] = useState<{ open: boolean; targetIdx: number | 'add' }>({
+    open: false,
+    targetIdx: 'add',
+  });
   const imageMedia = media.filter((m) => m.kind === 'image' || m.kind === 'vector');
 
   const updateTile = (idx: number, patch: Partial<MosaicTile>) => {
@@ -454,6 +509,13 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
             onChange={(e) => onChange({ mosaicGapPx: Number(e.target.value) || 14 })}
             className="w-16 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
           />
+          <button
+            type="button"
+            onClick={() => setPickerState({ open: true, targetIdx: 'add' })}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-medium hover:border-blue-500 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-blue-600" /> Add from Library
+          </button>
           <button
             type="button"
             onClick={addTile}
@@ -602,21 +664,14 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
               <option value={1}>1 row</option>
               <option value={2}>2 rows</option>
             </select>
-            <select
-              value=""
-              onChange={(e) => {
-                const chosen = imageMedia.find((m) => m.id === e.target.value);
-                if (chosen) updateTile(idx, { url: chosen.url, alt: chosen.alt || chosen.title });
-              }}
-              className="md:col-span-2 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+            <button
+              type="button"
+              onClick={() => setPickerState({ open: true, targetIdx: idx })}
+              className="md:col-span-2 inline-flex items-center justify-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
             >
-              <option value="">Library…</option>
-              {imageMedia.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title}
-                </option>
-              ))}
-            </select>
+              <FolderOpen className="w-3 h-3 text-blue-600 shrink-0" />
+              <span className="truncate">Library…</span>
+            </button>
             <button
               type="button"
               onClick={() => onChange({ mosaicTiles: tiles.filter((_, i) => i !== idx) })}
@@ -628,6 +683,42 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
           </div>
         ))}
       </div>
+
+      <MediaLibraryPickerModal
+        open={pickerState.open}
+        media={media}
+        accept="image"
+        multiple={pickerState.targetIdx === 'add'}
+        title={
+          pickerState.targetIdx === 'add'
+            ? 'Add Mosaic Tiles from Media Library'
+            : `Choose Image for Tile #${Number(pickerState.targetIdx) + 1}`
+        }
+        selectedUrls={
+          typeof pickerState.targetIdx === 'number' && tiles[pickerState.targetIdx]?.url
+            ? [tiles[pickerState.targetIdx].url]
+            : []
+        }
+        onClose={() => setPickerState((p) => ({ ...p, open: false }))}
+        onSelect={(picked) => {
+          if (pickerState.targetIdx === 'add') {
+            const appended: MosaicTile[] = picked.map((m, idx) => ({
+              id: `mt-${Date.now()}-${idx}`,
+              url: m.url,
+              alt: m.alt || m.title,
+              caption: m.title,
+              colSpan: tiles.length === 0 && idx === 0 ? 2 : 1,
+              rowSpan: tiles.length === 0 && idx === 0 ? 2 : 1,
+            }));
+            onChange({ mosaicTiles: [...tiles, ...appended] });
+          } else if (picked[0]) {
+            updateTile(pickerState.targetIdx, {
+              url: picked[0].url,
+              alt: picked[0].alt || picked[0].title,
+            });
+          }
+        }}
+      />
     </div>
   );
 };

@@ -37,7 +37,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onExportZip,
 }) => {
   const publishedPosts = state.posts.filter((p) => p.status === 'published').length;
-  const scheduledPosts = state.posts.filter((p) => p.status === 'scheduled').length;
+  const draftPosts = state.posts.filter((p) => p.status === 'draft').length;
   const totalViews = state.analytics.dailyViews.reduce((sum, d) => sum + d.views, 0);
   const storage = state.analytics.storageStats;
 
@@ -89,7 +89,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {state.posts.length}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {publishedPosts} published · {scheduledPosts} scheduled
+            {publishedPosts} published · {draftPosts} draft
           </div>
         </button>
 
@@ -243,7 +243,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Recent &amp; Scheduled Posts
+              Recent Posts
             </h2>
             <button
               type="button"
@@ -258,9 +258,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               const statusTone =
                 post.status === 'published'
                   ? 'text-emerald-700 dark:text-emerald-400'
-                  : post.status === 'scheduled'
-                    ? 'text-amber-700 dark:text-amber-400'
-                    : 'text-slate-500 dark:text-slate-400';
+                  : 'text-slate-500 dark:text-slate-400';
               const statusLabel =
                 post.status.charAt(0).toUpperCase() + post.status.slice(1);
               return (

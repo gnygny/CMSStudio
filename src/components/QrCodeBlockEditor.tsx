@@ -23,6 +23,7 @@ import type {
   QrPayloadType,
 } from '../types/cms';
 import { normalizeQrCodeConfig, renderQrCodeSvg } from '../utils/qrStudio';
+import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
 interface QrCodeBlockEditorProps {
   value?: QrCodeConfig;
@@ -78,10 +79,6 @@ export const QrCodeBlockEditor: React.FC<QrCodeBlockEditorProps> = ({ value, med
   const [downloadedMsg, setDownloadedMsg] = useState('');
 
   const rendered = useMemo(() => renderQrCodeSvg(cfg, 'admin-qr-preview'), [cfg]);
-  const imageMedia = useMemo(
-    () => media.filter((m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'),
-    [media]
-  );
 
   const patch = (next: Partial<QrCodeConfig>) => {
     onChange(normalizeQrCodeConfig({ ...cfg, ...next }));
@@ -452,16 +449,16 @@ export const QrCodeBlockEditor: React.FC<QrCodeBlockEditorProps> = ({ value, med
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowLogoPicker((s) => !s)}
-                  className="text-[11px] font-medium text-[var(--accent)] hover:underline"
+                  onClick={() => setShowLogoPicker(true)}
+                  className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                 >
-                  {showLogoPicker ? 'Hide Media Library' : 'Pick from Media Library'}
+                  Choose from Media Library
                 </button>
                 {cfg.logoUrl && (
                   <button
                     type="button"
                     onClick={() => patch({ logoUrl: '' })}
-                    className="text-[11px] text-rose-500 hover:underline"
+                    className="text-[11px] text-rose-500 hover:underline cursor-pointer"
                   >
                     Remove
                   </button>
@@ -487,24 +484,17 @@ export const QrCodeBlockEditor: React.FC<QrCodeBlockEditorProps> = ({ value, med
                 />
               </div>
             </div>
-            {showLogoPicker && (
-              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 pt-2 border-t border-[var(--border)] max-h-36 overflow-y-auto">
-                {imageMedia.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      patch({ logoUrl: m.url, errorCorrection: 'H' });
-                      setShowLogoPicker(false);
-                    }}
-                    className="group relative aspect-square rounded border border-[var(--border)] overflow-hidden hover:border-[var(--accent)]"
-                    title={m.title}
-                  >
-                    <img src={m.url} alt={m.alt || m.title} className="w-full h-full object-cover" />
-                  </button>
-                ))}
-              </div>
-            )}
+            <MediaLibraryPickerModal
+              open={showLogoPicker}
+              media={media}
+              accept="image"
+              title="Choose QR Center Logo / Picture"
+              selectedUrls={cfg.logoUrl ? [cfg.logoUrl] : []}
+              onClose={() => setShowLogoPicker(false)}
+              onSelect={(picked) => {
+                if (picked[0]) patch({ logoUrl: picked[0].url, errorCorrection: 'H' });
+              }}
+            />
           </div>
 
           {/* Frame, Size & Alignment */}

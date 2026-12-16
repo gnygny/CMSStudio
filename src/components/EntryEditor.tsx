@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Save,
@@ -26,6 +26,10 @@ import {
   Play,
   FileJson2,
   ShieldCheck,
+  Image as ImageIcon,
+  Eye,
+  AlertTriangle,
+  FolderOpen,
 } from 'lucide-react';
 import type {
   BaseEntry,
@@ -38,6 +42,8 @@ import type {
   EntryCaptchaConfig,
   EntryRevision,
   EntryStatus,
+  ImageEffectsConfig,
+  MediaItem,
   PageEntry,
   PostEntry,
   ScrollEffectType,
@@ -125,14 +131,62 @@ import {
   normalizePin3d,
 } from '../utils/visualBlocks';
 
+import {
+  MediaLibraryPickerModal,
+  type MediaPickerKind,
+} from './MediaLibraryPickerModal';
+
 interface EntryEditorProps {
   kind: 'post' | 'page';
   entry: PostEntry | PageEntry;
   state: CmsStateBundle;
   isNew: boolean;
-  onSave: (draft: PostEntry | PageEntry, revisionNote: string) => Promise<void>;
+  onSave: (draft: PostEntry | PageEntry, revisionNote: string) => Promise<PostEntry | PageEntry | void>;
   onUpdateRevisions?: (revisions: EntryRevision[]) => Promise<void>;
   onCancel: () => void;
+  onOpenPreview?: (route: string) => void;
+  registerLeaveGuard?: (guard: ((proceed: () => void) => void) | null) => void;
+}
+
+function buildContentSnapshot(e: PostEntry | PageEntry): string {
+  return JSON.stringify({
+    title: e.title,
+    slug: e.slug,
+    monthFolder: e.monthFolder,
+    status: e.type === 'post' && e.status === 'scheduled' ? 'draft' : e.status,
+    scheduledAt: e.type === 'page' ? e.scheduledAt || '' : '',
+    excerpt: e.excerpt,
+    editorMode: e.editorMode,
+    contentMarkdown: e.contentMarkdown,
+    contentHtml: e.contentHtml,
+    blocks: e.blocks,
+    heroImage: e.heroImage,
+    heroParallax: e.heroParallax || null,
+    categoryIds: e.categoryIds,
+    tags: e.tags,
+    showTagsAtEnd: e.showTagsAtEnd ?? null,
+    authorId: e.authorId,
+    blueprintId: e.blueprintId,
+    customFields: e.customFields,
+    customFile: e.customFile || null,
+    captcha: e.captcha || null,
+    seo: e.seo,
+    workflow: {
+      preCommitRewriteRule: e.workflow.preCommitRewriteRule,
+      revalidateOnPublish: e.workflow.revalidateOnPublish,
+      notifyWebhookUrl: e.workflow.notifyWebhookUrl,
+    },
+    ...(e.type === 'post'
+      ? {
+          featured: e.featured,
+          showPostNavigation: e.showPostNavigation ?? null,
+          paywall: e.paywall,
+        }
+      : {
+          parentId: e.parentId,
+          template: e.template,
+        }),
+  });
 }
 
 const BLOCK_OPTIONS: Array<{
@@ -187,8 +241,21 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
   onSave,
   onUpdateRevisions,
   onCancel,
+  onOpenPreview,
+  registerLeaveGuard,
 }) => {
-  const [draft, setDraft] = useState<PostEntry | PageEntry>(entry);
+  const normalizedInitialEntry = useMemo<PostEntry | PageEntry>(
+    () =>
+      kind === 'post' && entry.status === 'scheduled'
+        ? { ...entry, status: 'draft', scheduledAt: undefined }
+        : entry,
+    [entry, kind]
+  );
+
+  const [draft, setDraft] = useState<PostEntry | PageEntry>(normalizedInitialEntry);
+  const [baselineSnapshot, setBaselineSnapshot] = useState<string>(() =>
+    buildContentSnapshot(normalizedInitialEntry)
+  );
   const [sideTab, setSideTab] = useState<'details' | 'blueprint' | 'seo' | 'revisions' | 'links'>('details');
   const [revisionNote, setRevisionNote] = useState('');
   const [tagInput, setTagInput] = useState('');
@@ -197,11 +264,72 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
   const [editingRevNote, setEditingRevNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [workflowMsg, setWorkflowMsg] = useState<string | null>(null);
-  const [effectsBlockId, setEffectsBlockId] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [effectsTarget, setEffectsTarget] = useState<{
+    blockId: string;
+    title: string;
+    url: string;
+    initialEffects?: ImageEffectsConfig;
+    onSaveEffects: (fx: ImageEffectsConfig) => void;
+  } | null>(null);
   const [pixelReplaySeed, setPixelReplaySeed] = useState<Record<string, number>>({});
   const [videoDraftByBlock, setVideoDraftByBlock] = useState<
     Record<string, { url: string; posterUrl: string; caption: string }>
   >({});
+  const [mediaPicker, setMediaPicker] = useState<{
+    title: string;
+    subtitle?: string;
+    accept: MediaPickerKind;
+    multiple?: boolean;
+    selectedUrls?: string[];
+    onSelect: (items: MediaItem[]) => void;
+  } | null>(null);
+  const [nestedAddTypeByContainer, setNestedAddTypeByContainer] = useState<
+    Record<string, ContentBlockType>
+  >({});
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
+
+  const isDirty = useMemo(
+    () => buildContentSnapshot(draft) !== baselineSnapshot,
+    [draft, baselineSnapshot]
+  );
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  // Sync draft whenever the server returns a newer persisted revision snapshot or entry changes
+  useEffect(() => {
+    setDraft(normalizedInitialEntry);
+    setBaselineSnapshot(buildContentSnapshot(normalizedInitialEntry));
+  }, [
+    normalizedInitialEntry.id,
+    normalizedInitialEntry.updatedAt,
+    normalizedInitialEntry.revisionCounter,
+    normalizedInitialEntry.revisions.length,
+  ]);
+
+  const requestLeave = useCallback((proceed: () => void) => {
+    if (isDirtyRef.current) {
+      setPendingLeaveAction(() => proceed);
+    } else {
+      proceed();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!registerLeaveGuard) return;
+    registerLeaveGuard(requestLeave);
+    return () => registerLeaveGuard(null);
+  }, [registerLeaveGuard, requestLeave]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
 
   const availableBlueprints = state.blueprints.filter(
     (bp) => bp.appliesTo === kind || bp.appliesTo === 'both'
@@ -228,11 +356,11 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
     setDraft((prev) => ({ ...prev, [key]: val }));
   };
 
-  const addBlock = (type: ContentBlockType) => {
+  const createBlockTemplate = (type: ContentBlockType): ContentBlock => {
     const visualMedia = state.media.filter(
       (m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'
     );
-    const newBlock: ContentBlock = {
+    return {
       id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type,
       data:
@@ -383,6 +511,10 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                   ? { animationId: state.animations[0]?.id || '' }
                                                                   : { fileName: 'specification.pdf', fileUrl: '' },
     };
+  };
+
+  const addBlock = (type: ContentBlockType) => {
+    const newBlock = createBlockTemplate(type);
     setDraft((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock] }));
   };
 
@@ -431,41 +563,133 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
     }
   };
 
-  const runPreCommitRewrite = () => {
-    let rewritten = draft.contentMarkdown;
-    if (draft.workflow.preCommitRewriteRule === 'normalize-headings') {
-      rewritten = rewritten.replace(/^#\s+/gm, '## ');
-    } else if (draft.workflow.preCommitRewriteRule === 'strip-obsolete-js') {
-      rewritten = rewritten.replace(/<script[\s\S]*?<\/script>/gi, '');
+  const runPreCommitRewrite = async (): Promise<boolean> => {
+    setSaveError(null);
+    if (!draft.title.trim()) {
+      setSaveError(`Please enter a ${kind} title before rewriting and validating.`);
+      document.getElementById('entry-title')?.focus();
+      return false;
     }
-    setDraft((prev) => ({
-      ...prev,
-      contentMarkdown: rewritten,
-      workflow: { ...prev.workflow, lastValidatedAt: new Date().toISOString() },
-    }));
-    setWorkflowMsg('Pre-commit rewrite & HTML5 validation succeeded.');
-    setTimeout(() => setWorkflowMsg(null), 3500);
-  };
-
-  const handleCommit = async (overrideStatus?: EntryStatus) => {
-    if (!draft.title.trim()) return;
+    const rule = draft.workflow.preCommitRewriteRule;
+    let rewrittenMd = draft.contentMarkdown;
+    let rewrittenHtml = draft.contentHtml;
+    let rewrittenBlocks = draft.blocks;
+    if (rule === 'normalize-headings') {
+      rewrittenMd = rewrittenMd.replace(/^#\s+/gm, '## ');
+      rewrittenHtml = rewrittenHtml
+        .replace(/<h1(\b[^>]*)>/gi, '<h2$1>')
+        .replace(/<\/h1>/gi, '</h2>');
+      rewrittenBlocks = rewrittenBlocks.map((b) =>
+        b.type === 'heading' && (!b.data.level || Number(b.data.level) === 1)
+          ? { ...b, data: { ...b.data, level: 2 } }
+          : b
+      );
+    } else if (rule === 'strip-obsolete-js') {
+      rewrittenMd = rewrittenMd.replace(/<script[\s\S]*?<\/script>/gi, '');
+      rewrittenHtml = rewrittenHtml.replace(/<script[\s\S]*?<\/script>/gi, '');
+      rewrittenBlocks = rewrittenBlocks.map((b) =>
+        typeof b.data.text === 'string' && /<script/i.test(b.data.text)
+          ? { ...b, data: { ...b.data, text: b.data.text.replace(/<script[\s\S]*?<\/script>/gi, '') } }
+          : b
+      );
+    }
+    const nowIso = new Date().toISOString();
+    const safeStatus: EntryStatus =
+      kind === 'post' && draft.status === 'scheduled' ? 'draft' : draft.status;
+    const rewrittenDraft: PostEntry | PageEntry = {
+      ...draft,
+      status: safeStatus,
+      ...(kind === 'post' ? { scheduledAt: undefined } : {}),
+      contentMarkdown: rewrittenMd,
+      contentHtml: rewrittenHtml,
+      blocks: rewrittenBlocks,
+      workflow: {
+        ...draft.workflow,
+        lastValidatedAt: nowIso,
+      },
+    };
+    setDraft(rewrittenDraft);
     setSaving(true);
     try {
-      const toSave = overrideStatus
-        ? {
-            ...draft,
-            status: overrideStatus,
-            workflow: {
-              ...draft.workflow,
-              lastDeployedAt: overrideStatus === 'published' ? new Date().toISOString() : draft.workflow.lastDeployedAt,
-            },
-          }
-        : draft;
-      await onSave(toSave, revisionNote || `Updated ${toSave.title}`);
+      const saved = await onSave(
+        rewrittenDraft,
+        revisionNote.trim() || `Rewrite & Validate (${rule === 'none' ? 'HTML5 check' : rule})`
+      );
+      const effective = saved || rewrittenDraft;
+      setDraft(effective);
+      setBaselineSnapshot(buildContentSnapshot(effective));
       setRevisionNote('');
+      setWorkflowMsg(
+        `Pre-commit rewrite, HTML5 validation & Revision #${effective.revisionCounter} saved.`
+      );
+      setTimeout(() => setWorkflowMsg(null), 4500);
+      return true;
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save validated revision.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleCommit = async (overrideStatus?: EntryStatus): Promise<boolean> => {
+    setSaveError(null);
+    if (!draft.title.trim()) {
+      setSaveError(`Please enter a ${kind} title before saving.`);
+      document.getElementById('entry-title')?.focus();
+      return false;
+    }
+    setSaving(true);
+    try {
+      const requestedStatus = overrideStatus ?? draft.status;
+      const targetStatus: EntryStatus =
+        kind === 'post' && requestedStatus === 'scheduled' ? 'draft' : requestedStatus;
+      const toSave: PostEntry | PageEntry = {
+        ...draft,
+        status: targetStatus,
+        ...(kind === 'post' ? { scheduledAt: undefined } : {}),
+        workflow: {
+          ...draft.workflow,
+          lastDeployedAt: targetStatus === 'published' ? new Date().toISOString() : draft.workflow.lastDeployedAt,
+        },
+      };
+      const saved = await onSave(
+        toSave,
+        revisionNote.trim() || `${targetStatus === 'published' ? 'Published' : 'Saved'} ${toSave.title}`
+      );
+      const effective = saved || toSave;
+      setDraft(effective);
+      setBaselineSnapshot(buildContentSnapshot(effective));
+      setRevisionNote('');
+      setWorkflowMsg(
+        targetStatus === 'published'
+          ? `Saved & published "${effective.title}" (Rev #${effective.revisionCounter}) and rendered optimized static HTML5.`
+          : `Saved ${targetStatus} Revision #${effective.revisionCounter} for "${effective.title}".`
+      );
+      setTimeout(() => setWorkflowMsg(null), 4500);
+      return true;
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : `Failed to save ${kind}.`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePreviewEntry = async () => {
+    if (!onOpenPreview) return;
+    if (isDirty && draft.title.trim()) {
+      const ok = await handleCommit(draft.status);
+      if (!ok) return;
+    }
+    const cleanSlug = slugify(draft.slug || draft.title || draft.id) || draft.id;
+    const targetRoute =
+      kind === 'post'
+        ? `posts/${cleanSlug}.html`
+        : cleanSlug === 'index'
+          ? 'index.html'
+          : `${cleanSlug}.html`;
+    onOpenPreview(targetRoute);
   };
 
   const handleRecallRevision = (rev: EntryRevision) => {
@@ -537,6 +761,1184 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
 
   const isPost = draft.type === 'post';
 
+  const getMediaLabel = (url?: string): string => {
+    if (!url) return 'No file selected';
+    const found = state.media.find((m) => m.url === url);
+    if (found) return `${found.title} (${found.filename})`;
+    return url.length > 48 ? `${url.slice(0, 45)}...` : url;
+  };
+
+  const renderNestedBlocksSection = (
+    nestedBlocks: ContentBlock[],
+    onChangeBlocks: (next: ContentBlock[]) => void,
+    disallowedTypes: ContentBlockType[],
+    containerLabel: string,
+    depth: number
+  ): React.ReactNode => {
+    const disallowed = new Set<ContentBlockType>(disallowedTypes);
+    if (depth >= 2) {
+      disallowed.add('layout_grid');
+      disallowed.add('resizable_box');
+    }
+    const availableOpts = BLOCK_OPTIONS.filter((opt) => {
+      if (disallowed.has(opt.type)) return false;
+      if (!opt.pluginId) return true;
+      const plugin = state.plugins.find((p) => p.id === opt.pluginId);
+      return !plugin || plugin.enabled;
+    });
+    const pickerKey = `${containerLabel}-${depth}`;
+    const selectedType = nestedAddTypeByContainer[pickerKey] || availableOpts[0]?.type || 'paragraph';
+
+    const updateNested = (childId: string, patch: Partial<ContentBlock['data']>) => {
+      onChangeBlocks(
+        nestedBlocks.map((b) => (b.id === childId ? { ...b, data: { ...b.data, ...patch } } : b))
+      );
+    };
+
+    const moveNested = (index: number, delta: number) => {
+      const target = index + delta;
+      if (target < 0 || target >= nestedBlocks.length) return;
+      const next = [...nestedBlocks];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      onChangeBlocks(next);
+    };
+
+    return (
+      <div className="space-y-2">
+        {nestedBlocks.length === 0 ? (
+          <div className="py-4 px-3 text-center text-[11px] text-slate-500 dark:text-slate-400 rounded-md border border-dashed border-slate-300 dark:border-slate-700">
+            No blocks inside {containerLabel} yet. Choose any content block below to add it.
+          </div>
+        ) : (
+          nestedBlocks.map((child, cIdx) => (
+            <div
+              key={child.id}
+              className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 capitalize truncate">
+                  {cIdx + 1}. {child.type.replace(/_/g, ' ')}
+                </span>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={cIdx === 0}
+                    onClick={() => moveNested(cIdx, -1)}
+                    aria-label={`Move nested block ${cIdx + 1} up`}
+                    className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cIdx === nestedBlocks.length - 1}
+                    onClick={() => moveNested(cIdx, 1)}
+                    aria-label={`Move nested block ${cIdx + 1} down`}
+                    className="p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeBlocks(nestedBlocks.filter((b) => b.id !== child.id))}
+                    aria-label={`Remove nested ${child.type} block`}
+                    className="p-1 text-rose-500 hover:text-rose-700 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+              {renderBlockBody(child, (patch) => updateNested(child.id, patch), depth)}
+            </div>
+          ))
+        )}
+
+        <div className="flex items-center gap-1.5 pt-1">
+          <select
+            aria-label={`Select block type to add inside ${containerLabel}`}
+            value={selectedType}
+            onChange={(e) =>
+              setNestedAddTypeByContainer((prev) => ({
+                ...prev,
+                [pickerKey]: e.target.value as ContentBlockType,
+              }))
+            }
+            className="flex-1 min-w-0 px-2 py-1.5 text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+          >
+            {(['Core', 'Layout & UI', 'Media & Embeds', 'Data & Finance'] as const).map((group) => {
+              const items = availableOpts.filter((o) => o.group === group);
+              if (items.length === 0) return null;
+              return (
+                <optgroup key={group} label={group}>
+                  {items.map((opt) => (
+                    <option key={opt.type} value={opt.type}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
+          </select>
+          <button
+            type="button"
+            onClick={() => onChangeBlocks([...nestedBlocks, createBlockTemplate(selectedType)])}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+            <span>Add Block</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderBlockBody = (
+    block: ContentBlock,
+    patchBlock: (patch: Partial<ContentBlock['data']>) => void,
+    depth = 0
+  ): React.ReactNode => {
+    switch (block.type) {
+      case 'heading':
+        return (
+          <div className="flex gap-2">
+            <select
+              aria-label="Heading level"
+              value={block.data.level || 2}
+              onChange={(e) => patchBlock({ level: Number(e.target.value) as 2 | 3 | 4 })}
+              className="px-2 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            >
+              <option value={2}>H2</option>
+              <option value={3}>H3</option>
+              <option value={4}>H4</option>
+            </select>
+            <input
+              type="text"
+              value={block.data.text || ''}
+              onChange={(e) => patchBlock({ text: e.target.value })}
+              className="w-full px-3 py-2 text-sm font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+          </div>
+        );
+
+      case 'paragraph':
+      case 'callout':
+      case 'code':
+        return (
+          <textarea
+            rows={block.type === 'code' ? 4 : 3}
+            value={block.data.text || ''}
+            onChange={(e) => patchBlock({ text: e.target.value })}
+            placeholder={`Enter ${block.type} content...`}
+            className={`w-full px-3 py-2 text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${
+              block.type === 'code' ? 'font-mono text-xs' : ''
+            }`}
+          />
+        );
+
+      case 'quote':
+        return (
+          <div className="space-y-2">
+            <textarea
+              rows={2}
+              value={block.data.text || ''}
+              onChange={(e) => patchBlock({ text: e.target.value })}
+              placeholder="Quote text..."
+              className="w-full px-3 py-2 text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+            <input
+              type="text"
+              value={block.data.author || ''}
+              onChange={(e) => patchBlock({ author: e.target.value })}
+              placeholder="Attribution"
+              className="w-full px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+          </div>
+        );
+
+      case 'image': {
+        const filterCss = buildImageFilterCss(block.data.imageEffects);
+        const clipPathCss = buildGeometricClipPath(block.data.imageEffects?.geometricMask);
+        const hasFx = hasActiveImageEffects(block.data.imageEffects);
+        const pixelCfg = normalizePixelImageConfig(block.data.pixelAnimation);
+        const replayTick = pixelReplaySeed[block.id] || 0;
+        const previewTiles = pixelCfg.enabled
+          ? computePixelImageTiles(pixelCfg, `${block.id}-${replayTick}`)
+          : [];
+        return (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMediaPicker({
+                      title: 'Choose Image from Media Library',
+                      subtitle: 'Select an image, vector, or animated visual to insert.',
+                      accept: 'image',
+                      multiple: false,
+                      selectedUrls: block.data.url ? [block.data.url] : [],
+                      onSelect: (items) => {
+                        const picked = items[0];
+                        if (!picked) return;
+                        patchBlock({
+                          url: picked.url,
+                          alt: block.data.alt || picked.alt || picked.title,
+                          caption: block.data.caption || picked.caption || '',
+                        });
+                      },
+                    })
+                  }
+                  className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-blue-500/50 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/70 cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {block.data.url ? getMediaLabel(block.data.url) : 'Choose from Media Library...'}
+                  </span>
+                </button>
+                {block.data.url && (
+                  <button
+                    type="button"
+                    aria-label="Clear image"
+                    onClick={() => patchBlock({ url: '' })}
+                    className="p-2 rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={block.data.caption || ''}
+                onChange={(e) => patchBlock({ caption: e.target.value })}
+                placeholder="Image caption"
+                className="px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+              <button
+                type="button"
+                disabled={!block.data.url}
+                onClick={() =>
+                  setEffectsTarget({
+                    blockId: block.id,
+                    title: block.data.caption || 'Block Image',
+                    url: block.data.url || '',
+                    initialEffects: block.data.imageEffects,
+                    onSaveEffects: (fx) => patchBlock({ imageEffects: fx }),
+                  })
+                }
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+                  hasFx
+                    ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>{hasFx ? 'Edit Effects & Mask' : 'Effects & Mask'}</span>
+              </button>
+            </div>
+
+            {/* Optional Pixel Image Display Animation */}
+            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pixelCfg.enabled}
+                    onChange={(e) =>
+                      patchBlock({
+                        pixelAnimation: normalizePixelImageConfig({
+                          ...pixelCfg,
+                          enabled: e.target.checked,
+                        }),
+                      })
+                    }
+                  />
+                  <span>Pixel Image Display Animation</span>
+                </label>
+                {pixelCfg.enabled && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPixelReplaySeed((prev) => ({
+                        ...prev,
+                        [block.id]: (prev[block.id] || 0) + 1,
+                      }))
+                    }
+                    className="px-2 py-1 rounded text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
+                  >
+                    Replay Reveal
+                  </button>
+                )}
+              </div>
+              {pixelCfg.enabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center text-xs">
+                  <select
+                    value={pixelCfg.gridPreset}
+                    onChange={(e) =>
+                      patchBlock({
+                        pixelAnimation: normalizePixelImageConfig({
+                          ...pixelCfg,
+                          gridPreset: e.target.value as typeof pixelCfg.gridPreset,
+                        }),
+                      })
+                    }
+                    className="px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    {Object.entries(PIXEL_IMAGE_GRID_PRESETS).map(([k, meta]) => (
+                      <option key={k} value={k}>
+                        {meta.label}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={pixelCfg.grayscaleAnimation}
+                      onChange={(e) =>
+                        patchBlock({
+                          pixelAnimation: normalizePixelImageConfig({
+                            ...pixelCfg,
+                            grayscaleAnimation: e.target.checked,
+                          }),
+                        })
+                      }
+                    />
+                    Grayscale → Color
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                    <span className="text-[11px] whitespace-nowrap">Delay {pixelCfg.maxDelayMs}ms</span>
+                    <input
+                      type="range"
+                      min={300}
+                      max={1800}
+                      step={100}
+                      value={pixelCfg.maxDelayMs}
+                      onChange={(e) =>
+                        patchBlock({
+                          pixelAnimation: normalizePixelImageConfig({
+                            ...pixelCfg,
+                            maxDelayMs: Number(e.target.value),
+                          }),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={pixelCfg.triggerOnScroll}
+                      onChange={(e) =>
+                        patchBlock({
+                          pixelAnimation: normalizePixelImageConfig({
+                            ...pixelCfg,
+                            triggerOnScroll: e.target.checked,
+                          }),
+                        })
+                      }
+                    />
+                    Reveal on scroll
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <ChromaticImageControls
+              value={block.data.chromaticEffect}
+              onChange={(chromaticEffect) => patchBlock({ chromaticEffect })}
+            />
+
+            {block.data.url && (() => {
+              const chrCfg = block.data.chromaticEffect?.enabled
+                ? normalizeChromaticImage(block.data.chromaticEffect)
+                : null;
+              return (
+                <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-48 bg-slate-100 dark:bg-slate-950 p-1 flex justify-center">
+                  {chrCfg ? (
+                    <div className="relative w-full h-40 overflow-hidden rounded bg-slate-950">
+                      <img
+                        src={block.data.url}
+                        alt={block.data.alt || block.data.caption || 'Chromatic preview'}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover opacity-55"
+                      />
+                      <img
+                        src={block.data.url}
+                        alt=""
+                        aria-hidden="true"
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-75 pointer-events-none"
+                        style={{
+                          transform: `translate3d(-${chrCfg.intensity}px, 0, 0)`,
+                          filter: 'saturate(2.6) hue-rotate(-24deg)',
+                        }}
+                      />
+                      <img
+                        src={block.data.url}
+                        alt=""
+                        aria-hidden="true"
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-75 pointer-events-none"
+                        style={{
+                          transform: `translate3d(${chrCfg.intensity}px, 0, 0)`,
+                          filter: 'saturate(2.6) hue-rotate(196deg)',
+                        }}
+                      />
+                    </div>
+                  ) : pixelCfg.enabled ? (
+                    <div
+                      key={`${block.id}-${replayTick}-${pixelCfg.gridPreset}`}
+                      className="relative w-full h-40 overflow-hidden rounded"
+                      style={{
+                        clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                      }}
+                    >
+                      <img
+                        src={block.data.url}
+                        alt={block.data.alt || block.data.caption || 'Block image'}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover opacity-0"
+                      />
+                      {previewTiles.map((tile, idx) => (
+                        <div
+                          key={idx}
+                          className="absolute inset-0 vsl-admin-pixel-tile"
+                          style={{
+                            clipPath: tile.clipPath,
+                            animationDelay: `${tile.delayMs}ms`,
+                          }}
+                        >
+                          <img
+                            src={block.data.url}
+                            alt=""
+                            aria-hidden="true"
+                            referrerPolicy="no-referrer"
+                            className={`w-full h-full object-cover ${
+                              pixelCfg.grayscaleAnimation ? 'vsl-admin-pixel-color' : ''
+                            }`}
+                            style={{
+                              filter: filterCss === 'none' ? undefined : filterCss,
+                              animationDelay: `${Math.round(tile.delayMs * 0.6)}ms`,
+                              animationDuration: `${pixelCfg.colorRevealMs}ms`,
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <img
+                      src={block.data.url}
+                      alt={block.data.alt || block.data.caption || 'Block image'}
+                      referrerPolicy="no-referrer"
+                      style={{
+                        filter: filterCss === 'none' ? undefined : filterCss,
+                        clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                      }}
+                      className="w-full h-36 object-cover rounded"
+                    />
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        );
+      }
+
+      case 'gallery': {
+        const savedGalleries = state.galleries || [];
+        const photoAssets = state.media.filter(
+          (m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'
+        );
+        const galleryAssets = state.media.filter(
+          (m) =>
+            m.kind === 'image' ||
+            m.kind === 'vector' ||
+            m.kind === 'animated' ||
+            m.kind === 'video'
+        );
+        const linkedGallery = block.data.galleryId
+          ? savedGalleries.find((g) => g.id === block.data.galleryId)
+          : undefined;
+        const linkedSlides = linkedGallery
+          ? linkedGallery.mediaIds
+              .map((id) => galleryAssets.find((m) => m.id === id))
+              .filter((m): m is NonNullable<typeof m> => Boolean(m))
+              .map((m) => ({
+                kind: m.kind === 'video' ? ('video' as const) : ('image' as const),
+                url: m.url,
+                posterUrl: m.posterUrl,
+                alt: m.alt,
+                caption: m.caption,
+              }))
+          : [];
+        const customImages = block.data.images || [];
+        const displayImages = linkedGallery ? linkedSlides : customImages;
+        const cols = block.data.columns || linkedGallery?.columns || 3;
+        const vDraft = videoDraftByBlock[block.id] || {
+          url: '',
+          posterUrl: '',
+          caption: '',
+        };
+
+        const setVideoDraft = (patch: Partial<{ url: string; posterUrl: string; caption: string }>) => {
+          setVideoDraftByBlock((prev) => ({
+            ...prev,
+            [block.id]: { ...vDraft, ...patch },
+          }));
+        };
+
+        const addInlineVideoSlide = () => {
+          const cleanUrl = vDraft.url.trim();
+          if (!cleanUrl) return;
+          const nextImages = [
+            ...customImages,
+            {
+              id: `vid-${Date.now()}`,
+              kind: 'video' as const,
+              url: cleanUrl,
+              posterUrl: vDraft.posterUrl.trim() || undefined,
+              alt: vDraft.caption.trim() || 'Gallery video',
+              caption: vDraft.caption.trim() || undefined,
+            },
+          ];
+          patchBlock({ galleryId: undefined, images: nextImages });
+          setVideoDraft({ url: '', posterUrl: '', caption: '' });
+        };
+
+        const moveCustomImage = (idx: number, delta: number) => {
+          const target = idx + delta;
+          if (target < 0 || target >= customImages.length) return;
+          const next = [...customImages];
+          const [moved] = next.splice(idx, 1);
+          next.splice(target, 0, moved);
+          patchBlock({ galleryId: undefined, images: next });
+        };
+
+        const videoCount = displayImages.filter((s) => s.kind === 'video' || isVideoUrl(s.url)).length;
+        const photoCount = displayImages.length - videoCount;
+
+        return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                aria-label="Gallery source"
+                value={block.data.galleryId || ''}
+                onChange={(e) => {
+                  const gid = e.target.value;
+                  if (!gid) {
+                    patchBlock({
+                      galleryId: undefined,
+                      images: linkedSlides.length > 0 ? linkedSlides : customImages,
+                    });
+                  } else {
+                    const picked = savedGalleries.find((g) => g.id === gid);
+                    patchBlock({
+                      galleryId: gid,
+                      columns: picked?.columns || block.data.columns || 3,
+                    });
+                  }
+                }}
+                className="sm:col-span-2 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                <option value="">Custom Mixed Selection (Photos &amp; Videos)</option>
+                {savedGalleries.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    Saved Gallery: {g.name} ({g.mediaIds.length} items)
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Gallery columns"
+                value={cols}
+                onChange={(e) => patchBlock({ columns: Number(e.target.value) as 2 | 3 | 4 })}
+                className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                <option value={2}>2 Columns</option>
+                <option value={3}>3 Columns</option>
+                <option value={4}>4 Columns</option>
+              </select>
+            </div>
+
+            {displayImages.length > 0 ? (
+              <div
+                className={`grid gap-2 ${
+                  cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                }`}
+              >
+                {displayImages.map((img, i) => {
+                  const isVid = img.kind === 'video' || isVideoUrl(img.url);
+                  return (
+                    <div
+                      key={`${img.url}-${i}`}
+                      className="relative rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
+                    >
+                      {isVid ? (
+                        <div className="relative w-full h-20 bg-slate-950">
+                          {img.posterUrl ? (
+                            <img
+                              src={img.posterUrl}
+                              alt={img.alt}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <video
+                              src={img.url}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                          <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35 pointer-events-none">
+                            <span className="w-7 h-7 rounded-full bg-slate-900/85 text-white flex items-center justify-center">
+                              <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                            </span>
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={img.url}
+                          alt={img.alt}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-20 object-cover"
+                        />
+                      )}
+                      <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px]">
+                        #{i + 1}
+                        {isVid ? ' · VID' : ''}
+                      </span>
+                      {!linkedGallery && (
+                        <div className="absolute bottom-1 right-1 flex items-center gap-0.5 bg-slate-900/80 rounded px-0.5 py-0.5 text-white">
+                          <button
+                            type="button"
+                            disabled={i === 0}
+                            onClick={() => moveCustomImage(i, -1)}
+                            aria-label="Move item left"
+                            className="p-0.5 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={i === customImages.length - 1}
+                            onClick={() => moveCustomImage(i, 1)}
+                            aria-label="Move item right"
+                            className="p-0.5 disabled:opacity-30 cursor-pointer"
+                          >
+                            <ChevronRight className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patchBlock({ images: customImages.filter((_, idx) => idx !== i) })
+                            }
+                            aria-label="Remove item"
+                            className="p-0.5 hover:text-red-300 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">
+                No media selected yet. Pick a saved gallery above or choose photos &amp; videos from the Media Library.
+              </p>
+            )}
+
+            {!linkedGallery && (
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMediaPicker({
+                        title: 'Choose Photos & Videos from Media Library',
+                        subtitle: 'Select one or multiple photos/videos to include in this gallery.',
+                        accept: 'visual',
+                        multiple: true,
+                        selectedUrls: customImages.map((img) => img.url),
+                        onSelect: (items) => {
+                          const existingByUrl = new Map(customImages.map((img) => [img.url, img]));
+                          const nextImages = items.map(
+                            (asset) =>
+                              existingByUrl.get(asset.url) || {
+                                kind: asset.kind === 'video' ? ('video' as const) : ('image' as const),
+                                url: asset.url,
+                                posterUrl: asset.posterUrl,
+                                alt: asset.alt || asset.title,
+                                caption: asset.caption,
+                              }
+                          );
+                          patchBlock({ galleryId: undefined, images: nextImages });
+                        },
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-blue-500/50 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/70 cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>Choose Photos &amp; Videos from Library</span>
+                  </button>
+                </div>
+
+                {/* Inline Video Slide Adder */}
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      <Film className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Add Video Slide to Mixed Gallery</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMediaPicker({
+                            title: 'Choose Video from Media Library',
+                            accept: 'video',
+                            multiple: false,
+                            selectedUrls: vDraft.url ? [vDraft.url] : [],
+                            onSelect: (items) => {
+                              const picked = items[0];
+                              if (picked) {
+                                setVideoDraft({
+                                  url: picked.url,
+                                  caption: vDraft.caption || picked.title,
+                                  posterUrl: vDraft.posterUrl || picked.posterUrl || '',
+                                });
+                              }
+                            },
+                          })
+                        }
+                        className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        Pick Video from Library
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVideoDraft({
+                            url: '/api/media/demo-video',
+                            posterUrl: photoAssets[0]?.url || '',
+                            caption: 'Studio Reel Clip',
+                          })
+                        }
+                        className="text-[11px] text-slate-500 hover:underline cursor-pointer"
+                      >
+                        Use Demo Video
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+                    <input
+                      type="text"
+                      value={vDraft.url}
+                      onChange={(e) => setVideoDraft({ url: e.target.value })}
+                      placeholder="Video URL (.mp4 / .webm / /api/media/...)"
+                      className="sm:col-span-2 px-2 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMediaPicker({
+                          title: 'Choose Video Poster Image',
+                          accept: 'image',
+                          multiple: false,
+                          selectedUrls: vDraft.posterUrl ? [vDraft.posterUrl] : [],
+                          onSelect: (items) => {
+                            if (items[0]) setVideoDraft({ posterUrl: items[0].url });
+                          },
+                        })
+                      }
+                      className="px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-left truncate hover:border-blue-500 cursor-pointer"
+                    >
+                      {vDraft.posterUrl ? `Poster: ${getMediaLabel(vDraft.posterUrl)}` : 'Pick Poster Image...'}
+                    </button>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={vDraft.caption}
+                        onChange={(e) => setVideoDraft({ caption: e.target.value })}
+                        placeholder="Caption"
+                        className="min-w-0 flex-1 px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      />
+                      <button
+                        type="button"
+                        disabled={!vDraft.url.trim()}
+                        onClick={addInlineVideoSlide}
+                        className="px-2.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-500">
+              Unified Lightbox Gallery ({photoCount} {photoCount === 1 ? 'photo' : 'photos'}, {videoCount}{' '}
+              {videoCount === 1 ? 'video' : 'videos'} · {cols} columns
+              {linkedGallery ? ` · Linked to "${linkedGallery.name}"` : ' · Custom mix'})
+            </p>
+          </div>
+        );
+      }
+
+      case 'media':
+        return (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setMediaPicker({
+                    title: 'Choose Audio or Video from Media Library',
+                    subtitle: 'Select an audio track or video file for the Plyr player.',
+                    accept: 'av',
+                    multiple: false,
+                    selectedUrls: block.data.url ? [block.data.url] : [],
+                    onSelect: (items) => {
+                      const picked = items[0];
+                      if (!picked) return;
+                      const detectedType: 'audio' | 'video' =
+                        picked.kind === 'video' || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(picked.url)
+                          ? 'video'
+                          : 'audio';
+                      patchBlock({
+                        url: picked.url,
+                        mediaType: detectedType,
+                        caption: block.data.caption || picked.title,
+                      });
+                    },
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-blue-500/50 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/70 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Choose from Media Library</span>
+              </button>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                {block.data.url ? getMediaLabel(block.data.url) : 'No audio/video selected'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                aria-label="Plyr media type"
+                value={block.data.mediaType || 'audio'}
+                onChange={(e) => patchBlock({ mediaType: e.target.value as 'audio' | 'video' })}
+                className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                <option value="audio">HTML5 Audio (Plyr)</option>
+                <option value="video">HTML5 Video (Plyr)</option>
+              </select>
+              <input
+                type="text"
+                value={block.data.url || ''}
+                onChange={(e) => patchBlock({ url: e.target.value })}
+                placeholder="/api/media/demo-audio"
+                className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+              <input
+                type="text"
+                value={block.data.caption || ''}
+                onChange={(e) => patchBlock({ caption: e.target.value })}
+                placeholder="Player title / caption"
+                className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+            {block.data.url && (
+              <PlyrMediaPlayer
+                src={block.data.url}
+                mediaType={block.data.mediaType || 'audio'}
+                title={block.data.caption || 'Embedded Media'}
+                config={state.siteSettings.plyrConfig}
+              />
+            )}
+          </div>
+        );
+
+      case 'array_list':
+        return (
+          <div className="space-y-2">
+            {(block.data.items || []).map((row, rIdx) => (
+              <div key={rIdx} className="flex gap-2">
+                <input
+                  type="text"
+                  value={row.label}
+                  onChange={(e) => {
+                    const next = [...(block.data.items || [])];
+                    next[rIdx] = { ...row, label: e.target.value };
+                    patchBlock({ items: next });
+                  }}
+                  placeholder="Label"
+                  className="w-1/3 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+                <input
+                  type="text"
+                  value={row.value}
+                  onChange={(e) => {
+                    const next = [...(block.data.items || [])];
+                    next[rIdx] = { ...row, value: e.target.value };
+                    patchBlock({ items: next });
+                  }}
+                  placeholder="Value"
+                  className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => patchBlock({ items: [...(block.data.items || []), { label: '', value: '' }] })}
+              className="text-xs font-medium text-blue-600 hover:underline cursor-pointer"
+            >
+              + Add array row
+            </button>
+          </div>
+        );
+
+      case 'animation':
+        return (
+          <select
+            value={block.data.animationId || ''}
+            onChange={(e) => patchBlock({ animationId: e.target.value })}
+            className="w-full px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          >
+            <option value="">Select Animator project...</option>
+            {state.animations.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name} ({a.layers.length} layers · {a.durationMs}ms)
+              </option>
+            ))}
+          </select>
+        );
+
+      case 'flex_gallery':
+        return <FlexGalleryBlockEditor data={block.data} media={state.media} onChange={patchBlock} />;
+      case 'grid_mosaic':
+        return <GridMosaicBlockEditor data={block.data} media={state.media} onChange={patchBlock} />;
+      case 'timeline':
+        return <TimelineBlockEditor data={block.data} media={state.media} onChange={patchBlock} />;
+      case 'visual_timeline':
+        return <VisualTimelineBlockEditor data={block.data} media={state.media} onChange={patchBlock} />;
+      case 'map':
+        return <OsmMapBlockEditor data={block.data} onChange={patchBlock} />;
+      case 'charts':
+        return (
+          <ChartBlockEditor
+            config={block.data.chartConfig || createDefaultChartConfig('bar')}
+            onChange={(chartConfig) => patchBlock({ chartConfig })}
+          />
+        );
+      case 'music_player':
+        return (
+          <MusicPlayerBlockEditor
+            config={block.data.musicPlayer || createDefaultMusicPlayerConfig(state.media)}
+            media={state.media}
+            onChange={(musicPlayer) => patchBlock({ musicPlayer })}
+          />
+        );
+      case 'hr_separator':
+        return (
+          <HrSeparatorBlockEditor
+            value={block.data.hrSeparator}
+            onChange={(hrSeparator) => patchBlock({ hrSeparator })}
+          />
+        );
+      case 'responsive_embed':
+        return (
+          <ResponsiveEmbedBlockEditor
+            value={block.data.responsiveEmbed}
+            onChange={(responsiveEmbed) => patchBlock({ responsiveEmbed })}
+          />
+        );
+      case 'social_embed':
+        return (
+          <SocialEmbedBlockEditor
+            value={block.data.socialEmbed}
+            onChange={(socialEmbed) => patchBlock({ socialEmbed })}
+          />
+        );
+      case 'cta_button':
+        return (
+          <CtaButtonBlockEditor
+            value={block.data.ctaButton}
+            onChange={(ctaButton) => patchBlock({ ctaButton })}
+          />
+        );
+      case 'share_buttons':
+        return (
+          <ShareButtonsBlockEditor
+            value={block.data.shareButtons}
+            onChange={(shareButtons) => patchBlock({ shareButtons })}
+          />
+        );
+      case 'qr_code':
+        return (
+          <QrCodeBlockEditor
+            value={block.data.qrCode}
+            media={state.media}
+            onChange={(qrCode) => patchBlock({ qrCode })}
+          />
+        );
+      case 'layout_grid':
+        return (
+          <LayoutGridBlockEditor
+            value={block.data.layoutGrid}
+            onChange={(layoutGrid) => patchBlock({ layoutGrid })}
+            renderNestedBlocks={
+              depth < 2
+                ? (nested, onChangeNested, disallowed, label) =>
+                    renderNestedBlocksSection(nested, onChangeNested, disallowed, label, depth + 1)
+                : undefined
+            }
+          />
+        );
+      case 'resizable_box':
+        return (
+          <ResizableBoxBlockEditor
+            value={block.data.resizableBox}
+            onChange={(resizableBox) => patchBlock({ resizableBox })}
+            renderNestedBlocks={
+              depth < 2
+                ? (nested, onChangeNested, disallowed, label) =>
+                    renderNestedBlocksSection(nested, onChangeNested, disallowed, label, depth + 1)
+                : undefined
+            }
+          />
+        );
+      case 'asset_ticker':
+        return (
+          <AssetTickerBlockEditor
+            value={block.data.assetTicker}
+            onChange={(assetTicker) => patchBlock({ assetTicker })}
+          />
+        );
+      case 'stock_ticker':
+        return (
+          <StockTickerBlockEditor
+            value={block.data.stockTicker}
+            onChange={(stockTicker) => patchBlock({ stockTicker })}
+          />
+        );
+      case 'flickity_slider':
+        return (
+          <FlickitySliderBlockEditor
+            value={block.data.flickitySlider}
+            media={state.media}
+            onChange={(flickitySlider) => patchBlock({ flickitySlider })}
+          />
+        );
+      case 'infinite_scroll':
+        return (
+          <InfiniteScrollBlockEditor
+            value={block.data.infiniteScroll}
+            posts={state.posts}
+            categories={state.categories}
+            media={state.media}
+            onChange={(infiniteScroll) => patchBlock({ infiniteScroll })}
+          />
+        );
+      case 'tabs':
+        return (
+          <TabsBlockEditor
+            value={block.data.tabsBlock}
+            onChange={(tabsBlock) => patchBlock({ tabsBlock })}
+          />
+        );
+      case 'poll':
+        return (
+          <PollBlockEditor
+            value={block.data.pollBlock}
+            media={state.media}
+            onChange={(pollBlock) => patchBlock({ pollBlock })}
+          />
+        );
+      case 'background':
+        return (
+          <BackgroundBlockEditor
+            value={block.data.backgroundBlock}
+            media={state.media}
+            onChange={(backgroundBlock) => patchBlock({ backgroundBlock })}
+          />
+        );
+      case 'lamp_effect':
+        return (
+          <LampEffectBlockEditor
+            value={block.data.lampEffect}
+            onChange={(lampEffect) => patchBlock({ lampEffect })}
+          />
+        );
+      case 'pin_3d':
+        return (
+          <Pin3dBlockEditor
+            value={block.data.pin3d}
+            media={state.media}
+            onChange={(pin3d) => patchBlock({ pin3d })}
+          />
+        );
+      case 'disintegrating_gallery':
+        return (
+          <DisintegratingGalleryBlockEditor
+            value={block.data.disintegratingGallery}
+            media={state.media}
+            onChange={(disintegratingGallery) => patchBlock({ disintegratingGallery })}
+          />
+        );
+      case 'custom_file':
+      default:
+        return (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setMediaPicker({
+                    title: 'Choose File from Media Library',
+                    accept: 'all',
+                    multiple: false,
+                    selectedUrls: block.data.fileUrl ? [block.data.fileUrl] : [],
+                    onSelect: (items) => {
+                      const picked = items[0];
+                      if (!picked) return;
+                      patchBlock({
+                        fileName: picked.title || picked.filename,
+                        fileUrl: picked.url,
+                      });
+                    },
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-blue-500/50 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Choose from Media Library</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={block.data.fileName || ''}
+                onChange={(e) => patchBlock({ fileName: e.target.value })}
+                placeholder="File display name"
+                className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+              <input
+                type="text"
+                value={block.data.fileUrl || ''}
+                onChange={(e) => patchBlock({ fileUrl: e.target.value })}
+                placeholder="File URL or /api/media/..."
+                className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+          </div>
+        );
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Editor Header */}
@@ -544,16 +1946,23 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={onCancel}
+            onClick={() => requestLeave(onCancel)}
             className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
             aria-label="Back to list"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0">
-            <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white truncate">
-              {isNew ? `New ${kind === 'post' ? 'Post' : 'Page'}` : draft.title || 'Untitled'}
-            </h1>
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white truncate">
+                {isNew ? `New ${kind === 'post' ? 'Post' : 'Page'}` : draft.title || 'Untitled'}
+              </h1>
+              {isDirty && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 shrink-0">
+                  Unsaved changes
+                </span>
+              )}
+            </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2">
               <span>{draft.monthFolder} · Rev #{draft.revisionCounter} · {draft.status}</span>
               <span>·</span>
@@ -589,6 +1998,17 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {onOpenPreview && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handlePreviewEntry()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <Eye className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Preview</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportEntryJson}
@@ -599,34 +2019,55 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
           </button>
           <button
             type="button"
-            onClick={runPreCommitRewrite}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={saving}
+            onClick={() => void runPreCommitRewrite()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Rewrite &amp; Validate</span>
+            <span>{saving ? 'Saving...' : 'Rewrite & Validate'}</span>
           </button>
           <button
             type="button"
             disabled={saving}
-            onClick={() => handleCommit('draft')}
-            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => void handleCommit('draft')}
+            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             Save Draft
           </button>
           <button
             type="button"
             disabled={saving}
-            onClick={() => handleCommit(draft.status === 'scheduled' ? 'scheduled' : 'published')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() =>
+              void handleCommit(!isPost && draft.status === 'scheduled' ? 'scheduled' : 'published')
+            }
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{saving ? 'Saving...' : draft.status === 'scheduled' ? 'Save Schedule' : 'Save & Publish'}</span>
+            <span>
+              {saving
+                ? 'Saving...'
+                : !isPost && draft.status === 'scheduled'
+                  ? 'Save Schedule'
+                  : 'Save & Publish'}
+            </span>
           </button>
         </div>
       </div>
 
+      {saveError && (
+        <div
+          role="alert"
+          className="px-4 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-300"
+        >
+          {saveError}
+        </div>
+      )}
+
       {workflowMsg && (
-        <div className="px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300">
+        <div
+          role="status"
+          className="px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300"
+        >
           {workflowMsg}
         </div>
       )}
@@ -845,980 +2286,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                       </div>
                     )}
 
-                    {block.type === 'heading' && (
-                      <div className="flex gap-2">
-                        <select
-                          aria-label="Heading level"
-                          value={block.data.level || 2}
-                          onChange={(e) => updateBlock(block.id, { level: Number(e.target.value) as 2 | 3 | 4 })}
-                          className="px-2 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                        >
-                          <option value={2}>H2</option>
-                          <option value={3}>H3</option>
-                          <option value={4}>H4</option>
-                        </select>
-                        <input
-                          type="text"
-                          value={block.data.text || ''}
-                          onChange={(e) => updateBlock(block.id, { text: e.target.value })}
-                          className="w-full px-3 py-2 text-sm font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                        />
-                      </div>
-                    )}
-
-                    {(block.type === 'paragraph' || block.type === 'callout' || block.type === 'code') && (
-                      <textarea
-                        rows={block.type === 'code' ? 4 : 3}
-                        value={block.data.text || ''}
-                        onChange={(e) => updateBlock(block.id, { text: e.target.value })}
-                        placeholder={`Enter ${block.type} content...`}
-                        className={`w-full px-3 py-2 text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 ${
-                          block.type === 'code' ? 'font-mono text-xs' : ''
-                        }`}
-                      />
-                    )}
-
-                    {block.type === 'quote' && (
-                      <div className="space-y-2">
-                        <textarea
-                          rows={2}
-                          value={block.data.text || ''}
-                          onChange={(e) => updateBlock(block.id, { text: e.target.value })}
-                          placeholder="Quote text..."
-                          className="w-full px-3 py-2 text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                        />
-                        <input
-                          type="text"
-                          value={block.data.author || ''}
-                          onChange={(e) => updateBlock(block.id, { author: e.target.value })}
-                          placeholder="Attribution"
-                          className="w-full px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                        />
-                      </div>
-                    )}
-
-                    {block.type === 'image' && (() => {
-                      const filterCss = buildImageFilterCss(block.data.imageEffects);
-                      const clipPathCss = buildGeometricClipPath(block.data.imageEffects?.geometricMask);
-                      const hasFx = hasActiveImageEffects(block.data.imageEffects);
-                      const pixelCfg = normalizePixelImageConfig(block.data.pixelAnimation);
-                      const replayTick = pixelReplaySeed[block.id] || 0;
-                      const previewTiles = pixelCfg.enabled
-                        ? computePixelImageTiles(pixelCfg, `${block.id}-${replayTick}`)
-                        : [];
-                      return (
-                        <div className="space-y-2.5">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <select
-                              value={block.data.url || ''}
-                              onChange={(e) => updateBlock(block.id, { url: e.target.value })}
-                              className="px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                            >
-                              <option value="">Choose from Media Library...</option>
-                              {state.media
-                                .filter((m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated')
-                                .map((m) => (
-                                  <option key={m.id} value={m.url}>
-                                    {m.title}
-                                  </option>
-                                ))}
-                            </select>
-                            <input
-                              type="text"
-                              value={block.data.caption || ''}
-                              onChange={(e) => updateBlock(block.id, { caption: e.target.value })}
-                              placeholder="Image caption"
-                              className="px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                            />
-                            <button
-                              type="button"
-                              disabled={!block.data.url}
-                              onClick={() => setEffectsBlockId(block.id)}
-                              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border cursor-pointer disabled:opacity-40 whitespace-nowrap ${
-                                hasFx
-                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              <Sliders className="w-3.5 h-3.5" />
-                              <span>{hasFx ? 'Edit Effects & Mask' : 'Effects & Mask'}</span>
-                            </button>
-                          </div>
-
-                          {/* Optional Pixel Image Display Animation */}
-                          <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={pixelCfg.enabled}
-                                  onChange={(e) =>
-                                    updateBlock(block.id, {
-                                      pixelAnimation: normalizePixelImageConfig({
-                                        ...pixelCfg,
-                                        enabled: e.target.checked,
-                                      }),
-                                    })
-                                  }
-                                />
-                                <span>Pixel Image Display Animation</span>
-                              </label>
-                              {pixelCfg.enabled && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPixelReplaySeed((prev) => ({
-                                      ...prev,
-                                      [block.id]: (prev[block.id] || 0) + 1,
-                                    }))
-                                  }
-                                  className="px-2 py-1 rounded text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
-                                >
-                                  Replay Reveal
-                                </button>
-                              )}
-                            </div>
-                            {pixelCfg.enabled && (
-                              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center text-xs">
-                                <select
-                                  value={pixelCfg.gridPreset}
-                                  onChange={(e) =>
-                                    updateBlock(block.id, {
-                                      pixelAnimation: normalizePixelImageConfig({
-                                        ...pixelCfg,
-                                        gridPreset: e.target.value as typeof pixelCfg.gridPreset,
-                                      }),
-                                    })
-                                  }
-                                  className="px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                >
-                                  {Object.entries(PIXEL_IMAGE_GRID_PRESETS).map(([k, meta]) => (
-                                    <option key={k} value={k}>
-                                      {meta.label}
-                                    </option>
-                                  ))}
-                                </select>
-                                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
-                                  <input
-                                    type="checkbox"
-                                    checked={pixelCfg.grayscaleAnimation}
-                                    onChange={(e) =>
-                                      updateBlock(block.id, {
-                                        pixelAnimation: normalizePixelImageConfig({
-                                          ...pixelCfg,
-                                          grayscaleAnimation: e.target.checked,
-                                        }),
-                                      })
-                                    }
-                                  />
-                                  Grayscale → Color
-                                </label>
-                                <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                                  <span className="text-[11px] whitespace-nowrap">Delay {pixelCfg.maxDelayMs}ms</span>
-                                  <input
-                                    type="range"
-                                    min={300}
-                                    max={1800}
-                                    step={100}
-                                    value={pixelCfg.maxDelayMs}
-                                    onChange={(e) =>
-                                      updateBlock(block.id, {
-                                        pixelAnimation: normalizePixelImageConfig({
-                                          ...pixelCfg,
-                                          maxDelayMs: Number(e.target.value),
-                                        }),
-                                      })
-                                    }
-                                    className="w-full"
-                                  />
-                                </label>
-                                <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
-                                  <input
-                                    type="checkbox"
-                                    checked={pixelCfg.triggerOnScroll}
-                                    onChange={(e) =>
-                                      updateBlock(block.id, {
-                                        pixelAnimation: normalizePixelImageConfig({
-                                          ...pixelCfg,
-                                          triggerOnScroll: e.target.checked,
-                                        }),
-                                      })
-                                    }
-                                  />
-                                  Reveal on scroll
-                                </label>
-                              </div>
-                            )}
-                          </div>
-
-                          <ChromaticImageControls
-                            value={block.data.chromaticEffect}
-                            onChange={(chromaticEffect) => updateBlock(block.id, { chromaticEffect })}
-                          />
-
-                          {block.data.url && (() => {
-                            const chrCfg = block.data.chromaticEffect?.enabled
-                              ? normalizeChromaticImage(block.data.chromaticEffect)
-                              : null;
-                            return (
-                              <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 max-h-48 bg-slate-100 dark:bg-slate-950 p-1 flex justify-center">
-                                {chrCfg ? (
-                                  <div className="relative w-full h-40 overflow-hidden rounded bg-slate-950">
-                                    <img
-                                      src={block.data.url}
-                                      alt={block.data.alt || block.data.caption || 'Chromatic preview'}
-                                      referrerPolicy="no-referrer"
-                                      className="w-full h-full object-cover opacity-55"
-                                    />
-                                    <img
-                                      src={block.data.url}
-                                      alt=""
-                                      aria-hidden="true"
-                                      referrerPolicy="no-referrer"
-                                      className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-75 pointer-events-none"
-                                      style={{
-                                        transform: `translate3d(-${chrCfg.intensity}px, 0, 0)`,
-                                        filter: 'saturate(2.6) hue-rotate(-24deg)',
-                                      }}
-                                    />
-                                    <img
-                                      src={block.data.url}
-                                      alt=""
-                                      aria-hidden="true"
-                                      referrerPolicy="no-referrer"
-                                      className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-75 pointer-events-none"
-                                      style={{
-                                        transform: `translate3d(${chrCfg.intensity}px, 0, 0)`,
-                                        filter: 'saturate(2.6) hue-rotate(196deg)',
-                                      }}
-                                    />
-                                  </div>
-                                ) : pixelCfg.enabled ? (
-                                  <div
-                                    key={`${block.id}-${replayTick}-${pixelCfg.gridPreset}`}
-                                    className="relative w-full h-40 overflow-hidden rounded"
-                                    style={{
-                                      clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
-                                    }}
-                                  >
-                                    <img
-                                      src={block.data.url}
-                                      alt={block.data.alt || block.data.caption || 'Block image'}
-                                      referrerPolicy="no-referrer"
-                                      className="w-full h-full object-cover opacity-0"
-                                    />
-                                    {previewTiles.map((tile, idx) => (
-                                      <div
-                                        key={idx}
-                                        className="absolute inset-0 vsl-admin-pixel-tile"
-                                        style={{
-                                          clipPath: tile.clipPath,
-                                          animationDelay: `${tile.delayMs}ms`,
-                                        }}
-                                      >
-                                        <img
-                                          src={block.data.url}
-                                          alt=""
-                                          aria-hidden="true"
-                                          referrerPolicy="no-referrer"
-                                          className={`w-full h-full object-cover ${
-                                            pixelCfg.grayscaleAnimation ? 'vsl-admin-pixel-color' : ''
-                                          }`}
-                                          style={{
-                                            filter: filterCss === 'none' ? undefined : filterCss,
-                                            animationDelay: `${Math.round(tile.delayMs * 0.6)}ms`,
-                                            animationDuration: `${pixelCfg.colorRevealMs}ms`,
-                                          }}
-                                        />
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <img
-                                    src={block.data.url}
-                                    alt={block.data.alt || block.data.caption || 'Block image'}
-                                    referrerPolicy="no-referrer"
-                                    style={{
-                                      filter: filterCss === 'none' ? undefined : filterCss,
-                                      clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
-                                    }}
-                                    className="w-full h-36 object-cover rounded"
-                                  />
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      );
-                    })()}
-
-                    {block.type === 'gallery' && (() => {
-                      const savedGalleries = state.galleries || [];
-                      const photoAssets = state.media.filter(
-                        (m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'
-                      );
-                      const galleryAssets = state.media.filter(
-                        (m) =>
-                          m.kind === 'image' ||
-                          m.kind === 'vector' ||
-                          m.kind === 'animated' ||
-                          m.kind === 'video'
-                      );
-                      const linkedGallery = block.data.galleryId
-                        ? savedGalleries.find((g) => g.id === block.data.galleryId)
-                        : undefined;
-                      const linkedSlides = linkedGallery
-                        ? linkedGallery.mediaIds
-                            .map((id) => galleryAssets.find((m) => m.id === id))
-                            .filter((m): m is NonNullable<typeof m> => Boolean(m))
-                            .map((m) => ({
-                              kind: m.kind === 'video' ? ('video' as const) : ('image' as const),
-                              url: m.url,
-                              posterUrl: m.posterUrl,
-                              alt: m.alt,
-                              caption: m.caption,
-                            }))
-                        : [];
-                      const customImages = block.data.images || [];
-                      const displayImages = linkedGallery ? linkedSlides : customImages;
-                      const cols = block.data.columns || linkedGallery?.columns || 3;
-                      const vDraft = videoDraftByBlock[block.id] || {
-                        url: '',
-                        posterUrl: '',
-                        caption: '',
-                      };
-
-                      const setVideoDraft = (patch: Partial<{ url: string; posterUrl: string; caption: string }>) => {
-                        setVideoDraftByBlock((prev) => ({
-                          ...prev,
-                          [block.id]: { ...vDraft, ...patch },
-                        }));
-                      };
-
-                      const toggleCustomMedia = (asset: (typeof galleryAssets)[number]) => {
-                        const exists = customImages.some((img) => img.url === asset.url);
-                        const nextImages = exists
-                          ? customImages.filter((img) => img.url !== asset.url)
-                          : [
-                              ...customImages,
-                              {
-                                kind: asset.kind === 'video' ? ('video' as const) : ('image' as const),
-                                url: asset.url,
-                                posterUrl: asset.posterUrl,
-                                alt: asset.alt,
-                                caption: asset.caption,
-                              },
-                            ];
-                        updateBlock(block.id, { galleryId: undefined, images: nextImages });
-                      };
-
-                      const addInlineVideoSlide = () => {
-                        const cleanUrl = vDraft.url.trim();
-                        if (!cleanUrl) return;
-                        const nextImages = [
-                          ...customImages,
-                          {
-                            id: `vid-${Date.now()}`,
-                            kind: 'video' as const,
-                            url: cleanUrl,
-                            posterUrl: vDraft.posterUrl.trim() || undefined,
-                            alt: vDraft.caption.trim() || 'Gallery video',
-                            caption: vDraft.caption.trim() || undefined,
-                          },
-                        ];
-                        updateBlock(block.id, { galleryId: undefined, images: nextImages });
-                        setVideoDraft({ url: '', posterUrl: '', caption: '' });
-                      };
-
-                      const moveCustomImage = (idx: number, delta: number) => {
-                        const target = idx + delta;
-                        if (target < 0 || target >= customImages.length) return;
-                        const next = [...customImages];
-                        const [moved] = next.splice(idx, 1);
-                        next.splice(target, 0, moved);
-                        updateBlock(block.id, { galleryId: undefined, images: next });
-                      };
-
-                      const videoCount = displayImages.filter(
-                        (s) => s.kind === 'video' || isVideoUrl(s.url)
-                      ).length;
-                      const photoCount = displayImages.length - videoCount;
-
-                      return (
-                        <div className="space-y-3">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <select
-                              aria-label="Gallery source"
-                              value={block.data.galleryId || ''}
-                              onChange={(e) => {
-                                const gid = e.target.value;
-                                if (!gid) {
-                                  updateBlock(block.id, {
-                                    galleryId: undefined,
-                                    images: linkedSlides.length > 0 ? linkedSlides : customImages,
-                                  });
-                                } else {
-                                  const picked = savedGalleries.find((g) => g.id === gid);
-                                  updateBlock(block.id, {
-                                    galleryId: gid,
-                                    columns: picked?.columns || block.data.columns || 3,
-                                  });
-                                }
-                              }}
-                              className="sm:col-span-2 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                            >
-                              <option value="">Custom Mixed Selection (Photos &amp; Videos)</option>
-                              {savedGalleries.map((g) => (
-                                <option key={g.id} value={g.id}>
-                                  Saved Gallery: {g.name} ({g.mediaIds.length} items)
-                                </option>
-                              ))}
-                            </select>
-
-                            <select
-                              aria-label="Gallery columns"
-                              value={cols}
-                              onChange={(e) =>
-                                updateBlock(block.id, { columns: Number(e.target.value) as 2 | 3 | 4 })
-                              }
-                              className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                            >
-                              <option value={2}>2 Columns</option>
-                              <option value={3}>3 Columns</option>
-                              <option value={4}>4 Columns</option>
-                            </select>
-                          </div>
-
-                          {/* Preview of active mixed gallery slides */}
-                          {displayImages.length > 0 ? (
-                            <div
-                              className={`grid gap-2 ${
-                                cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : 'grid-cols-3'
-                              }`}
-                            >
-                              {displayImages.map((img, i) => {
-                                const isVid = img.kind === 'video' || isVideoUrl(img.url);
-                                return (
-                                  <div
-                                    key={`${img.url}-${i}`}
-                                    className="relative rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
-                                  >
-                                    {isVid ? (
-                                      <div className="relative w-full h-20 bg-slate-950">
-                                        {img.posterUrl ? (
-                                          <img
-                                            src={img.posterUrl}
-                                            alt={img.alt}
-                                            referrerPolicy="no-referrer"
-                                            className="w-full h-full object-cover"
-                                          />
-                                        ) : (
-                                          <video
-                                            src={img.url}
-                                            muted
-                                            playsInline
-                                            preload="metadata"
-                                            className="w-full h-full object-cover"
-                                          />
-                                        )}
-                                        <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35 pointer-events-none">
-                                          <span className="w-7 h-7 rounded-full bg-slate-900/85 text-white flex items-center justify-center">
-                                            <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
-                                          </span>
-                                        </span>
-                                      </div>
-                                    ) : (
-                                      <img
-                                        src={img.url}
-                                        alt={img.alt}
-                                        referrerPolicy="no-referrer"
-                                        className="w-full h-20 object-cover"
-                                      />
-                                    )}
-                                    <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px]">
-                                      #{i + 1}{isVid ? ' · VID' : ''}
-                                    </span>
-                                    {!linkedGallery && (
-                                      <div className="absolute bottom-1 right-1 flex items-center gap-0.5 bg-slate-900/80 rounded px-0.5 py-0.5 text-white">
-                                        <button
-                                          type="button"
-                                          disabled={i === 0}
-                                          onClick={() => moveCustomImage(i, -1)}
-                                          aria-label="Move item left"
-                                          className="p-0.5 disabled:opacity-30 cursor-pointer"
-                                        >
-                                          <ChevronLeft className="w-3 h-3" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={i === customImages.length - 1}
-                                          onClick={() => moveCustomImage(i, 1)}
-                                          aria-label="Move item right"
-                                          className="p-0.5 disabled:opacity-30 cursor-pointer"
-                                        >
-                                          <ChevronRight className="w-3 h-3" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            updateBlock(block.id, {
-                                              images: customImages.filter((_, idx) => idx !== i),
-                                            })
-                                          }
-                                          aria-label="Remove item"
-                                          className="p-0.5 hover:text-red-300 cursor-pointer"
-                                        >
-                                          <X className="w-3 h-3" />
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <p className="text-xs text-slate-400">
-                              No media selected yet. Pick a saved gallery above or mix photos and videos below.
-                            </p>
-                          )}
-
-                          {/* Direct mixed photo & video picker when in Custom mode */}
-                          {!linkedGallery && (
-                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-                              {galleryAssets.length > 0 && (
-                                <div className="space-y-1.5">
-                                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                    Click Media Library photos &amp; videos to mix into this gallery:
-                                  </div>
-                                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
-                                    {galleryAssets.map((asset) => {
-                                      const pickedIdx = customImages.findIndex((i) => i.url === asset.url);
-                                      const isPicked = pickedIdx >= 0;
-                                      const isVid = asset.kind === 'video';
-                                      return (
-                                        <button
-                                          key={asset.id}
-                                          type="button"
-                                          onClick={() => toggleCustomMedia(asset)}
-                                          title={`${asset.title} (${asset.kind})`}
-                                          className={`relative h-14 rounded overflow-hidden border cursor-pointer bg-slate-900 ${
-                                            isPicked
-                                              ? 'border-blue-600 ring-2 ring-blue-600/40'
-                                              : 'border-slate-200 dark:border-slate-700 opacity-80 hover:opacity-100'
-                                          }`}
-                                        >
-                                          {isVid ? (
-                                            <>
-                                              {asset.posterUrl ? (
-                                                <img
-                                                  src={asset.posterUrl}
-                                                  alt={asset.alt}
-                                                  referrerPolicy="no-referrer"
-                                                  className="w-full h-full object-cover"
-                                                />
-                                              ) : (
-                                                <video
-                                                  src={asset.url}
-                                                  muted
-                                                  playsInline
-                                                  preload="metadata"
-                                                  className="w-full h-full object-cover"
-                                                />
-                                              )}
-                                              <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35">
-                                                <Play className="w-4 h-4 text-white fill-white" />
-                                              </span>
-                                            </>
-                                          ) : (
-                                            <img
-                                              src={asset.url}
-                                              alt={asset.alt}
-                                              referrerPolicy="no-referrer"
-                                              className={`w-full h-full ${asset.kind === 'vector' ? 'object-contain p-1 bg-white dark:bg-slate-950' : 'object-cover'}`}
-                                            />
-                                          )}
-                                          <span
-                                            className={`absolute top-0.5 right-0.5 w-4 h-4 rounded-full text-[9px] font-mono font-bold flex items-center justify-center ${
-                                              isPicked ? 'bg-blue-600 text-white' : 'bg-slate-900/70 text-white'
-                                            }`}
-                                          >
-                                            {isPicked ? pickedIdx + 1 : '+'}
-                                          </span>
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Inline Video Slide Adder */}
-                              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                                    <Film className="w-3.5 h-3.5 text-blue-600" />
-                                    <span>Add Video Slide to Mixed Gallery</span>
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setVideoDraft({
-                                        url: '/api/media/demo-video',
-                                        posterUrl: photoAssets[0]?.url || '',
-                                        caption: 'Studio Reel Clip',
-                                      })
-                                    }
-                                    className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                                  >
-                                    Use Demo Video
-                                  </button>
-                                </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
-                                  <input
-                                    type="text"
-                                    value={vDraft.url}
-                                    onChange={(e) => setVideoDraft({ url: e.target.value })}
-                                    placeholder="Video URL (.mp4 / .webm / /api/media/...)"
-                                    className="sm:col-span-2 px-2 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                  />
-                                  <select
-                                    aria-label="Optional video poster image"
-                                    value={vDraft.posterUrl}
-                                    onChange={(e) => setVideoDraft({ posterUrl: e.target.value })}
-                                    className="px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                  >
-                                    <option value="">Auto video frame</option>
-                                    {photoAssets.map((p) => (
-                                      <option key={p.id} value={p.url}>
-                                        Poster: {p.title}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <div className="flex gap-1.5">
-                                    <input
-                                      type="text"
-                                      value={vDraft.caption}
-                                      onChange={(e) => setVideoDraft({ caption: e.target.value })}
-                                      placeholder="Caption"
-                                      className="min-w-0 flex-1 px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={!vDraft.url.trim()}
-                                      onClick={addInlineVideoSlide}
-                                      className="px-2.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-                                    >
-                                      Add
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          <p className="text-xs text-slate-500">
-                            Unified Lightbox Gallery ({photoCount} {photoCount === 1 ? 'photo' : 'photos'}, {videoCount}{' '}
-                            {videoCount === 1 ? 'video' : 'videos'} · {cols} columns
-                            {linkedGallery ? ` · Linked to "${linkedGallery.name}"` : ' · Custom mix'})
-                          </p>
-                        </div>
-                      );
-                    })()}
-
-                    {block.type === 'media' && (
-                      <div className="space-y-2">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <select
-                            value={block.data.mediaType || 'audio'}
-                            onChange={(e) => updateBlock(block.id, { mediaType: e.target.value as 'audio' | 'video' })}
-                            className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                          >
-                            <option value="audio">HTML5 Audio (Plyr)</option>
-                            <option value="video">HTML5 Video (Plyr)</option>
-                          </select>
-                          <input
-                            type="text"
-                            value={block.data.url || ''}
-                            onChange={(e) => updateBlock(block.id, { url: e.target.value })}
-                            placeholder="/api/media/demo-audio"
-                            className="sm:col-span-2 px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                          />
-                        </div>
-                        {block.data.url && (
-                          <PlyrMediaPlayer
-                            src={block.data.url}
-                            mediaType={block.data.mediaType || 'audio'}
-                            title={block.data.caption || 'Embedded Media'}
-                            config={state.siteSettings.plyrConfig}
-                          />
-                        )}
-                      </div>
-                    )}
-
-                    {block.type === 'array_list' && (
-                      <div className="space-y-2">
-                        {(block.data.items || []).map((row, rIdx) => (
-                          <div key={rIdx} className="flex gap-2">
-                            <input
-                              type="text"
-                              value={row.label}
-                              onChange={(e) => {
-                                const next = [...(block.data.items || [])];
-                                next[rIdx] = { ...row, label: e.target.value };
-                                updateBlock(block.id, { items: next });
-                              }}
-                              placeholder="Label"
-                              className="w-1/3 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                            />
-                            <input
-                              type="text"
-                              value={row.value}
-                              onChange={(e) => {
-                                const next = [...(block.data.items || [])];
-                                next[rIdx] = { ...row, value: e.target.value };
-                                updateBlock(block.id, { items: next });
-                              }}
-                              placeholder="Value"
-                              className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                            />
-                          </div>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBlock(block.id, {
-                              items: [...(block.data.items || []), { label: '', value: '' }],
-                            })
-                          }
-                          className="text-xs font-medium text-blue-600 hover:underline cursor-pointer"
-                        >
-                          + Add array row
-                        </button>
-                      </div>
-                    )}
-
-                    {block.type === 'animation' && (
-                      <select
-                        value={block.data.animationId || ''}
-                        onChange={(e) => updateBlock(block.id, { animationId: e.target.value })}
-                        className="w-full px-2.5 py-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                      >
-                        <option value="">Select Animator project...</option>
-                        {state.animations.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name} ({a.layers.length} layers · {a.durationMs}ms)
-                          </option>
-                        ))}
-                      </select>
-                    )}
-
-                    {block.type === 'flex_gallery' && (
-                      <FlexGalleryBlockEditor
-                        data={block.data}
-                        media={state.media}
-                        onChange={(patch) => updateBlock(block.id, patch)}
-                      />
-                    )}
-
-                    {block.type === 'grid_mosaic' && (
-                      <GridMosaicBlockEditor
-                        data={block.data}
-                        media={state.media}
-                        onChange={(patch) => updateBlock(block.id, patch)}
-                      />
-                    )}
-
-                    {block.type === 'timeline' && (
-                      <TimelineBlockEditor
-                        data={block.data}
-                        media={state.media}
-                        onChange={(patch) => updateBlock(block.id, patch)}
-                      />
-                    )}
-
-                    {block.type === 'visual_timeline' && (
-                      <VisualTimelineBlockEditor
-                        data={block.data}
-                        media={state.media}
-                        onChange={(patch) => updateBlock(block.id, patch)}
-                      />
-                    )}
-
-                    {block.type === 'map' && (
-                      <OsmMapBlockEditor
-                        data={block.data}
-                        onChange={(patch) => updateBlock(block.id, patch)}
-                      />
-                    )}
-
-                    {block.type === 'charts' && (
-                      <ChartBlockEditor
-                        config={block.data.chartConfig || createDefaultChartConfig('bar')}
-                        onChange={(chartConfig) => updateBlock(block.id, { chartConfig })}
-                      />
-                    )}
-
-                    {block.type === 'music_player' && (
-                      <MusicPlayerBlockEditor
-                        config={block.data.musicPlayer || createDefaultMusicPlayerConfig(state.media)}
-                        media={state.media}
-                        onChange={(musicPlayer) => updateBlock(block.id, { musicPlayer })}
-                      />
-                    )}
-
-                    {block.type === 'hr_separator' && (
-                      <HrSeparatorBlockEditor
-                        value={block.data.hrSeparator}
-                        onChange={(hrSeparator) => updateBlock(block.id, { hrSeparator })}
-                      />
-                    )}
-
-                    {block.type === 'responsive_embed' && (
-                      <ResponsiveEmbedBlockEditor
-                        value={block.data.responsiveEmbed}
-                        onChange={(responsiveEmbed) => updateBlock(block.id, { responsiveEmbed })}
-                      />
-                    )}
-
-                    {block.type === 'social_embed' && (
-                      <SocialEmbedBlockEditor
-                        value={block.data.socialEmbed}
-                        onChange={(socialEmbed) => updateBlock(block.id, { socialEmbed })}
-                      />
-                    )}
-
-                    {block.type === 'cta_button' && (
-                      <CtaButtonBlockEditor
-                        value={block.data.ctaButton}
-                        onChange={(ctaButton) => updateBlock(block.id, { ctaButton })}
-                      />
-                    )}
-
-                    {block.type === 'share_buttons' && (
-                      <ShareButtonsBlockEditor
-                        value={block.data.shareButtons}
-                        onChange={(shareButtons) => updateBlock(block.id, { shareButtons })}
-                      />
-                    )}
-
-                    {block.type === 'qr_code' && (
-                      <QrCodeBlockEditor
-                        value={block.data.qrCode}
-                        media={state.media}
-                        onChange={(qrCode) => updateBlock(block.id, { qrCode })}
-                      />
-                    )}
-
-                    {block.type === 'layout_grid' && (
-                      <LayoutGridBlockEditor
-                        value={block.data.layoutGrid}
-                        onChange={(layoutGrid) => updateBlock(block.id, { layoutGrid })}
-                      />
-                    )}
-
-                    {block.type === 'resizable_box' && (
-                      <ResizableBoxBlockEditor
-                        value={block.data.resizableBox}
-                        onChange={(resizableBox) => updateBlock(block.id, { resizableBox })}
-                      />
-                    )}
-
-                    {block.type === 'asset_ticker' && (
-                      <AssetTickerBlockEditor
-                        value={block.data.assetTicker}
-                        onChange={(assetTicker) => updateBlock(block.id, { assetTicker })}
-                      />
-                    )}
-
-                    {block.type === 'stock_ticker' && (
-                      <StockTickerBlockEditor
-                        value={block.data.stockTicker}
-                        onChange={(stockTicker) => updateBlock(block.id, { stockTicker })}
-                      />
-                    )}
-
-                    {block.type === 'flickity_slider' && (
-                      <FlickitySliderBlockEditor
-                        value={block.data.flickitySlider}
-                        media={state.media}
-                        onChange={(flickitySlider) => updateBlock(block.id, { flickitySlider })}
-                      />
-                    )}
-
-                    {block.type === 'infinite_scroll' && (
-                      <InfiniteScrollBlockEditor
-                        value={block.data.infiniteScroll}
-                        posts={state.posts}
-                        categories={state.categories}
-                        media={state.media}
-                        onChange={(infiniteScroll) => updateBlock(block.id, { infiniteScroll })}
-                      />
-                    )}
-
-                    {block.type === 'tabs' && (
-                      <TabsBlockEditor
-                        value={block.data.tabsBlock}
-                        onChange={(tabsBlock) => updateBlock(block.id, { tabsBlock })}
-                      />
-                    )}
-
-                    {block.type === 'poll' && (
-                      <PollBlockEditor
-                        value={block.data.pollBlock}
-                        media={state.media}
-                        onChange={(pollBlock) => updateBlock(block.id, { pollBlock })}
-                      />
-                    )}
-
-                    {block.type === 'background' && (
-                      <BackgroundBlockEditor
-                        value={block.data.backgroundBlock}
-                        onChange={(backgroundBlock) => updateBlock(block.id, { backgroundBlock })}
-                      />
-                    )}
-
-                    {block.type === 'lamp_effect' && (
-                      <LampEffectBlockEditor
-                        value={block.data.lampEffect}
-                        onChange={(lampEffect) => updateBlock(block.id, { lampEffect })}
-                      />
-                    )}
-
-                    {block.type === 'pin_3d' && (
-                      <Pin3dBlockEditor
-                        value={block.data.pin3d}
-                        media={state.media}
-                        onChange={(pin3d) => updateBlock(block.id, { pin3d })}
-                      />
-                    )}
-
-                    {block.type === 'disintegrating_gallery' && (
-                      <DisintegratingGalleryBlockEditor
-                        value={block.data.disintegratingGallery}
-                        media={state.media}
-                        onChange={(disintegratingGallery) =>
-                          updateBlock(block.id, { disintegratingGallery })
-                        }
-                      />
-                    )}
-
-                    {block.type === 'custom_file' && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={block.data.fileName || ''}
-                          onChange={(e) => updateBlock(block.id, { fileName: e.target.value })}
-                          placeholder="File display name"
-                          className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                        />
-                        <input
-                          type="text"
-                          value={block.data.fileUrl || ''}
-                          onChange={(e) => updateBlock(block.id, { fileUrl: e.target.value })}
-                          placeholder="File URL or /api/media/..."
-                          className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                        />
-                      </div>
-                    )}
+                    {renderBlockBody(block, (patch) => updateBlock(block.id, patch), 0)}
                   </div>
                 ))}
 
@@ -1977,13 +2445,13 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                     </label>
                     <select
                       id="entry-status"
-                      value={draft.status}
+                      value={isPost && draft.status === 'scheduled' ? 'draft' : draft.status}
                       onChange={(e) => setField('status', e.target.value as EntryStatus)}
                       className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                     >
                       <option value="published">Published</option>
                       <option value="draft">Draft</option>
-                      <option value="scheduled">Scheduled</option>
+                      {!isPost && <option value="scheduled">Scheduled</option>}
                       <option value="archived">Archived (Hidden)</option>
                     </select>
                   </div>
@@ -2002,7 +2470,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                   </div>
                 </div>
 
-                {draft.status === 'scheduled' && (
+                {!isPost && draft.status === 'scheduled' && (
                   <div>
                     <label htmlFor="entry-schedule" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                       Scheduled Publish Date &amp; Time
@@ -2018,24 +2486,43 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                 )}
 
                 <div>
-                  <label htmlFor="entry-hero" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                     Featured Hero Picture (RSS &amp; Header)
-                  </label>
-                  <select
-                    id="entry-hero"
-                    value={draft.heroImage}
-                    onChange={(e) => setField('heroImage', e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  >
-                    <option value="">None</option>
-                    {state.media
-                      .filter((m) => m.kind === 'image' || m.kind === 'animated')
-                      .map((m) => (
-                        <option key={m.id} value={m.url}>
-                          {m.title}
-                        </option>
-                      ))}
-                  </select>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      id="entry-hero"
+                      type="button"
+                      onClick={() =>
+                        setMediaPicker({
+                          title: 'Choose Featured Hero Picture',
+                          subtitle: 'Select an image from your Media Library for the header and RSS feed.',
+                          accept: 'image',
+                          multiple: false,
+                          selectedUrls: draft.heroImage ? [draft.heroImage] : [],
+                          onSelect: (items) => {
+                            if (items[0]) setField('heroImage', items[0].url);
+                          },
+                        })
+                      }
+                      className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-blue-500/50 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-950/70 cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {draft.heroImage ? getMediaLabel(draft.heroImage) : 'Choose from Media Library...'}
+                      </span>
+                    </button>
+                    {draft.heroImage && (
+                      <button
+                        type="button"
+                        aria-label="Remove hero image"
+                        onClick={() => setField('heroImage', '')}
+                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                   {draft.heroImage && (
                     <>
                       <img
@@ -2819,24 +3306,102 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
           </div>
         </div>
       </div>
-      {(() => {
-        const fxBlock = effectsBlockId ? draft.blocks.find((b) => b.id === effectsBlockId) : undefined;
-        if (!fxBlock || !fxBlock.data.url) return null;
-        return (
-          <ImageEffectsModal
-            key={fxBlock.id}
-            open={true}
-            title={fxBlock.data.caption || 'Block Image'}
-            imageUrl={fxBlock.data.url}
-            initialEffects={fxBlock.data.imageEffects}
-            onClose={() => setEffectsBlockId(null)}
-            onSave={(fx) => {
-              updateBlock(fxBlock.id, { imageEffects: fx });
-              setEffectsBlockId(null);
-            }}
-          />
-        );
-      })()}
+      {effectsTarget && (
+        <ImageEffectsModal
+          key={effectsTarget.blockId}
+          open={true}
+          title={effectsTarget.title}
+          imageUrl={effectsTarget.url}
+          initialEffects={effectsTarget.initialEffects}
+          onClose={() => setEffectsTarget(null)}
+          onSave={(fx) => {
+            effectsTarget.onSaveEffects(fx);
+            setEffectsTarget(null);
+          }}
+        />
+      )}
+
+      {mediaPicker && (
+        <MediaLibraryPickerModal
+          open={true}
+          media={state.media}
+          title={mediaPicker.title}
+          subtitle={mediaPicker.subtitle}
+          accept={mediaPicker.accept}
+          multiple={mediaPicker.multiple}
+          selectedUrls={mediaPicker.selectedUrls}
+          onClose={() => setMediaPicker(null)}
+          onSelect={(items) => {
+            mediaPicker.onSelect(items);
+            setMediaPicker(null);
+          }}
+        />
+      )}
+
+      {pendingLeaveAction && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Unsaved changes"
+          className="fixed inset-0 z-[80] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  You have unsaved changes
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  This {kind} has been modified since your last save. Would you like to save your changes before leaving, or discard them?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setPendingLeaveAction(null)}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const proceed = pendingLeaveAction;
+                  setDraft(normalizedInitialEntry);
+                  setBaselineSnapshot(buildContentSnapshot(normalizedInitialEntry));
+                  setPendingLeaveAction(null);
+                  proceed();
+                }}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+              >
+                Discard Changes
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  const proceed = pendingLeaveAction;
+                  const ok = await handleCommit(draft.status);
+                  if (ok) {
+                    setPendingLeaveAction(null);
+                    proceed();
+                  } else {
+                    setPendingLeaveAction(null);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'Saving...' : 'Save & Leave'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

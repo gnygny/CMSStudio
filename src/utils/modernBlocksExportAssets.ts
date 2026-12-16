@@ -195,6 +195,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-at-filters button{padding:5px 11px;border-radius:8px;border:1px solid var(--at-border);background:transparent;color:var(--at-muted);font:inherit;font-size:.76rem;font-weight:600;cursor:pointer;transition:all .15s ease}
 .vsl-at-filters button.is-active,.vsl-at-filters button:hover{background:var(--vsl-at-accent,#2563eb);color:#fff;border-color:transparent}
 .vsl-at-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:12px}
+.vsl-at-grid.is-single{grid-template-columns:1fr}
 .vsl-at-marquee-viewport{overflow:hidden;width:100%;mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent)}
 .vsl-at-marquee-track{display:flex;gap:12px;width:max-content;animation:vslAtMarquee var(--vsl-at-dur,34s) linear infinite;will-change:transform}
 .vsl-at-marquee-track .vsl-at-item{min-width:255px;max-width:270px;flex-shrink:0}
@@ -223,12 +224,12 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-at-metrics dd em{font-style:normal;opacity:.72;font-size:.7rem}
 .vsl-at-item.vsl-at-flash-up{box-shadow:0 0 0 1.5px #10b981}
 .vsl-at-item.vsl-at-flash-down{box-shadow:0 0 0 1.5px #f43f5e}
-/* 10 Curated Asset Ticker Designs */
+/* 20 Curated Asset Ticker Designs */
 .vsl-at-design-bloomberg-terminal{--at-bg:#090d14;--at-card:#111827;--at-ink:#f8fafc;--at-muted:#94a3b8;--at-border:rgba(245,158,11,.28);font-family:var(--font-mono,monospace)}
 .vsl-at-design-bloomberg-terminal .vsl-at-title{color:#f59e0b;text-transform:uppercase;letter-spacing:.06em}
-.vsl-at-design-bloomberg-terminal .vsl-at-filters button.is-active,.vsl-at-design-bloomberg-terminal .vsl-at-periods button.is-active,.vsl-at-design-neo-crypto-dark .vsl-at-filters button.is-active,.vsl-at-design-neo-crypto-dark .vsl-at-periods button.is-active,.vsl-at-design-ticker-tape-led .vsl-at-filters button.is-active,.vsl-at-design-ticker-tape-led .vsl-at-periods button.is-active{color:#090d14}
-.vsl-at-design-bloomberg-terminal .vsl-at-overall.is-bull,.vsl-at-design-bloomberg-terminal .vsl-at-regime.is-bull,.vsl-at-design-neo-crypto-dark .vsl-at-overall.is-bull,.vsl-at-design-neo-crypto-dark .vsl-at-regime.is-bull,.vsl-at-design-metallic-vault .vsl-at-overall.is-bull,.vsl-at-design-metallic-vault .vsl-at-regime.is-bull,.vsl-at-design-ticker-tape-led .vsl-at-overall.is-bull,.vsl-at-design-ticker-tape-led .vsl-at-regime.is-bull,.vsl-at-design-aurora-quant-deck .vsl-at-overall.is-bull,.vsl-at-design-aurora-quant-deck .vsl-at-regime.is-bull{color:#34d399}
-.vsl-at-design-bloomberg-terminal .vsl-at-overall.is-bear,.vsl-at-design-bloomberg-terminal .vsl-at-regime.is-bear,.vsl-at-design-neo-crypto-dark .vsl-at-overall.is-bear,.vsl-at-design-neo-crypto-dark .vsl-at-regime.is-bear,.vsl-at-design-metallic-vault .vsl-at-overall.is-bear,.vsl-at-design-metallic-vault .vsl-at-regime.is-bear,.vsl-at-design-ticker-tape-led .vsl-at-overall.is-bear,.vsl-at-design-ticker-tape-led .vsl-at-regime.is-bear,.vsl-at-design-aurora-quant-deck .vsl-at-overall.is-bear,.vsl-at-design-aurora-quant-deck .vsl-at-regime.is-bear{color:#fb7185}
+.vsl-at-design-bloomberg-terminal .vsl-at-filters button.is-active,.vsl-at-design-bloomberg-terminal .vsl-at-periods button.is-active,.vsl-at-design-neo-crypto-dark .vsl-at-filters button.is-active,.vsl-at-design-neo-crypto-dark .vsl-at-periods button.is-active,.vsl-at-design-ticker-tape-led .vsl-at-filters button.is-active,.vsl-at-design-ticker-tape-led .vsl-at-periods button.is-active,.vsl-at-design-gold-bullion .vsl-at-filters button.is-active,.vsl-at-design-gold-bullion .vsl-at-periods button.is-active{color:#090d14}
+.vsl-at-design-bloomberg-terminal .vsl-at-overall.is-bull,.vsl-at-design-bloomberg-terminal .vsl-at-regime.is-bull,.vsl-at-design-neo-crypto-dark .vsl-at-overall.is-bull,.vsl-at-design-neo-crypto-dark .vsl-at-regime.is-bull,.vsl-at-design-metallic-vault .vsl-at-overall.is-bull,.vsl-at-design-metallic-vault .vsl-at-regime.is-bull,.vsl-at-design-ticker-tape-led .vsl-at-overall.is-bull,.vsl-at-design-ticker-tape-led .vsl-at-regime.is-bull,.vsl-at-design-aurora-quant-deck .vsl-at-overall.is-bull,.vsl-at-design-aurora-quant-deck .vsl-at-regime.is-bull,.vsl-at-design-carbon-matte .vsl-at-overall.is-bull,.vsl-at-design-carbon-matte .vsl-at-regime.is-bull,.vsl-at-design-emerald-wealth .vsl-at-overall.is-bull,.vsl-at-design-emerald-wealth .vsl-at-regime.is-bull,.vsl-at-design-cobalt-desk .vsl-at-overall.is-bull,.vsl-at-design-cobalt-desk .vsl-at-regime.is-bull,.vsl-at-design-crimson-floor .vsl-at-overall.is-bull,.vsl-at-design-crimson-floor .vsl-at-regime.is-bull,.vsl-at-design-gold-bullion .vsl-at-overall.is-bull,.vsl-at-design-gold-bullion .vsl-at-regime.is-bull,.vsl-at-design-tokyo-neon-grid .vsl-at-overall.is-bull,.vsl-at-design-tokyo-neon-grid .vsl-at-regime.is-bull,.vsl-at-design-frost-glass-dark .vsl-at-overall.is-bull,.vsl-at-design-frost-glass-dark .vsl-at-regime.is-bull{color:#34d399}
+.vsl-at-design-bloomberg-terminal .vsl-at-overall.is-bear,.vsl-at-design-bloomberg-terminal .vsl-at-regime.is-bear,.vsl-at-design-neo-crypto-dark .vsl-at-overall.is-bear,.vsl-at-design-neo-crypto-dark .vsl-at-regime.is-bear,.vsl-at-design-metallic-vault .vsl-at-overall.is-bear,.vsl-at-design-metallic-vault .vsl-at-regime.is-bear,.vsl-at-design-ticker-tape-led .vsl-at-overall.is-bear,.vsl-at-design-ticker-tape-led .vsl-at-regime.is-bear,.vsl-at-design-aurora-quant-deck .vsl-at-overall.is-bear,.vsl-at-design-aurora-quant-deck .vsl-at-regime.is-bear,.vsl-at-design-carbon-matte .vsl-at-overall.is-bear,.vsl-at-design-carbon-matte .vsl-at-regime.is-bear,.vsl-at-design-emerald-wealth .vsl-at-overall.is-bear,.vsl-at-design-emerald-wealth .vsl-at-regime.is-bear,.vsl-at-design-cobalt-desk .vsl-at-overall.is-bear,.vsl-at-design-cobalt-desk .vsl-at-regime.is-bear,.vsl-at-design-crimson-floor .vsl-at-overall.is-bear,.vsl-at-design-crimson-floor .vsl-at-regime.is-bear,.vsl-at-design-gold-bullion .vsl-at-overall.is-bear,.vsl-at-design-gold-bullion .vsl-at-regime.is-bear,.vsl-at-design-tokyo-neon-grid .vsl-at-overall.is-bear,.vsl-at-design-tokyo-neon-grid .vsl-at-regime.is-bear,.vsl-at-design-frost-glass-dark .vsl-at-overall.is-bear,.vsl-at-design-frost-glass-dark .vsl-at-regime.is-bear{color:#fb7185}
 .vsl-at-design-swiss-private-bank{--at-bg:#faf8f5;--at-card:#ffffff;--at-ink:#1c1917;--at-muted:#78716c;--at-border:#e7e5e4;border-top:3px solid #0f766e}
 .vsl-at-design-glass-ribbon{--at-bg:rgba(255,255,255,.78);--at-card:rgba(255,255,255,.92);--at-ink:#0f172a;--at-muted:#475569;--at-border:rgba(37,99,235,.22);backdrop-filter:blur(12px)}
 .vsl-at-design-neo-crypto-dark{--at-bg:#050816;--at-card:#0b1120;--at-ink:#e0f2fe;--at-muted:#7dd3fc;--at-border:rgba(6,182,212,.34)}
@@ -238,6 +239,16 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-at-design-ticker-tape-led{--at-bg:#030712;--at-card:#0f172a;--at-ink:#f0fdf4;--at-muted:#86efac;--at-border:rgba(34,197,94,.32)}
 .vsl-at-design-bento-market-cards{--at-bg:#f8fafc;--at-card:#ffffff;--at-ink:#0f172a;--at-muted:#64748b;--at-border:rgba(79,70,229,.18)}
 .vsl-at-design-aurora-quant-deck{--at-bg:linear-gradient(135deg,#0f172a,#1e1b4b);--at-card:rgba(255,255,255,.07);--at-ink:#f8fafc;--at-muted:#cbd5e1;--at-border:rgba(99,102,241,.34)}
+.vsl-at-design-carbon-matte{--at-bg:#111317;--at-card:#1a1d24;--at-ink:#f1f5f9;--at-muted:#94a3b8;--at-border:rgba(161,161,170,.24)}
+.vsl-at-design-ivory-ledger{--at-bg:#fdfcf7;--at-card:#ffffff;--at-ink:#14241e;--at-muted:#5c6b63;--at-border:#e2e4dc;border-top:3px solid #047857}
+.vsl-at-design-emerald-wealth{--at-bg:linear-gradient(135deg,#041c15,#062f23);--at-card:rgba(16,185,129,.08);--at-ink:#ecfdf5;--at-muted:#6ee7b7;--at-border:rgba(16,185,129,.32)}
+.vsl-at-design-cobalt-desk{--at-bg:linear-gradient(135deg,#081530,#0f2557);--at-card:rgba(56,189,248,.08);--at-ink:#f0f9ff;--at-muted:#93c5fd;--at-border:rgba(56,189,248,.3)}
+.vsl-at-design-crimson-floor{--at-bg:linear-gradient(135deg,#19060d,#2c0a16);--at-card:rgba(244,63,94,.08);--at-ink:#fff1f2;--at-muted:#fda4af;--at-border:rgba(244,63,94,.32)}
+.vsl-at-design-nordic-slate{--at-bg:#f1f5f9;--at-card:#ffffff;--at-ink:#1e293b;--at-muted:#64748b;--at-border:#cbd5e1}
+.vsl-at-design-gold-bullion{--at-bg:linear-gradient(135deg,#120f08,#1f1a0d);--at-card:rgba(234,179,8,.08);--at-ink:#fefce8;--at-muted:#fde047;--at-border:rgba(234,179,8,.34);border-top:3px solid #eab308}
+.vsl-at-design-tokyo-neon-grid{--at-bg:linear-gradient(135deg,#09071a,#1b0d2e);--at-card:rgba(236,72,153,.08);--at-ink:#fdf2f8;--at-muted:#f9a8d4;--at-border:rgba(236,72,153,.34)}
+.vsl-at-design-parchment-times{--at-bg:#fff1e5;--at-card:#fffaf5;--at-ink:#1c1917;--at-muted:#78716c;--at-border:#e6d5c5;border-top:3px double #92400e;border-radius:4px}
+.vsl-at-design-frost-glass-dark{--at-bg:rgba(9,13,22,.82);--at-card:rgba(30,41,59,.56);--at-ink:#f8fafc;--at-muted:#93c5fd;--at-border:rgba(96,165,250,.3);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .vsl-at-sym-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .vsl-at-mic{font-family:var(--font-mono,monospace);font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px;border:1px solid var(--at-border);color:var(--at-muted);letter-spacing:.04em}
 .vsl-at-item{cursor:pointer}
@@ -291,7 +302,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-st-sep{color:var(--st-sep);font-weight:700}
 @keyframes vslStMarquee{from{transform:translate3d(0,0,0)}to{transform:translate3d(-50%,0,0)}}
 @keyframes vslStPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.82)}}
-/* 10 Customizable Stock Ticker Themes */
+/* 20 Customizable Stock Ticker Themes */
 .vsl-st-theme-wall-street-led{--st-bg:#05080f;--st-ink:#ecfdf5;--st-muted:#86efac;--st-border:rgba(34,197,94,.34);--st-up:#4ade80;--st-down:#fb7185;--st-badge-bg:rgba(34,197,94,.16);--st-badge-ink:#4ade80}
 .vsl-st-theme-bloomberg-amber{--st-bg:#090b10;--st-ink:#fef3c7;--st-muted:#d97706;--st-border:rgba(245,158,11,.36);--st-up:#34d399;--st-down:#fb7185;--st-badge-bg:rgba(245,158,11,.18);--st-badge-ink:#fbbf24}
 .vsl-st-theme-swiss-editorial{--st-bg:#ffffff;--st-ink:#0a0a0a;--st-muted:#525252;--st-border:#d4d4d4;--st-up:#059669;--st-down:#dc2626;--st-badge-bg:#fee2e2;--st-badge-ink:#b91c1c;border-radius:4px;border-top:2px solid var(--vsl-st-accent,#dc2626)}
@@ -302,6 +313,16 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-st-theme-broadsheet-ink{--st-bg:#fbf8f1;--st-ink:#1c1917;--st-muted:#57534e;--st-border:#d6d3d1;--st-up:#15803d;--st-down:#b91c1c;--st-badge-bg:#e7e5e4;--st-badge-ink:#1c1917;border-radius:3px;border-top:3px double #1c1917;border-bottom:3px double #1c1917}
 .vsl-st-theme-cobalt-pulse{--st-bg:linear-gradient(90deg,#0f172a,#1e3a8a,#0f172a);--st-ink:#eff6ff;--st-muted:#93c5fd;--st-border:rgba(96,165,250,.35);--st-up:#4ade80;--st-down:#fda4af;--st-badge-bg:rgba(96,165,250,.2);--st-badge-ink:#bfdbfe}
 .vsl-st-theme-warm-monograph{--st-bg:#f5f0e6;--st-ink:#292524;--st-muted:#78716c;--st-border:#d6ccc2;--st-up:#0f766e;--st-down:#be123c;--st-badge-bg:#e7dfd3;--st-badge-ink:#7c2d12}
+.vsl-st-theme-tokyo-exchange{--st-bg:#090b1a;--st-ink:#f8fafc;--st-muted:#fda4af;--st-border:rgba(244,63,94,.34);--st-up:#34d399;--st-down:#fb7185;--st-badge-bg:rgba(244,63,94,.18);--st-badge-ink:#fb7185}
+.vsl-st-theme-zurich-private{--st-bg:#fafaf7;--st-ink:#14241e;--st-muted:#5c6b63;--st-border:#dcded6;--st-up:#0f766e;--st-down:#be123c;--st-badge-bg:rgba(15,118,110,.12);--st-badge-ink:#0f766e;border-top:2px solid #0f766e}
+.vsl-st-theme-london-ftse{--st-bg:#fff1e5;--st-ink:#1c1917;--st-muted:#78716c;--st-border:#e6d5c5;--st-up:#15803d;--st-down:#9f1239;--st-badge-bg:rgba(159,18,57,.12);--st-badge-ink:#9f1239}
+.vsl-st-theme-carbon-stripe{--st-bg:#111317;--st-ink:#e2e8f0;--st-muted:#94a3b8;--st-border:rgba(148,163,184,.24);--st-up:#34d399;--st-down:#fb7185;--st-badge-bg:rgba(148,163,184,.16);--st-badge-ink:#e2e8f0}
+.vsl-st-theme-emerald-tape{--st-bg:#042f2e;--st-ink:#ecfdf5;--st-muted:#5eead4;--st-border:rgba(52,211,153,.32);--st-up:#34d399;--st-down:#fda4af;--st-badge-bg:rgba(52,211,153,.18);--st-badge-ink:#6ee7b7}
+.vsl-st-theme-amber-matrix{--st-bg:#120e07;--st-ink:#fde68a;--st-muted:#d97706;--st-border:rgba(251,191,36,.34);--st-up:#4ade80;--st-down:#fb7185;--st-badge-bg:rgba(251,191,36,.16);--st-badge-ink:#fbbf24}
+.vsl-st-theme-frost-minimal{--st-bg:rgba(240,249,255,.88);--st-ink:#0c4a6e;--st-muted:#0369a1;--st-border:rgba(2,132,199,.24);--st-up:#059669;--st-down:#e11d48;--st-badge-bg:rgba(2,132,199,.12);--st-badge-ink:#0284c7;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.vsl-st-theme-midnight-indigo{--st-bg:linear-gradient(90deg,#111638,#1e1b4b,#111638);--st-ink:#eef2ff;--st-muted:#a5b4fc;--st-border:rgba(129,140,248,.34);--st-up:#4ade80;--st-down:#fb7185;--st-badge-bg:rgba(129,140,248,.2);--st-badge-ink:#c7d2fe}
+.vsl-st-theme-copper-desk{--st-bg:#1c1410;--st-ink:#fef3c7;--st-muted:#d97706;--st-border:rgba(217,119,6,.36);--st-up:#4ade80;--st-down:#fb7185;--st-badge-bg:rgba(217,119,6,.2);--st-badge-ink:#fbbf24}
+.vsl-st-theme-rose-quartz{--st-bg:#fdf2f8;--st-ink:#3f1d2e;--st-muted:#9d174d;--st-border:rgba(190,24,93,.22);--st-up:#059669;--st-down:#be123c;--st-badge-bg:rgba(190,24,93,.12);--st-badge-ink:#be185d}
 @media(prefers-reduced-motion:reduce){.vsl-st-viewport{overflow-x:auto;mask-image:none;-webkit-mask-image:none}.vsl-st-track{animation:none!important}.vsl-st-group[aria-hidden="true"]{display:none}}`);
   }
 
@@ -488,10 +509,10 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-poll-res-track{height:10px;border-radius:999px;background:rgba(148,163,184,.24);overflow:hidden}
 .vsl-poll-res-fill{height:100%;border-radius:999px;background:var(--vsl-poll-accent,#2563eb);transition:width .6s cubic-bezier(.22,1,.36,1)}
 .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after{content:"Your vote";display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;font-size:.68rem;font-weight:700;background:color-mix(in srgb,var(--vsl-poll-accent,#2563eb) 14%,transparent);color:var(--vsl-poll-accent,#2563eb);vertical-align:middle}
-.vsl-poll.has-custom-bg .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-midnight-glass .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-gradient-aurora .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-split-visual .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after{background:rgba(255,255,255,.2);color:#ffffff}
+.vsl-poll.has-custom-bg .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-midnight-glass .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-gradient-aurora .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-split-visual .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-cyber-slate .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-forest-botanical .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-royal-velvet .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-solar-ember .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-oceanic-depth .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after,.vsl-poll-design-copper-industrial .vsl-poll-res-row.is-chosen .vsl-poll-res-label::after{background:rgba(255,255,255,.2);color:#ffffff}
 .vsl-poll-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid var(--poll-border);font-size:.76rem;color:var(--poll-muted)}
 .vsl-poll-total{font-family:var(--font-mono,monospace);font-weight:700;font-variant-numeric:tabular-nums}
-/* 10 Poll Designs */
+/* 20 Poll Designs */
 .vsl-poll-design-editorial-card{--poll-bg:#ffffff;--poll-ink:#0f172a;--poll-muted:#475569;--poll-border:rgba(15,23,42,.14);--poll-opt-bg:#f8fafc;box-shadow:0 10px 28px -14px rgba(15,23,42,.18)}
 .vsl-poll-design-midnight-glass{--poll-bg:linear-gradient(135deg,#090d16,#111827);--poll-ink:#f8fafc;--poll-muted:#94a3b8;--poll-border:rgba(56,189,248,.28);--poll-opt-bg:rgba(255,255,255,.06)}
 .vsl-poll-design-swiss-minimal{--poll-bg:#ffffff;--poll-ink:#0a0a0a;--poll-muted:#525252;--poll-border:#d4d4d4;--poll-opt-bg:#ffffff;border-radius:4px;border-top:3px solid var(--vsl-poll-accent,#dc2626)}
@@ -503,7 +524,17 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-poll-design-compact-strip{--poll-bg:#ffffff;--poll-ink:#0f172a;--poll-muted:#64748b;--poll-border:rgba(15,23,42,.14);--poll-opt-bg:#f8fafc}
 .vsl-poll-design-compact-strip .vsl-poll-inner{padding:16px 18px;gap:12px}
 .vsl-poll-design-compact-strip .vsl-poll-opt{padding:9px 12px}
-.vsl-poll-design-split-visual{--poll-bg:#0f172a;--poll-ink:#f8fafc;--poll-muted:#cbd5e1;--poll-border:rgba(245,158,11,.35);--poll-opt-bg:rgba(255,255,255,.06);border-top:4px solid var(--vsl-poll-accent,#f59e0b)}`);
+.vsl-poll-design-split-visual{--poll-bg:#0f172a;--poll-ink:#f8fafc;--poll-muted:#cbd5e1;--poll-border:rgba(245,158,11,.35);--poll-opt-bg:rgba(255,255,255,.06);border-top:4px solid var(--vsl-poll-accent,#f59e0b)}
+.vsl-poll-design-cyber-slate{--poll-bg:#0b1117;--poll-ink:#f1f5f9;--poll-muted:#94a3b8;--poll-border:rgba(20,184,166,.32);--poll-opt-bg:rgba(20,184,166,.08);font-family:var(--font-mono,monospace)}
+.vsl-poll-design-linen-journal{--poll-bg:#f7f4ec;--poll-ink:#1f291c;--poll-muted:#4d5e48;--poll-border:#d9d4c5;--poll-opt-bg:#ffffff}
+.vsl-poll-design-forest-botanical{--poll-bg:linear-gradient(135deg,#052117,#0a3625);--poll-ink:#ecfdf5;--poll-muted:#a7f3d0;--poll-border:rgba(52,211,153,.3);--poll-opt-bg:rgba(255,255,255,.07)}
+.vsl-poll-design-royal-velvet{--poll-bg:linear-gradient(135deg,#240a34,#431156,#1b0b29);--poll-ink:#fdf4ff;--poll-muted:#e9d5ff;--poll-border:rgba(234,179,8,.34);--poll-opt-bg:rgba(255,255,255,.08)}
+.vsl-poll-design-solar-ember{--poll-bg:linear-gradient(135deg,#7c2d12,#c2410c,#9a3412);--poll-ink:#fff7ed;--poll-muted:#fed7aa;--poll-border:rgba(255,255,255,.24);--poll-opt-bg:rgba(255,255,255,.1)}
+.vsl-poll-design-oceanic-depth{--poll-bg:linear-gradient(135deg,#082032,#0c3554);--poll-ink:#f0f9ff;--poll-muted:#bae6fd;--poll-border:rgba(56,189,248,.32);--poll-opt-bg:rgba(255,255,255,.07)}
+.vsl-poll-design-monochrome-swiss{--poll-bg:#fafafa;--poll-ink:#111827;--poll-muted:#6b7280;--poll-border:#111827;--poll-opt-bg:#ffffff;border-radius:3px}
+.vsl-poll-design-pastel-studio{--poll-bg:linear-gradient(135deg,#fdf2f8,#f5f3ff);--poll-ink:#3f1d2e;--poll-muted:#831843;--poll-border:rgba(219,39,119,.24);--poll-opt-bg:rgba(255,255,255,.88)}
+.vsl-poll-design-copper-industrial{--poll-bg:#181615;--poll-ink:#fafaf9;--poll-muted:#d6d3d1;--poll-border:rgba(217,119,6,.36);--poll-opt-bg:rgba(255,255,255,.06);border-left:4px solid var(--vsl-poll-accent,#d97706)}
+.vsl-poll-design-arctic-frost{--poll-bg:linear-gradient(135deg,#f0f9ff,#e0f2fe);--poll-ink:#0c4a6e;--poll-muted:#0369a1;--poll-border:rgba(2,132,199,.28);--poll-opt-bg:rgba(255,255,255,.88)}`);
   }
 
   if (manifest.hasBackgroundBlock) {
@@ -872,20 +903,44 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
             svg.appendChild(gt);
           }
 
-          var polyArea = document.createElementNS(svgNs, 'polygon');
-          polyArea.setAttribute('points', padL + ',' + (padT + ch) + ' ' + pts.join(' ') + ' ' + (W - padR) + ',' + (padT + ch));
-          polyArea.setAttribute('fill', stroke);
-          polyArea.setAttribute('fill-opacity', '0.14');
-          svg.appendChild(polyArea);
+          function buildSmoothPath(list, minY, maxY){
+            if (!list.length) return '';
+            if (list.length === 1) return 'M ' + list[0].x.toFixed(1) + ' ' + list[0].y.toFixed(1);
+            if (list.length === 2) return 'M ' + list[0].x.toFixed(1) + ' ' + list[0].y.toFixed(1) + ' L ' + list[1].x.toFixed(1) + ' ' + list[1].y.toFixed(1);
+            var clamp = function(v){ return Math.max(minY, Math.min(maxY, v)); };
+            var segs = ['M ' + list[0].x.toFixed(1) + ' ' + list[0].y.toFixed(1)];
+            var k = 0.55 / 3;
+            for (var s = 0; s < list.length - 1; s++) {
+              var p0 = list[Math.max(0, s - 1)];
+              var p1 = list[s];
+              var p2 = list[s + 1];
+              var p3 = list[Math.min(list.length - 1, s + 2)];
+              var cp1x = p1.x + (p2.x - p0.x) * k;
+              var cp1y = clamp(p1.y + (p2.y - p0.y) * k);
+              var cp2x = p2.x - (p3.x - p1.x) * k;
+              var cp2y = clamp(p2.y - (p3.y - p1.y) * k);
+              segs.push('C ' + cp1x.toFixed(1) + ' ' + cp1y.toFixed(1) + ' ' + cp2x.toFixed(1) + ' ' + cp2y.toFixed(1) + ' ' + p2.x.toFixed(1) + ' ' + p2.y.toFixed(1));
+            }
+            return segs.join(' ');
+          }
 
-          var polyLine = document.createElementNS(svgNs, 'polyline');
-          polyLine.setAttribute('points', pts.join(' '));
-          polyLine.setAttribute('fill', 'none');
-          polyLine.setAttribute('stroke', stroke);
-          polyLine.setAttribute('stroke-width', '2.5');
-          polyLine.setAttribute('stroke-linecap', 'round');
-          polyLine.setAttribute('stroke-linejoin', 'round');
-          svg.appendChild(polyLine);
+          var smoothLineD = buildSmoothPath(coords, padT, padT + ch);
+          var smoothAreaD = smoothLineD + ' L ' + coords[coords.length - 1].x.toFixed(1) + ' ' + (padT + ch).toFixed(1) + ' L ' + coords[0].x.toFixed(1) + ' ' + (padT + ch).toFixed(1) + ' Z';
+
+          var areaPathEl = document.createElementNS(svgNs, 'path');
+          areaPathEl.setAttribute('d', smoothAreaD);
+          areaPathEl.setAttribute('fill', stroke);
+          areaPathEl.setAttribute('fill-opacity', '0.14');
+          svg.appendChild(areaPathEl);
+
+          var linePathEl = document.createElementNS(svgNs, 'path');
+          linePathEl.setAttribute('d', smoothLineD);
+          linePathEl.setAttribute('fill', 'none');
+          linePathEl.setAttribute('stroke', stroke);
+          linePathEl.setAttribute('stroke-width', '2.5');
+          linePathEl.setAttribute('stroke-linecap', 'round');
+          linePathEl.setAttribute('stroke-linejoin', 'round');
+          svg.appendChild(linePathEl);
 
           var tickIdxs = [0, Math.floor(vals.length / 2), vals.length - 1];
           for (var t = 0; t < tickIdxs.length; t++) {

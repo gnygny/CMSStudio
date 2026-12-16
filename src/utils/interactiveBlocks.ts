@@ -358,7 +358,7 @@ export function normalizeTabsBlock(raw?: Partial<TabsBlockConfig>): TabsBlockCon
 }
 
 // ============================================================================
-// 4. INTERACTIVE POLL BLOCK (10 CUSTOMIZABLE DESIGNS + UNIQUE IP VOTE)
+// 4. INTERACTIVE POLL BLOCK (20 CUSTOMIZABLE DESIGNS + UNIQUE IP VOTE)
 // ============================================================================
 
 export interface PollDesignMeta {
@@ -439,6 +439,76 @@ export const POLL_DESIGNS: PollDesignMeta[] = [
     summary: 'Two-zone header band with prominent icon emblem and spacious voting rows.',
     theme: 'dark',
     defaultAccent: '#f59e0b',
+  },
+  {
+    id: 'cyber-slate',
+    name: 'Cyber Slate',
+    summary: 'Precision carbon-slate card with electric teal highlights and monospace tallies.',
+    theme: 'dark',
+    defaultAccent: '#14b8a6',
+  },
+  {
+    id: 'linen-journal',
+    name: 'Linen Journal',
+    summary: 'Soft woven cream paper aesthetic with olive-sage voting strips and quiet borders.',
+    theme: 'light',
+    defaultAccent: '#4d7c0f',
+  },
+  {
+    id: 'forest-botanical',
+    name: 'Forest Botanical',
+    summary: 'Deep evergreen botanical card with sunlit mint progress tracks and crisp ivory type.',
+    theme: 'dark',
+    defaultAccent: '#34d399',
+  },
+  {
+    id: 'royal-velvet',
+    name: 'Royal Velvet',
+    summary: 'Regal plum-obsidian gradient panel with champagne gold vote bars.',
+    theme: 'gradient',
+    defaultAccent: '#eab308',
+  },
+  {
+    id: 'solar-ember',
+    name: 'Solar Ember',
+    summary: 'Warm sunset ember gradient with burnt orange glow and bold white typography.',
+    theme: 'gradient',
+    defaultAccent: '#f97316',
+  },
+  {
+    id: 'oceanic-depth',
+    name: 'Oceanic Depth',
+    summary: 'Deep marine navy card with azure horizon highlights and translucent option rows.',
+    theme: 'dark',
+    defaultAccent: '#38bdf8',
+  },
+  {
+    id: 'monochrome-swiss',
+    name: 'Monochrome Swiss',
+    summary: 'Pure gallery grayscale layout with ultra-sharp tabular bars and high legibility.',
+    theme: 'light',
+    defaultAccent: '#334155',
+  },
+  {
+    id: 'pastel-studio',
+    name: 'Pastel Studio',
+    summary: 'Airy lavender-blush editorial surface with soft pill borders and rose accent.',
+    theme: 'light',
+    defaultAccent: '#db2777',
+  },
+  {
+    id: 'copper-industrial',
+    name: 'Copper Industrial',
+    summary: 'Matte anthracite steel plate accented with warm brushed copper rules.',
+    theme: 'dark',
+    defaultAccent: '#d97706',
+  },
+  {
+    id: 'arctic-frost',
+    name: 'Arctic Frost',
+    summary: 'Glacial ice-blue translucent card with crystalline borders and sky-blue fills.',
+    theme: 'light',
+    defaultAccent: '#0284c7',
   },
 ];
 

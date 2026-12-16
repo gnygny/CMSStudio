@@ -90,6 +90,76 @@ export const ASSET_TICKER_DESIGNS: AssetTickerDesignMeta[] = [
     theme: 'dark',
     accentDefault: '#6366f1',
   },
+  {
+    id: 'carbon-matte',
+    name: 'Carbon Matte Desk',
+    summary: 'Stealth matte graphite surface with crisp silver hairline dividers and tabular quotes.',
+    theme: 'dark',
+    accentDefault: '#a1a1aa',
+  },
+  {
+    id: 'ivory-ledger',
+    name: 'Ivory Private Ledger',
+    summary: 'Warm archival ivory wealth card with forest emerald accents and sharp serif headings.',
+    theme: 'light',
+    accentDefault: '#047857',
+  },
+  {
+    id: 'emerald-wealth',
+    name: 'Emerald Sovereign',
+    summary: 'Deep evergreen institutional treasury dashboard with glowing mint performance metrics.',
+    theme: 'dark',
+    accentDefault: '#10b981',
+  },
+  {
+    id: 'cobalt-desk',
+    name: 'Cobalt Treasury Desk',
+    summary: 'Rich maritime navy trading panel accented with bright sky-blue telemetry badges.',
+    theme: 'dark',
+    accentDefault: '#38bdf8',
+  },
+  {
+    id: 'crimson-floor',
+    name: 'Crimson Trading Floor',
+    summary: 'High-energy dark burgundy exchange grid with sharp crimson borders and bold quotes.',
+    theme: 'dark',
+    accentDefault: '#f43f5e',
+  },
+  {
+    id: 'nordic-slate',
+    name: 'Nordic Slate Studio',
+    summary: 'Cool Scandinavian stone-gray palette with restrained slate typography and clean spacing.',
+    theme: 'light',
+    accentDefault: '#475569',
+  },
+  {
+    id: 'gold-bullion',
+    name: 'Bullion Reserve Vault',
+    summary: 'Sovereign obsidian vault aesthetic framed in warm 24k gold rules and bullion metrics.',
+    theme: 'dark',
+    accentDefault: '#eab308',
+  },
+  {
+    id: 'tokyo-neon-grid',
+    name: 'Tokyo Neon Grid',
+    summary: 'Late-night Tokyo FX terminal with midnight indigo canvas and magenta-violet accents.',
+    theme: 'dark',
+    accentDefault: '#ec4899',
+  },
+  {
+    id: 'parchment-times',
+    name: 'Parchment Financial Times',
+    summary: 'Classic salmon-parchment financial press layout inspired by City of London editions.',
+    theme: 'light',
+    accentDefault: '#92400e',
+  },
+  {
+    id: 'frost-glass-dark',
+    name: 'Smoked Frosted Glass',
+    summary: 'Translucent smoked-obsidian glass deck with luminous cobalt borders and subtle blur.',
+    theme: 'dark',
+    accentDefault: '#60a5fa',
+  },
 ];
 
 export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
@@ -809,6 +879,58 @@ export function getAssetHistorySeries(
   };
 }
 
+/**
+ * Build a smooth Catmull-Rom cubic Bezier SVG path (`M ... C ...`) through a series of 2D coordinates.
+ * Clamps control point Y values within the vertical data envelope so curves stay silky-smooth without overshoot.
+ */
+export function buildSmoothSvgSplinePath(
+  coords: Array<{ x: number; y: number }>,
+  tension = 0.24,
+  minY?: number,
+  maxY?: number
+): string {
+  if (!coords.length) return '';
+  if (coords.length === 1) return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+  if (coords.length === 2) {
+    return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)} L ${coords[1].x.toFixed(1)} ${coords[1].y.toFixed(1)}`;
+  }
+  const clampY = (y: number) => {
+    let out = y;
+    if (typeof minY === 'number') out = Math.max(minY, out);
+    if (typeof maxY === 'number') out = Math.min(maxY, out);
+    return out;
+  };
+  let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[i - 1] || coords[i];
+    const p1 = coords[i];
+    const p2 = coords[i + 1];
+    const p3 = coords[i + 2] || p2;
+
+    const cp1x = p1.x + (p2.x - p0.x) * tension;
+    const cp1y = clampY(p1.y + (p2.y - p0.y) * tension);
+    const cp2x = p2.x - (p3.x - p1.x) * tension;
+    const cp2y = clampY(p2.y - (p3.y - p1.y) * tension);
+
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+export function buildSmoothSvgAreaPath(
+  coords: Array<{ x: number; y: number }>,
+  baselineY: number,
+  tension = 0.24,
+  minY?: number,
+  maxY?: number
+): string {
+  if (!coords.length) return '';
+  const spline = buildSmoothSvgSplinePath(coords, tension, minY, maxY);
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  return `${spline} L ${last.x.toFixed(1)} ${baselineY.toFixed(1)} L ${first.x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
+}
+
 export function renderAssetHistoryChartSvg(
   asset: AssetTickerItem,
   period: AssetHistoryPeriod,
@@ -841,11 +963,8 @@ export function renderAssetHistoryChartSvg(
     return { x, y, v };
   });
 
-  const linePoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
-  const areaPath =
-    `M ${coords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} ` +
-    coords.map((c) => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ') +
-    ` L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+  const smoothLinePath = buildSmoothSvgSplinePath(coords, 0.24, padT, padT + plotH);
+  const areaPath = buildSmoothSvgAreaPath(coords, padT + plotH, 0.24, padT, padT + plotH);
 
   const gridLines = [0, 0.5, 1]
     .map((ratio) => {
@@ -875,7 +994,7 @@ export function renderAssetHistoryChartSvg(
     </defs>
     ${gridLines}
     <path d="${areaPath}" fill="url(#${gradId})"/>
-    <polyline fill="none" stroke="${lineStroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${linePoints}"/>
+    <path d="${smoothLinePath}" fill="none" stroke="${lineStroke}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="4" fill="${lineStroke}" stroke="${isDark ? '#0f172a' : '#ffffff'}" stroke-width="2"/>
     ${xLabels}
   </svg>`;
@@ -900,6 +1019,8 @@ export function createDefaultAssetTickerConfig(): AssetTickerConfig {
     showHistoricalChart: true,
     defaultPeriod: '1M',
     selectedChartAssetId: 'ast-btc',
+    displayMode: 'multiple',
+    singleAssetId: 'ast-btc',
     enableLiveRefresh: true,
     refreshIntervalSec: 30,
     speedSec: 34,
@@ -950,8 +1071,18 @@ export function normalizeAssetTickerConfig(raw?: Partial<AssetTickerConfig>): As
     ? (r.defaultPeriod as AssetHistoryPeriod)
     : '1M';
 
+  const displayMode: 'single' | 'multiple' = r.displayMode === 'single' ? 'single' : 'multiple';
+  const singleAssetId =
+    typeof r.singleAssetId === 'string' && assets.some((a) => a.id === r.singleAssetId)
+      ? r.singleAssetId
+      : typeof r.selectedChartAssetId === 'string' && assets.some((a) => a.id === r.selectedChartAssetId)
+      ? r.selectedChartAssetId
+      : assets[0]?.id || '';
+
   const selectedChartAssetId =
-    typeof r.selectedChartAssetId === 'string' && assets.some((a) => a.id === r.selectedChartAssetId)
+    displayMode === 'single'
+      ? singleAssetId
+      : typeof r.selectedChartAssetId === 'string' && assets.some((a) => a.id === r.selectedChartAssetId)
       ? r.selectedChartAssetId
       : assets[0]?.id || '';
 
@@ -969,12 +1100,26 @@ export function normalizeAssetTickerConfig(raw?: Partial<AssetTickerConfig>): As
     showHistoricalChart: r.showHistoricalChart !== false,
     defaultPeriod,
     selectedChartAssetId,
+    displayMode,
+    singleAssetId,
     enableLiveRefresh: r.enableLiveRefresh !== false,
     refreshIntervalSec: Math.max(10, Math.min(300, Math.round(Number(r.refreshIntervalSec) || 30))),
     speedSec: Math.max(12, Math.min(90, Math.round(Number(r.speedSec) || 34))),
     compactMode: Boolean(r.compactMode),
     assets,
   };
+}
+
+export function resolveDisplayedAssets(cfg: AssetTickerConfig): AssetTickerItem[] {
+  if (cfg.displayMode === 'single') {
+    const picked =
+      cfg.assets.find((a) => a.id === cfg.singleAssetId) ||
+      cfg.assets.find((a) => a.id === cfg.selectedChartAssetId) ||
+      cfg.assets[0];
+    return picked ? [picked] : [];
+  }
+  const byCat = cfg.assets.filter((a) => cfg.showCategories.includes(a.category));
+  return byCat.length > 0 ? byCat : cfg.assets.slice(0, 1);
 }
 
 export function formatAssetPriceUsd(price: number): string {
@@ -1061,13 +1206,11 @@ export function renderSparklineSvg(points: number[] | undefined, strokeColor: st
   const span = max - min || 1;
   const w = 68;
   const h = 22;
-  const coords = pts
-    .map((p, i) => {
-      const x = (i / (pts.length - 1)) * w;
-      const y = h - 2 - ((p - min) / span) * (h - 4);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
+  const coords = pts.map((p, i) => ({
+    x: (i / (pts.length - 1)) * w,
+    y: h - 2 - ((p - min) / span) * (h - 4),
+  }));
+  const smoothPath = buildSmoothSvgSplinePath(coords, 0.24, 1.5, h - 1.5);
   const safeStroke = sanitizeCssColor(strokeColor, '#10b981');
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true" style="display:block;overflow:visible"><polyline fill="none" stroke="${safeStroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${coords}" /></svg>`;
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true" style="display:block;overflow:visible"><path fill="none" stroke="${safeStroke}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="${smoothPath}" /></svg>`;
 }

@@ -423,7 +423,9 @@ export class VerselioClient {
     return this.request<CmsStateBundle>('/api/cms/state');
   }
 
-  public createPost(post: Partial<PostEntry>): Promise<{ post: PostEntry; state: CmsStateBundle }> {
+  public createPost(
+    post: Partial<PostEntry> & { revisionNote?: string }
+  ): Promise<{ post: PostEntry; state: CmsStateBundle }> {
     return this.request('/api/posts', { method: 'POST', body: JSON.stringify(post) });
   }
 
@@ -460,14 +462,29 @@ export class VerselioClient {
     });
   }
 
-  public createPage(page: Partial<PageEntry>): Promise<{ page: PageEntry; state: CmsStateBundle }> {
+  public createPage(
+    page: Partial<PageEntry> & { revisionNote?: string }
+  ): Promise<{ page: PageEntry; state: CmsStateBundle }> {
     return this.request('/api/pages', { method: 'POST', body: JSON.stringify(page) });
   }
 
-  public updatePage(id: string, patch: Partial<PageEntry>): Promise<{ page: PageEntry; state: CmsStateBundle }> {
+  public updatePage(
+    id: string,
+    patch: Partial<PageEntry> & { revisionNote?: string }
+  ): Promise<{ page: PageEntry; state: CmsStateBundle }> {
     return this.request(`/api/pages/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(patch),
+    });
+  }
+
+  public updatePageRevisions(
+    id: string,
+    revisions: PageEntry['revisions']
+  ): Promise<{ state: CmsStateBundle }> {
+    return this.request(`/api/pages/${encodeURIComponent(id)}/revisions`, {
+      method: 'PUT',
+      body: JSON.stringify({ revisions }),
     });
   }
 
@@ -577,7 +594,23 @@ export class VerselioClient {
     return this.request('/api/export/preview-artifacts');
   }
 
-  public buildStaticSite(): Promise<{ builtFiles: string[]; previewUrl: string; builtAt: string }> {
+  public buildStaticSite(): Promise<{
+    builtFiles: string[];
+    previewUrl: string;
+    builtAt: string;
+    vaultVersion?: number;
+    summary?: {
+      builtAt: string;
+      fileCount: number;
+      publishedPostsCount: number;
+      publishedPagesCount: number;
+      enabledPluginIds: string[];
+      usedBlockTypes: string[];
+      nestedBlocksCount: number;
+      cssBytes: number;
+      jsBytes: number;
+    };
+  }> {
     return this.request('/api/export/build-static', { method: 'POST' });
   }
 

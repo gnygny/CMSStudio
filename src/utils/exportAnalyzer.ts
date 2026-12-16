@@ -361,7 +361,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     },
     {
       id: 'mod-poll-block',
-      label: 'Unique-IP Poll Engine (10 Designs)',
+      label: 'Unique-IP Poll Engine (20 Designs)',
       kind: 'block',
       included: hasPollBlock,
       reason: hasPollBlock ? 'Used in published content' : 'Not used in published entries — omitted',
@@ -370,7 +370,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     },
     {
       id: 'mod-stock-ticker',
-      label: 'Customizable Stock Ticker (10 Themes)',
+      label: 'Customizable Stock Ticker (20 Themes)',
       kind: 'block',
       included: hasStockTicker,
       reason: hasStockTicker ? 'Used in published content' : 'Not used in published entries — omitted',
@@ -509,3 +509,270 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     estimatedSavingsPct,
   };
 }
+
+export interface DeepExportSectionReport {
+  id: string;
+  title: string;
+  summary: string;
+  itemCount: number;
+  details: string[];
+  status: 'ready' | 'attention';
+}
+
+export interface DeepExportPluginReport {
+  id: string;
+  name: string;
+  version: string;
+  category: string;
+  enabled: boolean;
+  published: boolean;
+  usageDetail: string;
+}
+
+export interface DeepExportAudit {
+  manifest: ExportFeatureManifest;
+  publishedPostsCount: number;
+  draftPostsCount: number;
+  publishedPagesCount: number;
+  draftPagesCount: number;
+  totalBlocksCount: number;
+  nestedBlocksCount: number;
+  blockTypeCounts: Record<string, number>;
+  enabledPlugins: DeepExportPluginReport[];
+  sections: DeepExportSectionReport[];
+  preflightNotes: string[];
+  estimatedHtmlFilesCount: number;
+  estimatedActiveBundleBytes: number;
+}
+
+function countBlocksDeep(
+  blocks: ContentBlock[] | undefined,
+  counts: Record<string, number>,
+  totals: { total: number; nested: number },
+  depth = 0
+): void {
+  if (!Array.isArray(blocks)) return;
+  for (const b of blocks) {
+    if (!b || !b.type) continue;
+    totals.total += 1;
+    if (depth > 0) totals.nested += 1;
+    counts[b.type] = (counts[b.type] || 0) + 1;
+    if (b.type === 'layout_grid' && b.data?.layoutGrid?.columns) {
+      for (const col of b.data.layoutGrid.columns) {
+        countBlocksDeep(col.blocks, counts, totals, depth + 1);
+      }
+    }
+    if (b.type === 'resizable_box' && b.data?.resizableBox?.blocks) {
+      countBlocksDeep(b.data.resizableBox.blocks, counts, totals, depth + 1);
+    }
+    if (b.type === 'tabs' && b.data?.tabsBlock?.tabs) {
+      for (const tab of b.data.tabsBlock.tabs) {
+        countBlocksDeep(tab.blocks, counts, totals, depth + 1);
+      }
+    }
+  }
+}
+
+export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
+  const manifest = analyzeExportFeatures(state);
+  const posts = state.posts || [];
+  const pages = state.pages || [];
+  const publishedPosts = posts.filter((p) => p.status === 'published');
+  const draftPosts = posts.filter((p) => p.status !== 'published');
+  const publishedPages = pages.filter((p) => p.status === 'published');
+  const draftPages = pages.filter((p) => p.status !== 'published');
+
+  const blockTypeCounts: Record<string, number> = {};
+  const totals = { total: 0, nested: 0 };
+  for (const entry of [...publishedPosts, ...publishedPages]) {
+    if (entry.editorMode === 'blocks') {
+      countBlocksDeep(entry.blocks, blockTypeCounts, totals, 0);
+    }
+  }
+
+  const pluginUsageMap: Record<string, string> = {
+    'plg-static-search': 'Publishes search.html & compressed search-index.json',
+    'plg-plyr-engine':
+      blockTypeCounts.media > 0
+        ? `Used by ${blockTypeCounts.media} Plyr audio/video block(s)`
+        : 'Enabled — ready for HTML5 audio/video playback',
+    'plg-core-lightbox':
+      manifest.hasGalleryLightbox
+        ? 'Active on published image & gallery blocks'
+        : 'Enabled — zero-dependency lightbox engine published',
+    'plg-flex-gallery':
+      blockTypeCounts.flex_gallery > 0
+        ? `Used by ${blockTypeCounts.flex_gallery} Flex Gallery block(s)`
+        : 'Enabled — accordion gallery CSS/JS published when referenced',
+    'plg-grid-mosaic':
+      blockTypeCounts.grid_mosaic > 0
+        ? `Used by ${blockTypeCounts.grid_mosaic} Grid Mosaic block(s)`
+        : 'Enabled — responsive mosaic grid ready',
+    'plg-timeline':
+      (blockTypeCounts.timeline || 0) + (blockTypeCounts.visual_timeline || 0) > 0
+        ? `Used by ${(blockTypeCounts.timeline || 0) + (blockTypeCounts.visual_timeline || 0)} Timeline block(s)`
+        : 'Enabled — chronological timeline block ready',
+    'plg-osm-map':
+      blockTypeCounts.map > 0
+        ? `Used by ${blockTypeCounts.map} OpenStreetMap embed(s)`
+        : 'Enabled — zero-key map embed ready',
+    'plg-charts':
+      blockTypeCounts.charts > 0
+        ? `Used by ${blockTypeCounts.charts} Chart / World Map block(s)`
+        : 'Enabled — SVG charts & Natural Earth map ready',
+    'plg-rss-resizer': `Publishes rss.xml (${state.siteSettings?.rssImageWidth || 800}×${state.siteSettings?.rssImageHeight || 450} hero enclosures) & feed.json`,
+    'plg-paypal-paywall':
+      publishedPosts.some((p) => p.paywall?.enabled)
+        ? `Active on ${publishedPosts.filter((p) => p.paywall?.enabled).length} gated post(s)`
+        : 'Enabled — ready for paywalled posts',
+    'plg-gdpr-shield': 'Publishes strict CSP headers, zero cookies, and referrer sanitization',
+    [POPUP_PLUGIN_ID]: 'Published globally into matching HTML5 pages (CSS + JS controller)',
+    [TOP_TO_PAGE_PLUGIN_ID]: 'Published globally as floating scroll-to-top button',
+    [TICKER_PLUGIN_ID]: 'Published globally as scrolling news ticker with auto-hide',
+  };
+
+  const enabledPlugins: DeepExportPluginReport[] = (state.plugins || [])
+    .filter((p) => p.enabled)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      version: p.version,
+      category: p.category,
+      enabled: true,
+      published: true,
+      usageDetail: pluginUsageMap[p.id] || 'Enabled plugin published in static build',
+    }));
+
+  const activeTheme =
+    (state.themes || []).find((t) => t.id === state.cmsSettings?.activeThemeId) || state.themes?.[0];
+  const activeProducts = (state.products || []).filter((p) => p.active);
+  const digitalProducts = activeProducts.filter((p) => p.isDigital);
+  const enabledGateways: string[] = [];
+  if (state.paymentGateways?.stripe?.enabled) enabledGateways.push('Stripe');
+  if (state.paymentGateways?.paypal?.enabled) enabledGateways.push('PayPal');
+  if (state.paymentGateways?.shopify?.enabled) enabledGateways.push('Shopify Checkout');
+  if (state.paymentGateways?.applePay?.enabled) enabledGateways.push('Apple Pay');
+  if (state.paymentGateways?.googlePay?.enabled) enabledGateways.push('Google Pay');
+
+  const homePage = publishedPages.find((p) => p.slug === 'index');
+  const page404 = publishedPages.find((p) => p.is404);
+  const customHeadLines = (state.siteSettings?.customHeadHtml || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean).length;
+
+  const sections: DeepExportSectionReport[] = [
+    {
+      id: 'sec-posts',
+      title: 'Posts & Editorial Articles',
+      summary: `${publishedPosts.length} published · ${draftPosts.length} unpublished`,
+      itemCount: publishedPosts.length,
+      details: [
+        `${publishedPosts.filter((p) => p.editorMode === 'blocks').length} Block Editor · ${publishedPosts.filter((p) => p.editorMode === 'wysiwyg').length} Code · ${publishedPosts.filter((p) => p.editorMode === 'markdown').length} Markdown`,
+        `${publishedPosts.filter((p) => p.heroParallax?.enabled).length} Hero Parallax · ${publishedPosts.filter((p) => p.captcha?.enabled).length} CAPTCHA · ${publishedPosts.filter((p) => p.paywall?.enabled).length} Paywall`,
+      ],
+      status: publishedPosts.length > 0 ? 'ready' : 'attention',
+    },
+    {
+      id: 'sec-pages',
+      title: 'Pages, Navigation & Aliases',
+      summary: `${publishedPages.length} published page(s) · ${(state.aliases || []).length} 301 redirect(s)`,
+      itemCount: publishedPages.length,
+      details: [
+        `Homepage (index): ${homePage ? `"${homePage.title}"` : 'Auto-generated feed'} · 404 Page: ${page404 ? 'Custom' : 'Default'}`,
+        `${(state.menus || []).length} menu(s) · ${(state.categories || []).length} categories · ${(state.tags || []).length} tags`,
+      ],
+      status: 'ready',
+    },
+    {
+      id: 'sec-blocks',
+      title: 'Content Blocks & Nested Layouts',
+      summary: `${totals.total} block(s) across ${Object.keys(blockTypeCounts).length} type(s)`,
+      itemCount: totals.total,
+      details: [
+        totals.nested > 0
+          ? `${totals.nested} nested block(s) inside Rows/Columns, Resizable Boxes & Tabs`
+          : 'All published blocks scanned recursively for minimal CSS/JS emission',
+        Object.keys(blockTypeCounts).length > 0
+          ? `Types: ${Object.entries(blockTypeCounts)
+              .slice(0, 6)
+              .map(([k, n]) => `${k} (${n})`)
+              .join(', ')}${Object.keys(blockTypeCounts).length > 6 ? ` +${Object.keys(blockTypeCounts).length - 6} more` : ''}`
+          : 'No block-editor blocks in published entries yet',
+      ],
+      status: 'ready',
+    },
+    {
+      id: 'sec-theme',
+      title: 'Theme, Typography & Custom Header',
+      summary: `${activeTheme?.name || 'Default Theme'} · ${state.cmsSettings?.minifyStaticHtml ? 'Minified HTML5/CSS/JS' : 'Readable HTML5/CSS/JS'}`,
+      itemCount: (state.themes || []).length,
+      details: [
+        `Post Cards: ${activeTheme?.postCardDesign?.preset || 'editorial'} · Scroll Progress: ${manifest.hasScrollProgressBar ? 'Enabled' : 'Off'}`,
+        customHeadLines > 0
+          ? `Custom <head> HTML: ${customHeadLines} sanitized line(s) injected`
+          : 'Custom <head> HTML: None configured',
+      ],
+      status: 'ready',
+    },
+    {
+      id: 'sec-store',
+      title: 'Store, Checkout & Digital Delivery',
+      summary: `${activeProducts.length} active product(s) · ${enabledGateways.length} gateway(s)`,
+      itemCount: activeProducts.length,
+      details: [
+        `Gateways: ${enabledGateways.length > 0 ? enabledGateways.join(', ') : 'None enabled'}`,
+        `${digitalProducts.length} digital download product(s) · ${(state.coupons || []).filter((c) => c.active).length} active coupon(s) · PDF invoice generator ready`,
+      ],
+      status: 'ready',
+    },
+    {
+      id: 'sec-media',
+      title: 'Media Assets, Syndication & Server Configs',
+      summary: `${(state.media || []).length} library item(s) · ${(state.galleries || []).length} gallery collection(s)`,
+      itemCount: (state.media || []).length,
+      details: [
+        'Generates rss.xml, feed.json, sitemap.xml, robots.txt, and search-index.json',
+        'Universal server configs: .htaccess, nginx.conf, Caddyfile, web.config, _redirects, vercel.json',
+      ],
+      status: 'ready',
+    },
+  ];
+
+  const preflightNotes: string[] = [];
+  if (publishedPosts.length === 0 && publishedPages.length === 0) {
+    preflightNotes.push('No published posts or pages found yet — publish at least one entry so visitors see content.');
+  }
+  if (draftPosts.length > 0) {
+    preflightNotes.push(`${draftPosts.length} post(s) are currently draft or archived and excluded from the public build.`);
+  }
+  if (manifest.hasPollBlock) {
+    preflightNotes.push('Interactive Polls detected — unique-IP voting ledger synced for static + live endpoints.');
+  }
+  if (totals.nested > 0) {
+    preflightNotes.push(`Deep scan detected ${totals.nested} nested block(s) inside layout grids, resizable containers, or tabs — all styles & scripts included.`);
+  }
+
+  const nonIndexPublishedPages = publishedPages.filter((p) => p.slug !== 'index' && !p.is404);
+  const estimatedHtmlFilesCount = 3 + publishedPosts.length + nonIndexPublishedPages.length + (page404 ? 1 : 0);
+  const estimatedActiveBundleBytes = manifest.modules
+    .filter((m) => m.included)
+    .reduce((sum, m) => sum + m.estimatedCssBytes + m.estimatedJsBytes, 0);
+
+  return {
+    manifest,
+    publishedPostsCount: publishedPosts.length,
+    draftPostsCount: draftPosts.length,
+    publishedPagesCount: publishedPages.length,
+    draftPagesCount: draftPages.length,
+    totalBlocksCount: totals.total,
+    nestedBlocksCount: totals.nested,
+    blockTypeCounts,
+    enabledPlugins,
+    sections,
+    preflightNotes,
+    estimatedHtmlFilesCount,
+    estimatedActiveBundleBytes,
+  };
+}
+

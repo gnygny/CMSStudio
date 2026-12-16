@@ -683,7 +683,17 @@ export type AssetTickerDesignId =
   | 'metallic-vault'
   | 'ticker-tape-led'
   | 'bento-market-cards'
-  | 'aurora-quant-deck';
+  | 'aurora-quant-deck'
+  | 'carbon-matte'
+  | 'ivory-ledger'
+  | 'emerald-wealth'
+  | 'cobalt-desk'
+  | 'crimson-floor'
+  | 'nordic-slate'
+  | 'gold-bullion'
+  | 'tokyo-neon-grid'
+  | 'parchment-times'
+  | 'frost-glass-dark';
 
 export type AssetTickerAnimation = 'marquee' | 'pulse-ticks' | 'flip-cards' | 'slide-up' | 'none';
 
@@ -723,6 +733,8 @@ export interface AssetTickerConfig {
   showHistoricalChart?: boolean;
   defaultPeriod?: AssetHistoryPeriod;
   selectedChartAssetId?: string;
+  displayMode?: 'single' | 'multiple';
+  singleAssetId?: string;
   enableLiveRefresh: boolean;
   refreshIntervalSec: number;
   speedSec: number;
@@ -740,7 +752,17 @@ export type StockTickerThemeId =
   | 'obsidian-neon'
   | 'broadsheet-ink'
   | 'cobalt-pulse'
-  | 'warm-monograph';
+  | 'warm-monograph'
+  | 'tokyo-exchange'
+  | 'zurich-private'
+  | 'london-ftse'
+  | 'carbon-stripe'
+  | 'emerald-tape'
+  | 'amber-matrix'
+  | 'frost-minimal'
+  | 'midnight-indigo'
+  | 'copper-desk'
+  | 'rose-quartz';
 
 export type StockTickerAssetClass = 'equity' | 'etf' | 'index' | 'commodity' | 'crypto';
 
@@ -865,7 +887,17 @@ export type PollDesignId =
   | 'warm-monograph'
   | 'cobalt-modern'
   | 'compact-strip'
-  | 'split-visual';
+  | 'split-visual'
+  | 'cyber-slate'
+  | 'linen-journal'
+  | 'forest-botanical'
+  | 'royal-velvet'
+  | 'solar-ember'
+  | 'oceanic-depth'
+  | 'monochrome-swiss'
+  | 'pastel-studio'
+  | 'copper-industrial'
+  | 'arctic-frost';
 
 export type PollBackgroundType = 'none' | 'color' | 'gradient' | 'image';
 
@@ -1689,6 +1721,13 @@ export interface AnimLayer {
   height: number;
   text?: string;
   pathData?: string;
+  pathPoints?: Array<{ x: number; y: number }>;
+  pathClosed?: boolean;
+  pathSmooth?: boolean;
+  isMotionGuideOnly?: boolean;
+  motionPathLayerId?: string;
+  motionPathAutoOrient?: boolean;
+  motionPathReverse?: boolean;
   imageUrl?: string;
   layerOpacity?: number; // 0 - 1 multiplier for transparency
   hidden?: boolean;

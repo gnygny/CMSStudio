@@ -28,6 +28,7 @@ import type {
   AuthorItem,
   Blueprint,
   CategoryItem,
+  CmsStateBundle,
   EpubExportOptions,
   GalleryCollection,
   JsonExportOptions,
@@ -623,18 +624,35 @@ export async function startVerselioServer(
 
     // If product points to a verified local media item, serve it safely with path confinement
     if (product?.digitalFileUrl && product.digitalFileUrl.startsWith('/api/media/')) {
-      const mediaId = product.digitalFileUrl.replace('/api/media/', '').replace(/[^a-zA-Z0-9_-]/g, '');
-      const mediaRec = state.media.find((m) => m.id === mediaId);
-      if (mediaRec) {
-        const mediaRoot = path.resolve(store.dirs.media);
-        const candidate = path.resolve(mediaRoot, path.basename(mediaRec.filename));
-        if (candidate.startsWith(mediaRoot + path.sep) && fs.existsSync(candidate)) {
-          res.setHeader('Content-Type', mediaRec.mimeType || 'application/octet-stream');
-          res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
-          res.setHeader('Cache-Control', 'private, no-store');
-          res.sendFile(candidate);
-          return;
+      const mediaRoot = path.resolve(store.dirs.media);
+      let candidate: string | null = null;
+      let mime = 'application/octet-stream';
+      if (product.digitalFileUrl.startsWith('/api/media/file/')) {
+        const rawFname = decodeURIComponent(product.digitalFileUrl.slice('/api/media/file/'.length));
+        const baseName = path.basename(rawFname);
+        const resolved = path.resolve(mediaRoot, baseName);
+        if (resolved.startsWith(mediaRoot + path.sep) && fs.existsSync(resolved)) {
+          candidate = resolved;
+          const rec = state.media.find((m) => path.basename(m.filename) === baseName);
+          if (rec?.mimeType) mime = rec.mimeType;
         }
+      } else {
+        const mediaId = product.digitalFileUrl.replace('/api/media/', '').replace(/[^a-zA-Z0-9_-]/g, '');
+        const mediaRec = state.media.find((m) => m.id === mediaId);
+        if (mediaRec) {
+          const resolved = path.resolve(mediaRoot, path.basename(mediaRec.filename));
+          if (resolved.startsWith(mediaRoot + path.sep) && fs.existsSync(resolved)) {
+            candidate = resolved;
+            mime = mediaRec.mimeType || mime;
+          }
+        }
+      }
+      if (candidate) {
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.sendFile(candidate);
+        return;
       }
     }
 
@@ -1038,31 +1056,66 @@ export async function startVerselioServer(
     res.json(store.getState());
   });
 
+  const makeRevisionId = () => `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const cloneBlocksSafe = <T,>(blocks: T): T => {
+    try {
+      return JSON.parse(JSON.stringify(blocks));
+    } catch {
+      return blocks;
+    }
+  };
+  const rebuildStaticSiteSafe = async (stateSnapshot: CmsStateBundle, reason: string) => {
+    try {
+      const built = await buildStaticSiteZip(stateSnapshot, store.dirs.publicBuild, store.vaultVersion);
+      return { ok: true as const, summary: built.summary };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[Verselio] Static site rebuild failed (${reason}):`, err);
+      auditLog.recordEvent({
+        category: 'system',
+        severity: 'error',
+        actor: 'exporter',
+        action: 'static_build.failed',
+        detail: `${reason}: ${msg}`,
+      });
+      return { ok: false as const, error: msg };
+    }
+  };
+
   // POSTS CRUD + Revisions + Alias tracking
-  app.post('/api/posts', requireAuth('manage_posts'), (req, res) => {
-    const input = req.body as Partial<PostEntry>;
+  app.post('/api/posts', requireAuth('manage_posts'), async (req, res) => {
+    const input = req.body as Partial<PostEntry> & { revisionNote?: string };
     const now = new Date().toISOString();
     const title = (input.title || '').trim();
     if (!title) {
       res.status(400).json({ error: 'Post title is required' });
       return;
     }
-    const slug = slugify(input.slug || title);
+    const baseSlug = slugify(input.slug || title);
+    const existingPostSlugs = new Set(store.getState().posts.map((p) => p.slug));
+    let slug = baseSlug;
+    let suffix = 2;
+    while (existingPostSlugs.has(slug)) {
+      slug = `${baseSlug}-${suffix++}`;
+    }
+    // Scheduled status is suppressed for Posts — normalize to draft
+    const normalizedStatus = input.status === 'scheduled' ? 'draft' : (input.status || 'draft');
     const id = input.id || `post-${Date.now()}`;
+    const postBlocks = Array.isArray(input.blocks) ? input.blocks : [];
     const post: PostEntry = {
       id,
       type: 'post',
       title,
       slug,
       monthFolder: input.monthFolder || now.slice(0, 7),
-      status: input.status || 'draft',
-      scheduledAt: input.scheduledAt,
+      status: normalizedStatus,
       excerpt: input.excerpt || '',
       editorMode: input.editorMode || 'blocks',
       contentMarkdown: input.contentMarkdown || '',
       contentHtml: input.contentHtml || '',
-      blocks: input.blocks || [],
+      blocks: postBlocks,
       heroImage: input.heroImage || '',
+      heroParallax: input.heroParallax,
       categoryIds: input.categoryIds || [],
       tags: input.tags || [],
       showTagsAtEnd: input.showTagsAtEnd,
@@ -1079,18 +1132,18 @@ export async function startVerselioServer(
       workflow: input.workflow || { preCommitRewriteRule: 'none', revalidateOnPublish: true, notifyWebhookUrl: '' },
       revisions: [
         {
-          id: `rev-${Date.now()}`,
+          id: makeRevisionId(),
           revNumber: 1,
           createdAt: now,
           authorId: input.authorId || 'auth-claire',
-          note: 'Initial save',
+          note: input.revisionNote || 'Initial save',
           title,
           slug,
-          status: input.status || 'draft',
+          status: normalizedStatus,
           editorMode: input.editorMode || 'blocks',
           contentMarkdown: input.contentMarkdown || '',
           contentHtml: input.contentHtml || '',
-          blocks: input.blocks || [],
+          blocks: cloneBlocksSafe(postBlocks),
         },
       ],
       revisionCounter: 1,
@@ -1106,11 +1159,11 @@ export async function startVerselioServer(
       });
       store.syncPollBlocksIntoLedger(s, post.blocks);
     }, true);
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
-    res.json({ post, state: nextState });
+    const buildInfo = await rebuildStaticSiteSafe(nextState, `post.create:${post.slug}`);
+    res.json({ post, state: nextState, buildInfo });
   });
 
-  app.put('/api/posts/reorder', requireAuth('manage_posts'), (req, res) => {
+  app.put('/api/posts/reorder', requireAuth('manage_posts'), async (req, res) => {
     const { orderList } = req.body as { orderList: Array<{ id: string; order: number }> };
     if (!Array.isArray(orderList)) {
       res.status(400).json({ error: 'orderList array is required' });
@@ -1127,11 +1180,11 @@ export async function startVerselioServer(
         post.order = idx;
       });
     });
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
-    res.json({ state: nextState });
+    const buildInfo = await rebuildStaticSiteSafe(nextState, 'post.reorder');
+    res.json({ state: nextState, buildInfo });
   });
 
-  app.put('/api/posts/:id', requireAuth('manage_posts'), (req, res) => {
+  app.put('/api/posts/:id', requireAuth('manage_posts'), async (req, res) => {
     const id = req.params.id;
     const patch = req.body as Partial<PostEntry> & { revisionNote?: string };
     const now = new Date().toISOString();
@@ -1141,7 +1194,13 @@ export async function startVerselioServer(
       const idx = s.posts.findIndex((p) => p.id === id);
       if (idx === -1) return;
       const prev = s.posts[idx];
-      const nextSlug = slugify(patch.slug || patch.title || prev.slug);
+      const baseSlug = slugify(patch.slug || patch.title || prev.slug);
+      const otherSlugs = new Set(s.posts.filter((p) => p.id !== id).map((p) => p.slug));
+      let nextSlug = baseSlug;
+      let suffix = 2;
+      while (otherSlugs.has(nextSlug)) {
+        nextSlug = `${baseSlug}-${suffix++}`;
+      }
 
       // Record URL alias automatically if slug changed
       if (nextSlug !== prev.slug) {
@@ -1159,28 +1218,41 @@ export async function startVerselioServer(
         }
       }
 
-      const nextRevNum = (prev.revisionCounter || prev.revisions.length) + 1;
+      // Scheduled status is suppressed for Posts — normalize to draft
+      const rawStatus = patch.status ?? prev.status;
+      const normalizedStatus = rawStatus === 'scheduled' ? 'draft' : rawStatus;
+
+      const nextRevNum = Math.max(prev.revisionCounter || 0, prev.revisions.length) + 1;
+      const nextBlocks = patch.blocks ?? prev.blocks;
       const newRevision = {
-        id: `rev-${Date.now()}`,
+        id: makeRevisionId(),
         revNumber: nextRevNum,
         createdAt: now,
         authorId: patch.authorId || prev.authorId,
         note: patch.revisionNote || `Revision #${nextRevNum}`,
         title: patch.title ?? prev.title,
         slug: nextSlug,
-        status: patch.status ?? prev.status,
+        status: normalizedStatus,
         editorMode: patch.editorMode ?? prev.editorMode,
         contentMarkdown: patch.contentMarkdown ?? prev.contentMarkdown,
         contentHtml: patch.contentHtml ?? prev.contentHtml,
-        blocks: patch.blocks ?? prev.blocks,
+        blocks: cloneBlocksSafe(nextBlocks),
       };
 
-      const { revisionNote: _ignore, ...cleanPatch } = patch;
+      const {
+        revisionNote: _ignoreNote,
+        revisions: _ignoreRevs,
+        revisionCounter: _ignoreCounter,
+        scheduledAt: _ignoreSched,
+        ...cleanPatch
+      } = patch;
       updatedPost = {
         ...prev,
         ...cleanPatch,
+        status: normalizedStatus,
+        scheduledAt: undefined,
         slug: nextSlug,
-        revisions: [newRevision, ...(patch.revisions ?? prev.revisions)],
+        revisions: [newRevision, ...prev.revisions],
         revisionCounter: nextRevNum,
         updatedAt: now,
       };
@@ -1192,17 +1264,17 @@ export async function startVerselioServer(
       res.status(404).json({ error: 'Post not found' });
       return;
     }
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
-    res.json({ post: updatedPost, state: nextState });
+    const buildInfo = await rebuildStaticSiteSafe(nextState, `post.update:${(updatedPost as PostEntry).slug}`);
+    res.json({ post: updatedPost, state: nextState, buildInfo });
   });
 
-  app.delete('/api/posts/:id', requireAuth('manage_posts'), (req, res) => {
+  app.delete('/api/posts/:id', requireAuth('manage_posts'), async (req, res) => {
     const id = req.params.id;
     const nextState = store.updateState((s) => {
       s.posts = s.posts.filter((p) => p.id !== id);
     }, true);
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
-    res.json({ state: nextState });
+    const buildInfo = await rebuildStaticSiteSafe(nextState, `post.delete:${id}`);
+    res.json({ state: nextState, buildInfo });
   });
 
   // Public & Preview Post Card Unique Star Vote (1 unique vote per user, updatable)
@@ -1301,16 +1373,22 @@ export async function startVerselioServer(
     res.json({ state: nextState });
   });
 
-  // PAGES CRUD + Tree Reorder + Alias tracking
-  app.post('/api/pages', requireAuth('manage_pages'), (req, res) => {
-    const input = req.body as Partial<PageEntry>;
+  // PAGES CRUD + Tree Reorder + Alias tracking + Revisions
+  app.post('/api/pages', requireAuth('manage_pages'), async (req, res) => {
+    const input = req.body as Partial<PageEntry> & { revisionNote?: string };
     const now = new Date().toISOString();
     const title = (input.title || '').trim();
     if (!title) {
       res.status(400).json({ error: 'Page title is required' });
       return;
     }
-    const slug = slugify(input.slug || title);
+    const baseSlug = input.is404 ? '404' : slugify(input.slug || title);
+    const existingPageSlugs = new Set(store.getState().pages.map((p) => p.slug));
+    let slug = baseSlug;
+    let suffix = 2;
+    while (!input.is404 && existingPageSlugs.has(slug)) {
+      slug = `${baseSlug}-${suffix++}`;
+    }
     const page: PageEntry = {
       id: input.id || `page-${Date.now()}`,
       type: 'page',
@@ -1325,6 +1403,7 @@ export async function startVerselioServer(
       contentHtml: input.contentHtml || '',
       blocks: input.blocks || [],
       heroImage: input.heroImage || '',
+      heroParallax: input.heroParallax,
       categoryIds: input.categoryIds || [],
       tags: input.tags || [],
       showTagsAtEnd: input.showTagsAtEnd,
@@ -1334,7 +1413,22 @@ export async function startVerselioServer(
       customFields: input.customFields || {},
       seo: input.seo || { metaTitle: title, metaDescription: '', canonicalUrl: '', noIndex: false, ogImage: '', focusKeyword: '' },
       workflow: input.workflow || { preCommitRewriteRule: 'none', revalidateOnPublish: true, notifyWebhookUrl: '' },
-      revisions: [],
+      revisions: [
+        {
+          id: makeRevisionId(),
+          revNumber: 1,
+          createdAt: now,
+          authorId: input.authorId || store.getState().authors[0]?.id || 'auth-claire',
+          note: input.revisionNote || 'Initial save',
+          title,
+          slug,
+          status: input.status || 'published',
+          editorMode: input.editorMode || 'blocks',
+          contentMarkdown: input.contentMarkdown || '',
+          contentHtml: input.contentHtml || '',
+          blocks: cloneBlocksSafe(input.blocks || []),
+        },
+      ],
       revisionCounter: 1,
       parentId: input.parentId ?? null,
       order: input.order ?? store.getState().pages.length,
@@ -1349,11 +1443,11 @@ export async function startVerselioServer(
       s.pages.push(page);
       store.syncPollBlocksIntoLedger(s, page.blocks);
     }, true);
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
-    res.json({ page, state: nextState });
+    const buildInfo = await rebuildStaticSiteSafe(nextState, `page.create:${page.slug}`);
+    res.json({ page, state: nextState, buildInfo });
   });
 
-  app.put('/api/pages/reorder', requireAuth('manage_pages'), (req, res) => {
+  app.put('/api/pages/reorder', requireAuth('manage_pages'), async (req, res) => {
     const { orderList } = req.body as { orderList: Array<{ id: string; parentId: string | null; order: number }> };
     const nextState = store.updateState((s) => {
       for (const item of orderList || []) {
@@ -1365,13 +1459,25 @@ export async function startVerselioServer(
       }
       s.pages.sort((a, b) => a.order - b.order);
     });
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    const buildInfo = await rebuildStaticSiteSafe(nextState, 'page.reorder');
+    res.json({ state: nextState, buildInfo });
+  });
+
+  app.put('/api/pages/:id/revisions', requireAuth('manage_pages'), (req, res) => {
+    const id = req.params.id;
+    const { revisions } = req.body as { revisions: PageEntry['revisions'] };
+    const nextState = store.updateState((s) => {
+      const page = s.pages.find((p) => p.id === id);
+      if (page && Array.isArray(revisions)) {
+        page.revisions = revisions;
+      }
+    });
     res.json({ state: nextState });
   });
 
-  app.put('/api/pages/:id', requireAuth('manage_pages'), (req, res) => {
+  app.put('/api/pages/:id', requireAuth('manage_pages'), async (req, res) => {
     const id = req.params.id;
-    const patch = req.body as Partial<PageEntry>;
+    const patch = req.body as Partial<PageEntry> & { revisionNote?: string };
     const now = new Date().toISOString();
 
     let updated: PageEntry | null = null;
@@ -1379,7 +1485,15 @@ export async function startVerselioServer(
       const idx = s.pages.findIndex((p) => p.id === id);
       if (idx === -1) return;
       const prev = s.pages[idx];
-      const nextSlug = prev.is404 ? '404' : slugify(patch.slug || patch.title || prev.slug);
+      let nextSlug = prev.is404 ? '404' : slugify(patch.slug || patch.title || prev.slug);
+      if (!prev.is404) {
+        const otherSlugs = new Set(s.pages.filter((p) => p.id !== id).map((p) => p.slug));
+        const base = nextSlug;
+        let suffix = 2;
+        while (otherSlugs.has(nextSlug)) {
+          nextSlug = `${base}-${suffix++}`;
+        }
+      }
 
       if (nextSlug !== prev.slug && !prev.is404) {
         const fromPath = `/${prev.slug}`;
@@ -1396,26 +1510,28 @@ export async function startVerselioServer(
         }
       }
 
-      const nextRevNum = (prev.revisionCounter || 0) + 1;
+      const nextRevNum = Math.max(prev.revisionCounter || 0, prev.revisions.length) + 1;
+      const nextBlocks = patch.blocks ?? prev.blocks;
+      const { revisionNote: _ignoreNote, revisions: _ignoreRevs, revisionCounter: _ignoreCounter, ...cleanPatch } = patch;
       updated = {
         ...prev,
-        ...patch,
+        ...cleanPatch,
         slug: nextSlug,
         revisionCounter: nextRevNum,
         revisions: [
           {
-            id: `rev-${Date.now()}`,
+            id: makeRevisionId(),
             revNumber: nextRevNum,
             createdAt: now,
             authorId: patch.authorId || prev.authorId,
-            note: `Page revision #${nextRevNum}`,
+            note: patch.revisionNote || `Page revision #${nextRevNum}`,
             title: patch.title ?? prev.title,
             slug: nextSlug,
             status: patch.status ?? prev.status,
             editorMode: patch.editorMode ?? prev.editorMode,
             contentMarkdown: patch.contentMarkdown ?? prev.contentMarkdown,
             contentHtml: patch.contentHtml ?? prev.contentHtml,
-            blocks: patch.blocks ?? prev.blocks,
+            blocks: cloneBlocksSafe(nextBlocks),
           },
           ...prev.revisions,
         ],
@@ -1429,17 +1545,17 @@ export async function startVerselioServer(
       res.status(404).json({ error: 'Page not found' });
       return;
     }
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
-    res.json({ page: updated, state: nextState });
+    const buildInfo = await rebuildStaticSiteSafe(nextState, `page.update:${(updated as PageEntry).slug}`);
+    res.json({ page: updated, state: nextState, buildInfo });
   });
 
-  app.delete('/api/pages/:id', requireAuth('manage_pages'), (req, res) => {
+  app.delete('/api/pages/:id', requireAuth('manage_pages'), async (req, res) => {
     const id = req.params.id;
     const nextState = store.updateState((s) => {
       s.pages = s.pages.filter((p) => p.id !== id || p.is404);
     }, true);
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
-    res.json({ state: nextState });
+    const buildInfo = await rebuildStaticSiteSafe(nextState, `page.delete:${id}`);
+    res.json({ state: nextState, buildInfo });
   });
 
   // MEDIA Upload + Bulk Edit + Delete
@@ -1624,7 +1740,7 @@ export async function startVerselioServer(
       'cmsSettings',
     ]);
     if (previewAffectingCollections.has(collection)) {
-      await buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+      await rebuildStaticSiteSafe(nextState, `collection.update:${collection}`);
     }
 
     res.json({ state: nextState });
@@ -1642,10 +1758,10 @@ export async function startVerselioServer(
     res.json({ backup: record, state: store.getState() });
   });
 
-  app.post('/api/backups/:id/restore', requireAuth('manage_backups'), (req, res) => {
+  app.post('/api/backups/:id/restore', requireAuth('manage_backups'), async (req, res) => {
     try {
       const state = store.restoreBackup(req.params.id);
-      void buildStaticSiteZip(state, store.dirs.publicBuild).catch(() => {});
+      await rebuildStaticSiteSafe(state, `backup.restore:${req.params.id}`);
       res.json({ state });
     } catch (err) {
       res.status(404).json({ error: (err as Error).message });
@@ -1725,11 +1841,13 @@ export async function startVerselioServer(
 
   app.post('/api/export/build-static', requireAuth(), async (_req, res) => {
     const state = store.getState();
-    const { files } = await buildStaticSiteZip(state, store.dirs.publicBuild);
+    const { files, summary } = await buildStaticSiteZip(state, store.dirs.publicBuild, store.vaultVersion);
     res.json({
       builtFiles: Object.keys(files),
       previewUrl: '/site-preview/index.html',
-      builtAt: new Date().toISOString(),
+      builtAt: summary.builtAt,
+      vaultVersion: summary.vaultVersion,
+      summary,
     });
   });
 
@@ -1759,7 +1877,7 @@ export async function startVerselioServer(
     const slugSite = slugify(state.siteSettings.siteName);
 
     if (format === 'zip') {
-      const { zipBuffer } = await buildStaticSiteZip(state, store.dirs.publicBuild);
+      const { zipBuffer } = await buildStaticSiteZip(state, store.dirs.publicBuild, store.vaultVersion);
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-static-site.zip"`);
       res.send(zipBuffer);
@@ -1873,11 +1991,13 @@ export async function startVerselioServer(
     res.json(saved);
   });
 
-  // Serve pre-built static HTML5 site preview directly from public-build/ (always fresh, no-store)
+  // Serve pre-built static HTML5 site preview directly from public-build/ (always synced with latest vaultVersion)
   app.use(
     '/site-preview',
     async (_req, res, next) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
       res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -1885,34 +2005,33 @@ export async function startVerselioServer(
         'Content-Security-Policy',
         "default-src 'self' https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-src 'self' https:;"
       );
+      const metaPath = path.join(store.dirs.publicBuild, '.verselio-build-meta.json');
+      let metaVersion: number | null = null;
+      if (fs.existsSync(metaPath)) {
+        try {
+          const parsedMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { vaultVersion?: number };
+          metaVersion = typeof parsedMeta.vaultVersion === 'number' ? parsedMeta.vaultVersion : null;
+        } catch {
+          metaVersion = null;
+        }
+      }
+      const vaultChangedSinceBuild = metaVersion !== store.vaultVersion;
       const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
       const storePath = path.join(store.dirs.publicBuild, 'store.html');
       const indexPath = path.join(store.dirs.publicBuild, 'index.html');
-      const styleContent = fs.existsSync(stylePath) ? fs.readFileSync(stylePath, 'utf8') : '';
-      const styleOutdated =
-        !styleContent ||
-        !styleContent.includes('vsl-tree-shaken:v5') ||
-        !styleContent.includes(':root[data-theme="dark"]');
-      const storeOutdated =
-        !fs.existsSync(storePath) ||
-        !fs.readFileSync(storePath, 'utf8').includes('vsl-store-bootstrap');
-      const indexOutdated =
-        !fs.existsSync(indexPath) ||
-        !fs.readFileSync(indexPath, 'utf8').includes('data-vsl-site-theme-toggle');
       const fxPath = path.join(store.dirs.publicBuild, 'assets', 'site-fx.js');
-      const fxContent = fs.existsSync(fxPath) ? fs.readFileSync(fxPath, 'utf8') : '';
-      const fxOutdated = !fxContent || !fxContent.includes('vsl-tree-shaken:v5');
       const needsBuild =
+        vaultChangedSinceBuild ||
+        !fs.existsSync(stylePath) ||
+        !fs.existsSync(storePath) ||
+        !fs.existsSync(indexPath) ||
+        !fs.existsSync(fxPath) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'feed.json')) ||
-        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'theme-init.js')) ||
-        fxOutdated ||
-        styleOutdated ||
-        storeOutdated ||
-        indexOutdated;
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'theme-init.js'));
       if (needsBuild) {
-        await buildStaticSiteZip(store.getState(), store.dirs.publicBuild);
+        await rebuildStaticSiteSafe(store.getState(), 'site-preview.auto-sync');
       }
       next();
     },

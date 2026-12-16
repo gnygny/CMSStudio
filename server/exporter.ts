@@ -53,7 +53,7 @@ import {
   TOP_TO_PAGE_PLUGIN_ID,
 } from '../src/utils/sitePlugins';
 import { sanitizeCustomHeadHtml } from '../src/utils/advancedBlocks';
-import { analyzeExportFeatures } from '../src/utils/exportAnalyzer';
+import { analyzeDeepVaultExport, analyzeExportFeatures } from '../src/utils/exportAnalyzer';
 import {
   buildClientPdfInvoiceHelperJs,
   buildModernBlocksRuntimeJs,
@@ -947,7 +947,7 @@ ${buildSitePluginsCss(state.plugins)}
 ${buildModernBlocksStaticCss(manifest)}
 @media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-mp-shell.is-wide .vsl-mp-layout{grid-template-columns:1fr}.vsl-mp-shell.is-wide .vsl-mp-queue{border-left:0;padding-left:0;margin-top:14px;padding-top:14px;border-top:1px solid var(--mp-border)}.vsl-mp-glass{padding:16px 16px 34px}.vsl-mp-vol-slider{width:54px}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
-  return `/*vsl-tree-shaken:v5*/\n${optimizeCss(rawCss)}`;
+  return `/*vsl-tree-shaken:v6*/\n${optimizeCss(rawCss)}`;
 }
 
 function buildStaticRuntimeScript(state: CmsStateBundle): string {
@@ -957,7 +957,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
 
   const runtimeJs = `(function(){
-  /*vsl-tree-shaken:v5*/
+  /*vsl-tree-shaken:v6*/
   var vslSiteName = ${JSON.stringify(state.siteSettings.siteName || 'Verselio Store')};
   var cfg = ${JSON.stringify(scroll)};
   var depth = document.documentElement.getAttribute('data-depth') || '';
@@ -3102,7 +3102,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   });` : ''}
   ${buildModernBlocksRuntimeJs(manifest)}
 })();`;
-  return `/*vsl-tree-shaken:v5*/\n${optimizeJs(runtimeJs)}`;
+  return `/*vsl-tree-shaken:v6*/\n${optimizeJs(runtimeJs)}`;
 }
 
 interface PageRenderContext {
@@ -3275,11 +3275,34 @@ function buildHtmlDocument(
   const modes = resolveThemeColorModes(theme);
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
   const headerMenu = state.menus.find((m) => m.position === 'header') || state.menus[0];
-  const navLinks = (headerMenu?.items || [])
-    .map((item) => {
-      const target = item.target === '/index' ? `${depthPrefix}index.html` : item.target === '/store' ? `${depthPrefix}store.html` : `${depthPrefix}${item.target.replace(/^\//, '')}.html`;
-      return `<a href="${escapeHtml(target)}">${escapeHtml(item.label)}</a>`;
-    })
+  const seenNavHrefs = new Set<string>();
+  const navItems: Array<{ label: string; href: string }> = [];
+  for (const item of headerMenu?.items || []) {
+    const cleanTarget = item.target.replace(/^\//, '');
+    const relHref =
+      item.target === '/index' || cleanTarget === 'index'
+        ? 'index.html'
+        : item.target === '/store' || cleanTarget === 'store'
+          ? 'store.html'
+          : `${cleanTarget}.html`;
+    if (!seenNavHrefs.has(relHref)) {
+      seenNavHrefs.add(relHref);
+      navItems.push({ label: item.label, href: `${depthPrefix}${relHref}` });
+    }
+  }
+  // Automatically surface newly created published pages in site navigation
+  const extraPublishedPages = [...state.pages]
+    .filter((p) => p.status === 'published' && !p.is404 && p.slug !== 'index')
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  for (const page of extraPublishedPages) {
+    const relHref = `${safeExportSlug(page.slug, page.id)}.html`;
+    if (!seenNavHrefs.has(relHref)) {
+      seenNavHrefs.add(relHref);
+      navItems.push({ label: page.title, href: `${depthPrefix}${relHref}` });
+    }
+  }
+  const navLinks = navItems
+    .map((item) => `<a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a>`)
     .join('');
 
   const footerCols = state.globals.footerColumns
@@ -3392,17 +3415,33 @@ function buildHtmlDocument(
   return state.cmsSettings.minifyStaticHtml ? optimizeHtml(html) : html;
 }
 
+export interface StaticBuildSummary {
+  builtAt: string;
+  vaultVersion: number;
+  fileCount: number;
+  publishedPostsCount: number;
+  publishedPagesCount: number;
+  enabledPluginIds: string[];
+  usedBlockTypes: string[];
+  nestedBlocksCount: number;
+  cssBytes: number;
+  jsBytes: number;
+}
+
 export interface StaticBuildArtifacts {
   files: Record<string, string>;
   zipBuffer: Buffer;
+  summary: StaticBuildSummary;
 }
 
 export async function buildStaticSiteZip(
   state: CmsStateBundle,
-  publicBuildDir?: string
+  publicBuildDir?: string,
+  vaultVersion = Date.now()
 ): Promise<StaticBuildArtifacts> {
   const zip = new JSZip();
   const files: Record<string, string> = {};
+  const deepAudit = analyzeDeepVaultExport(state);
 
   const addText = (relPath: string, content: string) => {
     files[relPath] = content;
@@ -3773,13 +3812,44 @@ export async function buildStaticSiteZip(
     return `<footer class="vsl-entry-tags" aria-label="${entry.type === 'post' ? 'Post tags' : 'Page tags'}"><span class="vsl-entry-tags-label">Tags</span><div class="vsl-entry-tags-list">${chips}</div></footer>`;
   };
 
+  const renderEntryHeroImgHtml = (entry: PostEntry | PageEntry, prefix: string): string => {
+    if (!entry.heroImage) return '';
+    const src = escapeHtml(mapAssetUrl(entry.heroImage, prefix));
+    const alt = escapeHtml(entry.title);
+    if (entry.heroParallax?.enabled) {
+      const hp = normalizeHeroParallax(entry.heroParallax);
+      return `<div class="vsl-hero-parallax-stage"><img src="${src}" alt="${alt}" fetchpriority="high" decoding="async" data-vsl-parallax="true" data-parallax-intensity="${hp.intensity}" data-parallax-dir="${escapeHtml(hp.direction)}" data-parallax-scale="${hp.scale}" style="transform:scale(${hp.scale})" /></div>`;
+    }
+    return `<img src="${src}" alt="${alt}" fetchpriority="high" decoding="async" style="width:100%;max-height:420px;object-fit:cover;margin-bottom:24px;border-radius:var(--radius,12px)" />`;
+  };
+
+  // Render the published Home page (slug === 'index') content directly onto index.html
+  const homePage = state.pages.find((p) => p.slug === 'index' && p.status === 'published');
+  let homePageSectionHtml = '';
+  if (homePage) {
+    const homeHeroImg = renderEntryHeroImgHtml(homePage, '');
+    const homeRawBody = renderEntryBodyHtml(homePage, state.animations, state.galleries, state.media, {
+      resolveAssetUrl: (u) => mapAssetUrl(u, ''),
+      publishedPosts,
+      authors: state.authors,
+      categories: state.categories,
+      pollLedger: state.pollLedger,
+      relativePrefix: '',
+    });
+    const homeEndTags = renderEntryEndTagsHtml(homePage, '');
+    const homeBody = buildEntryCaptchaGateHtml(homePage, `${homeRawBody}${homeEndTags}`, homePage.captcha);
+    if (homeHeroImg || homeBody.trim()) {
+      homePageSectionHtml = `<section class="prose vsl-home-page-content" style="margin:32px 0">${homeHeroImg}${homeBody}</section>`;
+    }
+  }
+
   addText(
     'index.html',
     buildHtmlDocument(
       state,
-      `${state.siteSettings.siteName} — ${state.siteSettings.tagline}`,
-      state.siteSettings.seoDefaultDescription,
-      `${heroHtml}<section><h2>Latest Publications</h2><div class="vsl-posts-grid">${postCards}</div></section>`,
+      homePage?.seo.metaTitle || `${state.siteSettings.siteName} — ${state.siteSettings.tagline}`,
+      homePage?.seo.metaDescription || state.siteSettings.seoDefaultDescription,
+      `${heroHtml}${homePageSectionHtml}<section><h2>Latest Publications</h2><div class="vsl-posts-grid">${postCards}</div></section>`,
       '',
       { ...docOpts, pageContext: { kind: 'homepage', slug: 'index' } }
     )
@@ -3792,17 +3862,6 @@ export async function buildStaticSiteZip(
     title: p.title,
     monthFolder: p.monthFolder,
   }));
-
-  const renderEntryHeroImgHtml = (entry: PostEntry | PageEntry, prefix: string): string => {
-    if (!entry.heroImage) return '';
-    const src = escapeHtml(mapAssetUrl(entry.heroImage, prefix));
-    const alt = escapeHtml(entry.title);
-    if (entry.heroParallax?.enabled) {
-      const hp = normalizeHeroParallax(entry.heroParallax);
-      return `<div class="vsl-hero-parallax-stage"><img src="${src}" alt="${alt}" fetchpriority="high" decoding="async" data-vsl-parallax="true" data-parallax-intensity="${hp.intensity}" data-parallax-dir="${escapeHtml(hp.direction)}" data-parallax-scale="${hp.scale}" style="transform:scale(${hp.scale})" /></div>`;
-    }
-    return `<img src="${src}" alt="${alt}" fetchpriority="high" decoding="async" style="width:100%;max-height:420px;object-fit:cover;margin-bottom:24px;border-radius:var(--radius,12px)" />`;
-  };
 
   for (let postIdx = 0; postIdx < publishedPosts.length; postIdx++) {
     const post = publishedPosts[postIdx];
@@ -3993,13 +4052,59 @@ export async function buildStaticSiteZip(
     )
   );
 
+  // Prune stale generated HTML files from publicBuildDir so deleted/unpublished/renamed entries never linger
+  if (publicBuildDir && fs.existsSync(publicBuildDir)) {
+    const pruneHtmlDir = (dirAbs: string, relPrefix: string) => {
+      if (!fs.existsSync(dirAbs)) return;
+      for (const entryName of fs.readdirSync(dirAbs)) {
+        if (!entryName.endsWith('.html')) continue;
+        const relKey = relPrefix ? `${relPrefix}/${entryName}` : entryName;
+        if (!Object.prototype.hasOwnProperty.call(files, relKey)) {
+          try {
+            fs.unlinkSync(path.join(dirAbs, entryName));
+          } catch {
+            // ignore unlink race
+          }
+        }
+      }
+    };
+    pruneHtmlDir(publicBuildDir, '');
+    pruneHtmlDir(path.join(publicBuildDir, 'posts'), 'posts');
+  }
+
+  const summary: StaticBuildSummary = {
+    builtAt: new Date().toISOString(),
+    vaultVersion,
+    fileCount: Object.keys(files).length,
+    publishedPostsCount: deepAudit.publishedPostsCount,
+    publishedPagesCount: deepAudit.publishedPagesCount,
+    enabledPluginIds: deepAudit.enabledPlugins.map((p) => p.id),
+    usedBlockTypes: deepAudit.manifest.usedBlockTypes,
+    nestedBlocksCount: deepAudit.nestedBlocksCount,
+    cssBytes: Buffer.byteLength(files['assets/style.css'] || '', 'utf8'),
+    jsBytes: Buffer.byteLength(files['assets/site-fx.js'] || '', 'utf8'),
+  };
+
+  if (publicBuildDir) {
+    try {
+      fs.mkdirSync(publicBuildDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(publicBuildDir, '.verselio-build-meta.json'),
+        JSON.stringify(summary, null, 2),
+        'utf8'
+      );
+    } catch {
+      // non-fatal metadata write failure
+    }
+  }
+
   const zipBuffer = await zip.generateAsync({
     type: 'nodebuffer',
     compression: 'DEFLATE',
     compressionOptions: { level: 9 },
   });
 
-  return { files, zipBuffer };
+  return { files, zipBuffer, summary };
 }
 
 function sanitizeHtmlForEpubXhtml(html: string): string {
@@ -4284,7 +4389,12 @@ export function parseWordPressWxrXml(xml: string, defaultAuthorId: string): Word
     const title = extractXmlTag(itemXml, 'title') || `Imported Entry ${index + 1}`;
     const postType = extractXmlTag(itemXml, 'wp:post_type') || 'post';
     const rawStatus = extractXmlTag(itemXml, 'wp:status') || 'publish';
-    const status = rawStatus === 'publish' ? 'published' : rawStatus === 'future' ? 'scheduled' : 'draft';
+    const status =
+      rawStatus === 'publish'
+        ? 'published'
+        : rawStatus === 'future' && postType === 'page'
+          ? 'scheduled'
+          : 'draft';
     const rawSlug = extractXmlTag(itemXml, 'wp:post_name') || slugify(title);
     const pubDate = extractXmlTag(itemXml, 'wp:post_date') || now;
     const monthFolder = /^\d{4}-\d{2}/.test(pubDate) ? pubDate.slice(0, 7) : now.slice(0, 7);

@@ -23,6 +23,11 @@ import {
   PenTool,
   Sliders,
   Layers,
+  MousePointer2,
+  Route,
+  Undo2,
+  Check,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type {
@@ -42,12 +47,15 @@ import {
   normalizeScrollEffects,
 } from '../utils/effects';
 import {
-  ANIMATOR_PATH_PRESETS,
+  type AnimPathPoint,
   type AnimatorAlignAction,
   buildAnimRasterCssFilter,
+  buildVectorPathFromPoints,
   computeAlignedCoords,
+  computePathBounds,
   normalizeAnimDrawPath,
   normalizeAnimRasterEffects,
+  samplePointOnPathPoints,
   sanitizeSvgPathData,
 } from '../utils/visualBlocks';
 
@@ -107,7 +115,16 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
   const [showCode, setShowCode] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'transform' | 'path' | 'raster' | 'keyframes'>('transform');
-  const [assetLibraryTab, setAssetLibraryTab] = useState<'shapes' | 'paths' | 'media'>('shapes');
+  const [assetLibraryTab, setAssetLibraryTab] = useState<'shapes' | 'media'>('shapes');
+
+  // Interactive Mouse Vector Path Pen Tool & Motion Path state
+  const [canvasTool, setCanvasTool] = useState<'select' | 'pen'>('select');
+  const [penPoints, setPenPoints] = useState<AnimPathPoint[]>([]);
+  const [penCursor, setPenCursor] = useState<AnimPathPoint | null>(null);
+  const [penSmooth, setPenSmooth] = useState(true);
+  const [penBindTargetLayerId, setPenBindTargetLayerId] = useState<string | null>(null);
+  const [draggingVertex, setDraggingVertex] = useState<{ layerId: string; pointIdx: number } | null>(null);
+  const stageSvgRef = useRef<SVGSVGElement | null>(null);
 
   // Scroll Animator & Effects state (persisted on active Theme)
   const activeTheme =
@@ -164,42 +181,33 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
     }));
   };
 
-  const addLayer = (shape: AnimLayer['shape'], opts?: { pathPresetId?: string; mediaItem?: MediaItem }) => {
-    const preset =
-      ANIMATOR_PATH_PRESETS.find((p) => p.id === opts?.pathPresetId) || ANIMATOR_PATH_PRESETS[0];
+  const addLayer = (shape: Exclude<AnimLayer['shape'], 'path'>, opts?: { mediaItem?: MediaItem }) => {
     const m = opts?.mediaItem;
-    const isPath = shape === 'path';
     const isImg = shape === 'image';
     const newLayer: AnimLayer = {
       id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: isImg
         ? m?.title || 'Media Image'
-        : isPath
-          ? preset.label
-          : `${shape.charAt(0).toUpperCase() + shape.slice(1)} Layer`,
+        : `${shape.charAt(0).toUpperCase() + shape.slice(1)} Layer`,
       shape,
-      fill: isPath ? 'none' : '#3b82f6',
-      stroke: isPath ? '#38bdf8' : '#93c5fd',
-      width: isImg ? 128 : isPath ? preset.width : shape === 'text' ? 180 : 72,
-      height: isImg ? 92 : isPath ? preset.height : shape === 'text' ? 32 : 72,
+      fill: '#3b82f6',
+      stroke: '#93c5fd',
+      width: isImg ? 128 : shape === 'text' ? 180 : 72,
+      height: isImg ? 92 : shape === 'text' ? 32 : 72,
       text: shape === 'text' ? 'Verselio' : undefined,
-      pathData: isPath ? preset.d : undefined,
       imageUrl: isImg ? m?.url || state.media.find((it) => it.kind === 'image')?.url || '' : undefined,
       layerOpacity: 1,
       hidden: false,
       blendMode: 'normal',
-      drawPath: isPath
-        ? normalizeAnimDrawPath({ enabled: true, mode: 'draw-loop', strokeWidth: 3.5, dashLength: 480 })
-        : undefined,
       rasterEffects: normalizeAnimRasterEffects(),
       keyframes: [
         { timeMs: 0, x: 64, y: 92, scale: 1, rotation: 0, opacity: 1 },
         {
           timeMs: Math.round(project.durationMs / 2),
-          x: isPath ? 140 : 250,
+          x: 250,
           y: 92,
-          scale: isPath ? 1.04 : 1.12,
-          rotation: isPath || isImg ? 0 : 45,
+          scale: 1.12,
+          rotation: isImg ? 0 : 45,
           opacity: 1,
         },
         { timeMs: project.durationMs, x: 64, y: 92, scale: 1, rotation: 0, opacity: 1 },
@@ -207,8 +215,161 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
     };
     setProject((p) => ({ ...p, layers: [...p.layers, newLayer] }));
     setSelectedLayerId(newLayer.id);
-    if (isPath) setInspectorTab('path');
   };
+
+  const getStagePointFromPointer = (e: React.PointerEvent<SVGSVGElement>): AnimPathPoint | null => {
+    const svg = stageSvgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = Math.max(0, Math.min(project.width, ((e.clientX - rect.left) / rect.width) * project.width));
+    const y = Math.max(0, Math.min(project.height, ((e.clientY - rect.top) / rect.height) * project.height));
+    return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
+  };
+
+  const startPenDrawing = (bindToLayerId: string | null = null) => {
+    setPlaying(false);
+    setCanvasTool('pen');
+    setPenPoints([]);
+    setPenCursor(null);
+    setPenBindTargetLayerId(bindToLayerId);
+  };
+
+  const cancelPenDrawing = () => {
+    setPenPoints([]);
+    setPenCursor(null);
+    setPenBindTargetLayerId(null);
+    setCanvasTool('select');
+  };
+
+  const commitPenPath = (closed: boolean, pointsOverride?: AnimPathPoint[]) => {
+    const pts = pointsOverride || penPoints;
+    if (pts.length < 2) {
+      cancelPenDrawing();
+      return;
+    }
+    const finalClosed = closed && pts.length >= 3;
+    const bounds = computePathBounds(pts);
+    const dStr = buildVectorPathFromPoints(bounds.localPoints, finalClosed, penSmooth);
+    const isMotionGuide = Boolean(penBindTargetLayerId);
+    const pathIndex = project.layers.filter((l) => l.shape === 'path').length + 1;
+    const newPathLayer: AnimLayer = {
+      id: `path-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: isMotionGuide
+        ? `Motion Path ${pathIndex}`
+        : finalClosed
+          ? `Vector Shape ${pathIndex}`
+          : `Vector Path ${pathIndex}`,
+      shape: 'path',
+      fill: finalClosed && !isMotionGuide ? '#3b82f6' : 'none',
+      stroke: isMotionGuide ? '#f59e0b' : '#38bdf8',
+      width: bounds.width,
+      height: bounds.height,
+      pathData: dStr,
+      pathPoints: bounds.localPoints,
+      pathClosed: finalClosed,
+      pathSmooth: penSmooth,
+      isMotionGuideOnly: isMotionGuide,
+      layerOpacity: 1,
+      hidden: false,
+      blendMode: 'normal',
+      drawPath: isMotionGuide
+        ? undefined
+        : normalizeAnimDrawPath({ enabled: !finalClosed, mode: 'draw-loop', strokeWidth: 3.5, dashLength: 520 }),
+      rasterEffects: normalizeAnimRasterEffects(),
+      keyframes: [{ timeMs: 0, x: bounds.minX, y: bounds.minY, scale: 1, rotation: 0, opacity: 1 }],
+    };
+
+    const bindId = penBindTargetLayerId;
+    setProject((p) => {
+      const nextLayers = [...p.layers, newPathLayer];
+      if (!bindId) return { ...p, layers: nextLayers };
+      return {
+        ...p,
+        layers: nextLayers.map((l) =>
+          l.id === bindId
+            ? {
+                ...l,
+                motionPathLayerId: newPathLayer.id,
+                motionPathAutoOrient: true,
+                motionPathReverse: false,
+              }
+            : l
+        ),
+      };
+    });
+
+    setSelectedLayerId(bindId || newPathLayer.id);
+    setInspectorTab('path');
+    setPenPoints([]);
+    setPenCursor(null);
+    setPenBindTargetLayerId(null);
+    setCanvasTool('select');
+    if (bindId) setPlaying(true);
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (canvasTool !== 'pen') return;
+    if (e.button !== 0) return;
+    const pt = getStagePointFromPointer(e);
+    if (!pt) return;
+    // Close shape automatically when clicking back onto the first anchor node
+    if (penPoints.length >= 3) {
+      const first = penPoints[0];
+      if (Math.hypot(pt.x - first.x, pt.y - first.y) <= 12) {
+        commitPenPath(true);
+        return;
+      }
+    }
+    setPenPoints((prev) => [...prev, pt]);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const pt = getStagePointFromPointer(e);
+    if (!pt) return;
+    if (canvasTool === 'pen') {
+      setPenCursor(pt);
+      return;
+    }
+    if (draggingVertex) {
+      const targetLayer = project.layers.find((l) => l.id === draggingVertex.layerId);
+      if (!targetLayer || !targetLayer.pathPoints) return;
+      const origin = interpolateKeyframes(targetLayer.keyframes, timeMs);
+      const localX = Number((pt.x - origin.x).toFixed(1));
+      const localY = Number((pt.y - origin.y).toFixed(1));
+      updateLayer(targetLayer.id, (l) => {
+        const nextPts = (l.pathPoints || []).map((p, idx) =>
+          idx === draggingVertex.pointIdx ? { x: localX, y: localY } : p
+        );
+        return {
+          ...l,
+          pathPoints: nextPts,
+          pathData: buildVectorPathFromPoints(nextPts, Boolean(l.pathClosed), l.pathSmooth !== false),
+        };
+      });
+    }
+  };
+
+  const handleStagePointerUp = () => {
+    if (draggingVertex) setDraggingVertex(null);
+  };
+
+  const handleStageDoubleClick = () => {
+    if (canvasTool === 'pen' && penPoints.length >= 2) {
+      // Remove duplicate last click point from dblclick if identical
+      const trimmed =
+        penPoints.length >= 3 &&
+        Math.hypot(
+          penPoints[penPoints.length - 1].x - penPoints[penPoints.length - 2].x,
+          penPoints[penPoints.length - 1].y - penPoints[penPoints.length - 2].y
+        ) < 2
+          ? penPoints.slice(0, -1)
+          : penPoints;
+      commitPenPath(false, trimmed);
+    }
+  };
+
+  const vectorPathLayers = project.layers.filter((l) => l.shape === 'path');
 
   const alignActiveLayer = (action: AnimatorAlignAction) => {
     if (!activeLayer) return;
@@ -798,70 +959,222 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                   </label>
                 </div>
 
-                {/* Align Toolbar */}
-                <div
-                  className="inline-flex items-center gap-1 p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                  role="toolbar"
-                  aria-label="Layer alignment options"
-                >
-                  <span className="px-1.5 text-[11px] font-medium text-slate-500 hidden sm:inline">
-                    Align
-                  </span>
-                  {(
-                    [
-                      { action: 'left' as const, label: 'Align left', Icon: AlignHorizontalJustifyStart },
-                      { action: 'center-h' as const, label: 'Align horizontal center', Icon: AlignHorizontalJustifyCenter },
-                      { action: 'right' as const, label: 'Align right', Icon: AlignHorizontalJustifyEnd },
-                      { action: 'top' as const, label: 'Align top', Icon: AlignVerticalJustifyStart },
-                      { action: 'center-v' as const, label: 'Align vertical middle', Icon: AlignVerticalJustifyCenter },
-                      { action: 'bottom' as const, label: 'Align bottom', Icon: AlignVerticalJustifyEnd },
-                      { action: 'center-both' as const, label: 'Center on stage', Icon: Crosshair },
-                    ] as const
-                  ).map(({ action, label, Icon }) => (
+                {/* Tool Switcher (Select vs Vector Path Pen Tool) + Align Toolbar */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div
+                    className="inline-flex items-center gap-1 p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    role="toolbar"
+                    aria-label="Canvas drawing tools"
+                  >
                     <button
-                      key={action}
                       type="button"
-                      title={label}
-                      aria-label={label}
-                      onClick={() => alignActiveLayer(action)}
-                      className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                      onClick={() => {
+                        if (canvasTool === 'pen') cancelPenDrawing();
+                        else setCanvasTool('select');
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                        canvasTool === 'select'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <MousePointer2 className="w-3.5 h-3.5" />
+                      <span>Select</span>
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => startPenDrawing(null)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                        canvasTool === 'pen'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <PenTool className="w-3.5 h-3.5" />
+                      <span>Vector Path Pen</span>
+                    </button>
+                  </div>
+
+                  {/* Align Toolbar */}
+                  <div
+                    className="inline-flex items-center gap-1 p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    role="toolbar"
+                    aria-label="Layer alignment options"
+                  >
+                    <span className="px-1.5 text-[11px] font-medium text-slate-500 hidden sm:inline">
+                      Align
+                    </span>
+                    {(
+                      [
+                        { action: 'left' as const, label: 'Align left', Icon: AlignHorizontalJustifyStart },
+                        { action: 'center-h' as const, label: 'Align horizontal center', Icon: AlignHorizontalJustifyCenter },
+                        { action: 'right' as const, label: 'Align right', Icon: AlignHorizontalJustifyEnd },
+                        { action: 'top' as const, label: 'Align top', Icon: AlignVerticalJustifyStart },
+                        { action: 'center-v' as const, label: 'Align vertical middle', Icon: AlignVerticalJustifyCenter },
+                        { action: 'bottom' as const, label: 'Align bottom', Icon: AlignVerticalJustifyEnd },
+                        { action: 'center-both' as const, label: 'Center on stage', Icon: Crosshair },
+                      ] as const
+                    ).map(({ action, label, Icon }) => (
+                      <button
+                        key={action}
+                        type="button"
+                        title={label}
+                        aria-label={label}
+                        onClick={() => alignActiveLayer(action)}
+                        className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
+
+              {/* Active Pen Tool Control Bar */}
+              {canvasTool === 'pen' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs">
+                  <div className="flex items-center gap-2 text-blue-900 dark:text-blue-200">
+                    <PenTool className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {penBindTargetLayerId
+                        ? 'Click point-by-point on the canvas to draw an Animation Motion Path.'
+                        : 'Click point-by-point on the canvas to draw a vector path or click the first point to close a shape.'}{' '}
+                      <strong className="font-mono">({penPoints.length} pts)</strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <label className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/80 dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={penSmooth}
+                        onChange={(e) => setPenSmooth(e.target.checked)}
+                      />
+                      <span>Smooth Curves</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={penPoints.length === 0}
+                      onClick={() => setPenPoints((prev) => prev.slice(0, -1))}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Undo2 className="w-3 h-3" />
+                      <span>Undo</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={penPoints.length < 2}
+                      onClick={() => commitPenPath(false)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 text-white font-medium disabled:opacity-40 cursor-pointer"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>Finish Path</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={penPoints.length < 3}
+                      onClick={() => commitPenPath(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 text-white font-medium disabled:opacity-40 cursor-pointer"
+                    >
+                      <span>Close Shape</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancelPenDrawing}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Cancel</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Interactive SVG Canvas */}
               <div
                 data-testid="animator-stage"
-                onMouseEnter={() => setSpeedMult(1.4)}
-                onMouseLeave={() => setSpeedMult(1)}
+                onMouseEnter={() => {
+                  if (canvasTool !== 'pen') setSpeedMult(1.4);
+                }}
+                onMouseLeave={() => {
+                  setSpeedMult(1);
+                  setPenCursor(null);
+                  setDraggingVertex(null);
+                }}
                 className="w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 select-none relative"
               >
                 <svg
+                  ref={stageSvgRef}
                   viewBox={`0 0 ${project.width} ${project.height}`}
-                  className="w-full h-64 sm:h-72 block"
+                  className={`w-full h-64 sm:h-72 block ${canvasTool === 'pen' ? 'cursor-crosshair' : ''}`}
                   style={{ background: project.background }}
+                  onPointerDown={handleStagePointerDown}
+                  onPointerMove={handleStagePointerMove}
+                  onPointerUp={handleStagePointerUp}
+                  onDoubleClick={handleStageDoubleClick}
                 >
                   {project.layers.map((layer) => {
                     if (layer.hidden) return null;
                     const pose = interpolateKeyframes(layer.keyframes, timeMs);
                     const layerAlpha = typeof layer.layerOpacity === 'number' ? layer.layerOpacity : 1;
                     const finalOpacity = Math.max(0, Math.min(1, pose.opacity * layerAlpha));
-                    const transform = `translate(${pose.x}, ${pose.y}) rotate(${pose.rotation}, ${layer.width / 2}, ${layer.height / 2}) scale(${pose.scale})`;
+
+                    // Evaluate Animation Motion Path if bound to a drawn vector path layer
+                    let renderX = pose.x;
+                    let renderY = pose.y;
+                    let renderRot = pose.rotation;
+                    const motionTarget = layer.motionPathLayerId
+                      ? project.layers.find((p) => p.id === layer.motionPathLayerId && p.shape === 'path')
+                      : undefined;
+                    if (motionTarget && motionTarget.pathPoints && motionTarget.pathPoints.length >= 2) {
+                      const pathOrigin = interpolateKeyframes(motionTarget.keyframes, timeMs);
+                      const absPoints = motionTarget.pathPoints.map((pt) => ({
+                        x: pt.x + pathOrigin.x,
+                        y: pt.y + pathOrigin.y,
+                      }));
+                      const rawProg = project.durationMs > 0 ? (timeMs % project.durationMs) / project.durationMs : 0;
+                      const prog = layer.motionPathReverse ? 1 - rawProg : rawProg;
+                      const sampled = samplePointOnPathPoints(
+                        absPoints,
+                        prog,
+                        Boolean(motionTarget.pathClosed),
+                        motionTarget.pathSmooth !== false
+                      );
+                      renderX = sampled.x - layer.width / 2;
+                      renderY = sampled.y - layer.height / 2;
+                      if (layer.motionPathAutoOrient !== false) {
+                        renderRot = sampled.angleDeg;
+                      }
+                    }
+
+                    const transform = `translate(${renderX.toFixed(1)}, ${renderY.toFixed(1)}) rotate(${renderRot.toFixed(1)}, ${layer.width / 2}, ${layer.height / 2}) scale(${pose.scale})`;
                     const filterCss = buildAnimRasterCssFilter(layer.rasterEffects);
                     const dp = layer.drawPath?.enabled ? normalizeAnimDrawPath(layer.drawPath) : null;
                     const dashOffset = computeLiveDashOffset(layer);
                     const isSelected = activeLayer?.id === layer.id;
+                    const pathD =
+                      layer.shape === 'path'
+                        ? sanitizeSvgPathData(
+                            Array.isArray(layer.pathPoints) && layer.pathPoints.length >= 2
+                              ? buildVectorPathFromPoints(
+                                  layer.pathPoints,
+                                  Boolean(layer.pathClosed),
+                                  layer.pathSmooth !== false
+                                )
+                              : layer.pathData
+                          )
+                        : '';
 
                     return (
                       <g
                         key={layer.id}
                         transform={transform}
-                        opacity={finalOpacity}
-                        onClick={() => setSelectedLayerId(layer.id)}
-                        className="cursor-pointer"
+                        opacity={layer.isMotionGuideOnly ? 0.65 : finalOpacity}
+                        onClick={(ev) => {
+                          if (canvasTool === 'pen') return;
+                          ev.stopPropagation();
+                          setSelectedLayerId(layer.id);
+                        }}
+                        className={canvasTool === 'pen' ? 'pointer-events-none' : 'cursor-pointer'}
                         style={{
                           filter: filterCss !== 'none' ? filterCss : undefined,
                           mixBlendMode:
@@ -911,14 +1224,16 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                         )}
                         {layer.shape === 'path' && (
                           <path
-                            d={sanitizeSvgPathData(layer.pathData)}
-                            fill={layer.fill === 'none' ? 'none' : layer.fill}
+                            d={pathD}
+                            fill={layer.isMotionGuideOnly || layer.fill === 'none' ? 'none' : layer.fill}
                             stroke={layer.stroke || '#38bdf8'}
-                            strokeWidth={dp ? dp.strokeWidth : 3}
+                            strokeWidth={layer.isMotionGuideOnly ? 2 : dp ? dp.strokeWidth : 3}
                             strokeLinecap={dp ? dp.lineCap : 'round'}
                             strokeLinejoin="round"
-                            strokeDasharray={dp ? dp.dashLength : undefined}
-                            strokeDashoffset={dashOffset}
+                            strokeDasharray={
+                              layer.isMotionGuideOnly ? '6 4' : dp ? dp.dashLength : undefined
+                            }
+                            strokeDashoffset={layer.isMotionGuideOnly ? undefined : dashOffset}
                           />
                         )}
                         {layer.shape === 'image' && layer.imageUrl && (
@@ -943,7 +1258,7 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                             {layer.text || layer.name}
                           </text>
                         )}
-                        {isSelected && (
+                        {isSelected && canvasTool === 'select' && (
                           <rect
                             x={-4}
                             y={-4}
@@ -957,9 +1272,80 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                             pointerEvents="none"
                           />
                         )}
+                        {/* Draggable vertex handles for selected mouse-drawn vector paths */}
+                        {isSelected &&
+                          canvasTool === 'select' &&
+                          layer.shape === 'path' &&
+                          Array.isArray(layer.pathPoints) &&
+                          layer.pathPoints.map((pt, ptIdx) => (
+                            <circle
+                              key={ptIdx}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={4.5}
+                              fill={ptIdx === 0 ? '#10b981' : '#ffffff'}
+                              stroke="#2563eb"
+                              strokeWidth={1.8}
+                              className="cursor-move"
+                              onPointerDown={(ev) => {
+                                ev.stopPropagation();
+                                setPlaying(false);
+                                setDraggingVertex({ layerId: layer.id, pointIdx: ptIdx });
+                              }}
+                            />
+                          ))}
                       </g>
                     );
                   })}
+
+                  {/* Live Pen Tool Preview Overlay */}
+                  {canvasTool === 'pen' && penPoints.length > 0 && (
+                    <g pointerEvents="none">
+                      {penPoints.length >= 2 && (
+                        <path
+                          d={buildVectorPathFromPoints(penPoints, false, penSmooth)}
+                          fill="none"
+                          stroke={penBindTargetLayerId ? '#f59e0b' : '#38bdf8'}
+                          strokeWidth={2.5}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
+                      {penCursor && (
+                        <line
+                          x1={penPoints[penPoints.length - 1].x}
+                          y1={penPoints[penPoints.length - 1].y}
+                          x2={penCursor.x}
+                          y2={penCursor.y}
+                          stroke="#93c5fd"
+                          strokeWidth={1.5}
+                          strokeDasharray="4 4"
+                        />
+                      )}
+                      {penPoints.map((pt, idx) => {
+                        const isCloseTarget =
+                          idx === 0 &&
+                          penPoints.length >= 3 &&
+                          penCursor &&
+                          Math.hypot(penCursor.x - pt.x, penCursor.y - pt.y) <= 12;
+                        return (
+                          <g key={idx}>
+                            {isCloseTarget && (
+                              <circle cx={pt.x} cy={pt.y} r={10} fill="#10b981" fillOpacity={0.28} />
+                            )}
+                            <circle
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={idx === 0 ? 5.5 : 4.2}
+                              fill={idx === 0 ? '#10b981' : '#ffffff'}
+                              stroke={penBindTargetLayerId ? '#f59e0b' : '#2563eb'}
+                              strokeWidth={2}
+                            />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  )}
                 </svg>
               </div>
 
@@ -1154,7 +1540,7 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                 </div>
               </div>
 
-              {/* Selectable Assets Picker for Timeline */}
+              {/* Selectable Assets Picker for Timeline (Shapes, Text & Media Library — Vector Paths are drawn with the Pen Tool) */}
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -1165,7 +1551,6 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                     {(
                       [
                         { id: 'shapes' as const, label: 'Shapes & Text' },
-                        { id: 'paths' as const, label: 'Vector Paths' },
                         { id: 'media' as const, label: 'Media Library' },
                       ] as const
                     ).map((t) => (
@@ -1196,35 +1581,6 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                       >
                         <Plus className="w-3.5 h-3.5 text-blue-600" />
                         <span>{shape}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {assetLibraryTab === 'paths' && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {ANIMATOR_PATH_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => addLayer('path', { pathPresetId: preset.id })}
-                        className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-blue-500 text-left cursor-pointer"
-                      >
-                        <svg
-                          viewBox={`0 0 ${preset.width} ${preset.height}`}
-                          className="w-12 h-7 shrink-0 text-blue-600 dark:text-sky-400"
-                        >
-                          <path
-                            d={preset.d}
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth={4}
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
-                          {preset.label}
-                        </span>
                       </button>
                     ))}
                   </div>
@@ -1461,11 +1817,181 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                   </div>
                 )}
 
-                {/* TAB 2: Path & Draw Path */}
+                {/* TAB 2: Vector Path Tool, Animation Motion Path & Draw Path */}
                 {inspectorTab === 'path' && (() => {
                   const dp = normalizeAnimDrawPath(activeLayer.drawPath);
+                  const selectableMotionPaths = vectorPathLayers.filter((p) => p.id !== activeLayer.id);
                   return (
                     <div className="space-y-3 text-xs">
+                      {/* Animation Motion Path Binding (available for every layer) */}
+                      <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                            <Route className="w-3.5 h-3.5 text-amber-500" />
+                            <span>Animation Motion Path</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => startPenDrawing(activeLayer.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium cursor-pointer"
+                          >
+                            <PenTool className="w-3 h-3" />
+                            <span>Draw Motion Path</span>
+                          </button>
+                        </div>
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-slate-500">Follow Drawn Vector Path</span>
+                          <select
+                            aria-label="Follow Drawn Vector Path"
+                            value={activeLayer.motionPathLayerId || ''}
+                            onChange={(e) =>
+                              updateLayer(activeLayer.id, (l) => ({
+                                ...l,
+                                motionPathLayerId: e.target.value || undefined,
+                                motionPathAutoOrient: l.motionPathAutoOrient ?? true,
+                              }))
+                            }
+                            className="w-full px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          >
+                            <option value="">None (Use Keyframe X/Y)</option>
+                            {selectableMotionPaths.map((mp) => (
+                              <option key={mp.id} value={mp.id}>
+                                {mp.name} ({mp.pathPoints?.length || 0} pts)
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {activeLayer.motionPathLayerId && (
+                          <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={activeLayer.motionPathAutoOrient !== false}
+                                onChange={(e) =>
+                                  updateLayer(activeLayer.id, (l) => ({
+                                    ...l,
+                                    motionPathAutoOrient: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>Auto-orient along curve</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(activeLayer.motionPathReverse)}
+                                onChange={(e) =>
+                                  updateLayer(activeLayer.id, (l) => ({
+                                    ...l,
+                                    motionPathReverse: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>Reverse direction</span>
+                            </label>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Vector Path Geometry Controls (when editing a drawn path layer) */}
+                      {activeLayer.shape === 'path' ? (
+                        <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Drawn Path ({activeLayer.pathPoints?.length || 0} nodes)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => startPenDrawing(null)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] hover:border-blue-500 cursor-pointer"
+                            >
+                              <PenTool className="w-3 h-3" />
+                              <span>Draw New Path</span>
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Drag any blue node directly on the canvas to reshape this vector path.
+                          </p>
+                          <div className="flex flex-wrap gap-3">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(activeLayer.pathClosed)}
+                                onChange={(e) =>
+                                  updateLayer(activeLayer.id, (l) => {
+                                    const closed = e.target.checked;
+                                    return {
+                                      ...l,
+                                      pathClosed: closed,
+                                      pathData: l.pathPoints?.length
+                                        ? buildVectorPathFromPoints(l.pathPoints, closed, l.pathSmooth !== false)
+                                        : l.pathData,
+                                    };
+                                  })
+                                }
+                              />
+                              <span>Closed Shape</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={activeLayer.pathSmooth !== false}
+                                onChange={(e) =>
+                                  updateLayer(activeLayer.id, (l) => {
+                                    const smooth = e.target.checked;
+                                    return {
+                                      ...l,
+                                      pathSmooth: smooth,
+                                      pathData: l.pathPoints?.length
+                                        ? buildVectorPathFromPoints(l.pathPoints, Boolean(l.pathClosed), smooth)
+                                        : l.pathData,
+                                    };
+                                  })
+                                }
+                              />
+                              <span>Smooth Bézier</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(activeLayer.isMotionGuideOnly)}
+                                onChange={(e) =>
+                                  updateLayer(activeLayer.id, (l) => ({
+                                    ...l,
+                                    isMotionGuideOnly: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>Motion Guide Only (hide in export)</span>
+                            </label>
+                          </div>
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-slate-500">SVG Path Data (d)</span>
+                            <textarea
+                              rows={2}
+                              value={activeLayer.pathData || ''}
+                              onChange={(e) =>
+                                updateLayer(activeLayer.id, (l) => ({ ...l, pathData: e.target.value }))
+                              }
+                              className="w-full px-2 py-1.5 font-mono text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            />
+                          </label>
+                        </div>
+                      ) : (
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                          <span>Use the Vector Path Pen tool to draw custom shapes or motion trajectories.</span>
+                          <button
+                            type="button"
+                            onClick={() => startPenDrawing(null)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-900 dark:bg-blue-600 text-white font-medium shrink-0 cursor-pointer"
+                          >
+                            <PenTool className="w-3 h-3" />
+                            <span>Open Pen Tool</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Draw Path Stroke Animation */}
                       <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2.5">
                         <label className="flex items-center justify-between font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">
                           <span>Draw Path Stroke Animation</span>
@@ -1573,57 +2099,6 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                           </div>
                         )}
                       </div>
-
-                      {activeLayer.shape === 'path' ? (
-                        <div className="space-y-2">
-                          <div className="text-[11px] font-medium text-slate-500">Quick SVG Path Presets</div>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {ANIMATOR_PATH_PRESETS.map((pr) => (
-                              <button
-                                key={pr.id}
-                                type="button"
-                                onClick={() =>
-                                  updateLayer(activeLayer.id, (l) => ({
-                                    ...l,
-                                    pathData: pr.d,
-                                    width: pr.width,
-                                    height: pr.height,
-                                  }))
-                                }
-                                className="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-left truncate cursor-pointer"
-                              >
-                                {pr.label}
-                              </button>
-                            ))}
-                          </div>
-                          <label className="block space-y-1">
-                            <span className="text-[11px] text-slate-500">SVG Path Data (d)</span>
-                            <textarea
-                              rows={3}
-                              value={activeLayer.pathData || ''}
-                              onChange={(e) =>
-                                updateLayer(activeLayer.id, (l) => ({ ...l, pathData: e.target.value }))
-                              }
-                              className="w-full px-2 py-1.5 font-mono text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                          </label>
-                        </div>
-                      ) : (
-                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 space-y-2">
-                          <p>
-                            Draw Path works on both vector shapes and custom SVG paths. Add a dedicated
-                            SVG Path layer to edit custom curve geometry.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => addLayer('path', { pathPresetId: 'signature-loop' })}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 text-white font-medium cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>Insert Vector Path Layer</span>
-                          </button>
-                        </div>
-                      )}
                     </div>
                   );
                 })()}

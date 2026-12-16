@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Save,
   Image as ImageIcon,
+  FolderOpen,
   Palette,
   ArrowUp,
   ArrowDown,
@@ -49,6 +50,7 @@ import {
   renderPollIconSvg,
 } from '../utils/interactiveBlocks';
 import { api } from '../api/client';
+import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    1. FLICKITY-STYLE INTERACTIVE SLIDER BLOCK EDITOR
@@ -60,6 +62,7 @@ export const FlickitySliderBlockEditor: React.FC<{
 }> = ({ value, media, onChange }) => {
   const cfg = normalizeFlickitySlider(value, media);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [pickerState, setPickerState] = useState<null | { mode: 'add-multi' } | { mode: 'replace'; idx: number }>(null);
   const visualMedia = media.filter((m) => m.kind === 'image' || m.kind === 'vector');
 
   const patch = (u: Partial<FlickitySliderConfig>) =>
@@ -179,9 +182,18 @@ export const FlickitySliderBlockEditor: React.FC<{
           <span>Flickity Interactive Slider</span>
           <span className="text-[11px] font-mono text-[var(--muted)]">{cfg.slides.length} slides</span>
         </div>
-        <button type="button" onClick={addSlide} className="btn-primary px-2.5 py-1 text-xs">
-          <Plus className="w-3.5 h-3.5" /> Add Slide
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPickerState({ mode: 'add-multi' })}
+            className="btn-secondary px-2.5 py-1 text-xs"
+          >
+            <FolderOpen className="w-3.5 h-3.5" /> Add from Media Library
+          </button>
+          <button type="button" onClick={addSlide} className="btn-primary px-2.5 py-1 text-xs">
+            <Plus className="w-3.5 h-3.5" /> Add Slide
+          </button>
+        </div>
       </div>
 
       {/* Selector & Physics Controls */}
@@ -392,21 +404,13 @@ export const FlickitySliderBlockEditor: React.FC<{
               placeholder="Image URL"
               className="input-base text-xs font-mono sm:col-span-3"
             />
-            <select
-              value=""
-              onChange={(e) => {
-                const m = visualMedia.find((x) => x.id === e.target.value);
-                if (m) updateSlide(idx, { imageUrl: m.url, alt: m.alt || m.title });
-              }}
-              className="input-base text-xs sm:col-span-2"
+            <button
+              type="button"
+              onClick={() => setPickerState({ mode: 'replace', idx })}
+              className="btn-secondary px-2 py-1.5 text-xs sm:col-span-2 justify-center"
             >
-              <option value="">Library…</option>
-              {visualMedia.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title}
-                </option>
-              ))}
-            </select>
+              <FolderOpen className="w-3.5 h-3.5" /> Media Library
+            </button>
             <button
               type="button"
               onClick={() => removeSlide(idx)}
@@ -418,6 +422,33 @@ export const FlickitySliderBlockEditor: React.FC<{
           </div>
         ))}
       </div>
+
+      <MediaLibraryPickerModal
+        open={Boolean(pickerState)}
+        media={media}
+        accept="image"
+        multiple={pickerState?.mode === 'add-multi'}
+        title={pickerState?.mode === 'add-multi' ? 'Select Slide Images from Media Library' : 'Choose Slide Image'}
+        onClose={() => setPickerState(null)}
+        onSelect={(items) => {
+          if (!pickerState || items.length === 0) return;
+          if (pickerState.mode === 'add-multi') {
+            const added = items.map((m, i) => ({
+              id: `flk-s-${Date.now().toString(36)}-${i}`,
+              imageUrl: m.url,
+              alt: m.alt || m.title,
+              title: m.title,
+              subtitle: m.caption || '',
+              badge: String(cfg.slides.length + i + 1).padStart(2, '0'),
+            }));
+            patch({ slides: [...cfg.slides, ...added] });
+          } else {
+            const m = items[0];
+            updateSlide(pickerState.idx, { imageUrl: m.url, alt: m.alt || m.title });
+          }
+          setPickerState(null);
+        }}
+      />
     </div>
   );
 };
@@ -433,7 +464,7 @@ export const InfiniteScrollBlockEditor: React.FC<{
   onChange: (next: InfiniteScrollConfig) => void;
 }> = ({ value, media, categories, posts, onChange }) => {
   const cfg = normalizeInfiniteScroll(value);
-  const visualMedia = media.filter((m) => m.kind === 'image' || m.kind === 'vector');
+  const [paywallPickerOpen, setPaywallPickerOpen] = useState(false);
   const patch = (u: Partial<InfiniteScrollConfig>) => onChange(normalizeInfiniteScroll({ ...cfg, ...u }));
 
   const publishedPosts = posts.filter((p) => {
@@ -560,21 +591,13 @@ export const InfiniteScrollBlockEditor: React.FC<{
             placeholder="Custom paywall image URL (blank = default art)"
             className="input-base text-xs font-mono sm:col-span-2"
           />
-          <select
-            value=""
-            onChange={(e) => {
-              const chosen = visualMedia.find((m) => m.id === e.target.value);
-              if (chosen) patch({ paywallImageUrl: chosen.url });
-            }}
-            className="input-base text-xs"
+          <button
+            type="button"
+            onClick={() => setPaywallPickerOpen(true)}
+            className="btn-secondary px-3 py-1.5 text-xs justify-center"
           >
-            <option value="">Choose Picture from Library…</option>
-            {visualMedia.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.title}
-              </option>
-            ))}
-          </select>
+            <FolderOpen className="w-3.5 h-3.5" /> Choose Picture from Library
+          </button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
           <input
@@ -630,6 +653,18 @@ export const InfiniteScrollBlockEditor: React.FC<{
           </div>
         </div>
       </div>
+
+      <MediaLibraryPickerModal
+        open={paywallPickerOpen}
+        media={media}
+        accept="image"
+        title="Choose Paywall Card Picture"
+        onClose={() => setPaywallPickerOpen(false)}
+        onSelect={(items) => {
+          if (items[0]) patch({ paywallImageUrl: items[0].url });
+          setPaywallPickerOpen(false);
+        }}
+      />
     </div>
   );
 };
@@ -870,13 +905,18 @@ export const TabsBlockEditor: React.FC<{
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
-            <textarea
-              rows={2}
-              value={tab.content}
-              onChange={(e) => updateTab(idx, { content: e.target.value })}
-              placeholder="Write section text or Markdown content..."
-              className="input-base text-xs"
-            />
+            <div className="w-full">
+              <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1">
+                Tab Content
+              </label>
+              <textarea
+                rows={6}
+                value={tab.content}
+                onChange={(e) => updateTab(idx, { content: e.target.value })}
+                placeholder="Write section text or Markdown content..."
+                className="input-base w-full min-h-[156px] resize-y text-xs leading-relaxed"
+              />
+            </div>
           </div>
         ))}
       </div>
@@ -885,7 +925,7 @@ export const TabsBlockEditor: React.FC<{
 };
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   4. INTERACTIVE POLL BLOCK EDITOR (10 CUSTOMIZABLE DESIGNS + UNIQUE IP VOTE)
+   4. INTERACTIVE POLL BLOCK EDITOR (20 CUSTOMIZABLE DESIGNS + UNIQUE IP VOTE)
    ═══════════════════════════════════════════════════════════════════════════ */
 export const PollBlockEditor: React.FC<{
   value?: PollBlockConfig;
@@ -893,11 +933,11 @@ export const PollBlockEditor: React.FC<{
   onChange: (next: PollBlockConfig) => void;
 }> = ({ value, media, onChange }) => {
   const cfg = normalizePollBlock(value);
-  const visualMedia = media.filter((m) => m.kind === 'image' || m.kind === 'vector');
   const [selectedPreviewOpt, setSelectedPreviewOpt] = useState<string>('');
   const [previewSubmitted, setPreviewSubmitted] = useState(false);
   const [previewCounts, setPreviewCounts] = useState<Record<string, number>>({});
   const [saveNotice, setSaveNotice] = useState<string>('');
+  const [bgPickerOpen, setBgPickerOpen] = useState(false);
 
   const patch = (u: Partial<PollBlockConfig>) => onChange(normalizePollBlock({ ...cfg, ...u }));
 
@@ -958,6 +998,31 @@ export const PollBlockEditor: React.FC<{
     cfg.backgroundType === 'image' ||
     cfg.backgroundType === 'gradient';
 
+  const designPreviewStyle: React.CSSProperties =
+    designMeta.id === 'gradient-aurora'
+      ? { background: `linear-gradient(135deg, #1e1b4b, #4c1d95, ${cfg.accentColor})` }
+      : designMeta.id === 'royal-velvet'
+      ? { background: 'linear-gradient(135deg, #240a34, #431156, #1b0b29)' }
+      : designMeta.id === 'solar-ember'
+      ? { background: 'linear-gradient(135deg, #7c2d12, #c2410c, #9a3412)' }
+      : designMeta.id === 'forest-botanical'
+      ? { background: 'linear-gradient(135deg, #052117, #0a3625)' }
+      : designMeta.id === 'oceanic-depth'
+      ? { background: 'linear-gradient(135deg, #082032, #0c3554)' }
+      : designMeta.id === 'cyber-slate'
+      ? { backgroundColor: '#0b1117' }
+      : designMeta.id === 'copper-industrial'
+      ? { backgroundColor: '#181615' }
+      : designMeta.id === 'linen-journal'
+      ? { backgroundColor: '#f7f4ec' }
+      : designMeta.id === 'pastel-studio'
+      ? { background: 'linear-gradient(135deg, #fdf2f8, #f5f3ff)' }
+      : designMeta.id === 'arctic-frost'
+      ? { background: 'linear-gradient(135deg, #f0f9ff, #e0f2fe)' }
+      : designMeta.theme === 'dark'
+      ? { backgroundColor: '#0f172a' }
+      : {};
+
   const bgStyle: React.CSSProperties =
     cfg.backgroundType === 'color'
       ? { backgroundColor: cfg.backgroundColor }
@@ -969,11 +1034,7 @@ export const PollBlockEditor: React.FC<{
           backgroundSize: 'cover',
           backgroundPosition: 'center',
         }
-      : designMeta.id === 'gradient-aurora'
-      ? { background: `linear-gradient(135deg, #1e1b4b, ${cfg.accentColor})` }
-      : designMeta.theme === 'dark'
-      ? { backgroundColor: '#0f172a' }
-      : {};
+      : designPreviewStyle;
 
   return (
     <div className="space-y-4">
@@ -997,11 +1058,11 @@ export const PollBlockEditor: React.FC<{
         </div>
       </div>
 
-      {/* 10 Customizable Designs Grid */}
+      {/* 20 Customizable Designs Grid */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
           <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] flex items-center gap-1.5">
-            <Palette className="w-3.5 h-3.5" /> 10 Customizable Poll Designs
+            <Palette className="w-3.5 h-3.5" /> 20 Customizable Poll Designs
           </label>
           <span className="text-[11px] text-[var(--muted)]">{designMeta.summary}</span>
         </div>
@@ -1143,21 +1204,13 @@ export const PollBlockEditor: React.FC<{
               </div>
             )}
             {cfg.backgroundType === 'image' && (
-              <select
-                value=""
-                onChange={(e) => {
-                  const chosen = visualMedia.find((m) => m.id === e.target.value);
-                  if (chosen) patch({ backgroundImageUrl: chosen.url });
-                }}
-                className="input-base text-xs"
+              <button
+                type="button"
+                onClick={() => setBgPickerOpen(true)}
+                className="btn-secondary px-2.5 py-1.5 text-xs justify-center"
               >
-                <option value="">Pick Image…</option>
-                {visualMedia.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.title}
-                  </option>
-                ))}
-              </select>
+                <FolderOpen className="w-3.5 h-3.5" /> Media Library
+              </button>
             )}
           </div>
           {cfg.backgroundType === 'image' && (
@@ -1335,6 +1388,18 @@ export const PollBlockEditor: React.FC<{
           </div>
         )}
       </div>
+
+      <MediaLibraryPickerModal
+        open={bgPickerOpen}
+        media={media}
+        accept="image"
+        title="Choose Poll Background Image"
+        onClose={() => setBgPickerOpen(false)}
+        onSelect={(items) => {
+          if (items[0]) patch({ backgroundImageUrl: items[0].url });
+          setBgPickerOpen(false);
+        }}
+      />
     </div>
   );
 };

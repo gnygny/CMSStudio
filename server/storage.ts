@@ -51,6 +51,7 @@ import {
   TOP_TO_PAGE_PLUGIN_ID,
 } from '../src/utils/sitePlugins';
 import { getInitialPostCardTemplates } from '../src/utils/postCardCatalog';
+import { sortPostsByOrder } from '../src/utils/postCardDesign';
 import { sanitizeSvgMarkup } from '../src/utils/security';
 
 export interface AdminVaultAuth {
@@ -163,6 +164,7 @@ export class FlatFileCmsStore {
   };
   private keyPair: PqKeyPair;
   private stateCache: CmsStateBundle | null = null;
+  public vaultVersion: number = Date.now();
   private scheduledTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(rootDir = path.resolve(process.cwd(), 'verselio-store')) {
@@ -833,8 +835,7 @@ export class FlatFileCmsStore {
         title: 'Monograph 01: Field Notes on Quiet Digital Craft',
         slug: 'monograph-01-field-notes',
         monthFolder: prevMonth,
-        status: 'scheduled',
-        scheduledAt: new Date(Date.now() + 5 * 86400_000).toISOString().slice(0, 16),
+        status: 'draft',
         excerpt: 'A preview of our upcoming cloth-bound volume documenting resilient typography and offline-first publishing.',
         editorMode: 'wysiwyg',
         contentMarkdown: '## Upcoming Print Release\n\nScheduled for next week. Includes full archival photography and open specifications.',
@@ -1672,31 +1673,55 @@ export class FlatFileCmsStore {
     const lvl = state.cmsSettings.compressionLevel;
 
     // 1. Global Separation: Content in monthly folders (content/YYYY-MM/)
-    if (fs.existsSync(this.dirs.content)) {
-      fs.rmSync(this.dirs.content, { recursive: true, force: true });
-      fs.mkdirSync(this.dirs.content, { recursive: true });
-    }
+    // Write current encrypted files first, then prune stale files so no window has an empty content tree
+    const writtenContentPaths = new Set<string>();
     for (const post of state.posts) {
       const month = /^\d{4}-\d{2}$/.test(post.monthFolder) ? post.monthFolder : new Date().toISOString().slice(0, 7);
       const safeId = post.id.replace(/[^a-zA-Z0-9_-]/g, '');
       const target = safeResolve(this.dirs.content, month, `post_${safeId}.vsl.pq`);
       this.writeEncryptedFile(target, post, comp, lvl);
+      writtenContentPaths.add(target);
     }
     for (const page of state.pages) {
       const month = /^\d{4}-\d{2}$/.test(page.monthFolder) ? page.monthFolder : new Date().toISOString().slice(0, 7);
       const safeId = page.id.replace(/[^a-zA-Z0-9_-]/g, '');
       const target = safeResolve(this.dirs.content, month, `page_${safeId}.vsl.pq`);
       this.writeEncryptedFile(target, page, comp, lvl);
+      writtenContentPaths.add(target);
+    }
+    if (fs.existsSync(this.dirs.content)) {
+      for (const monthEntry of fs.readdirSync(this.dirs.content, { withFileTypes: true })) {
+        if (!monthEntry.isDirectory()) continue;
+        const mDir = path.join(this.dirs.content, monthEntry.name);
+        for (const fname of fs.readdirSync(mDir)) {
+          if (!fname.endsWith('.vsl.pq')) continue;
+          const full = path.join(mDir, fname);
+          if (!writtenContentPaths.has(full)) {
+            try { fs.unlinkSync(full); } catch { /* ignore */ }
+          }
+        }
+        try {
+          if (fs.readdirSync(mDir).length === 0) fs.rmdirSync(mDir);
+        } catch { /* ignore */ }
+      }
     }
 
     // 2. Global Separation: Themes in themes/
-    if (fs.existsSync(this.dirs.themes)) {
-      fs.rmSync(this.dirs.themes, { recursive: true, force: true });
-      fs.mkdirSync(this.dirs.themes, { recursive: true });
-    }
+    const writtenThemePaths = new Set<string>();
     for (const theme of state.themes) {
       const safeId = theme.id.replace(/[^a-zA-Z0-9_-]/g, '');
-      this.writeEncryptedFile(safeResolve(this.dirs.themes, `${safeId}.vsl.pq`), theme, comp, lvl);
+      const target = safeResolve(this.dirs.themes, `${safeId}.vsl.pq`);
+      this.writeEncryptedFile(target, theme, comp, lvl);
+      writtenThemePaths.add(target);
+    }
+    if (fs.existsSync(this.dirs.themes)) {
+      for (const fname of fs.readdirSync(this.dirs.themes)) {
+        if (!fname.endsWith('.vsl.pq')) continue;
+        const full = path.join(this.dirs.themes, fname);
+        if (!writtenThemePaths.has(full)) {
+          try { fs.unlinkSync(full); } catch { /* ignore */ }
+        }
+      }
     }
 
     // 3. Global Separation: Plugins in plugins/
@@ -1743,8 +1768,9 @@ export class FlatFileCmsStore {
       lvl
     );
 
-    // Refresh storage metrics and cache
+    // Refresh storage metrics, bump monotonic vault version, and update cache
     state.analytics.storageStats = this.computeStorageStats();
+    this.vaultVersion = Math.max(this.vaultVersion + 1, Date.now());
     this.stateCache = state;
   }
 
@@ -1903,7 +1929,9 @@ export class FlatFileCmsStore {
       }
     }
 
-    posts.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const orderedPosts = sortPostsByOrder(posts);
+    posts.length = 0;
+    posts.push(...orderedPosts);
     pages.sort((a, b) => a.order - b.order);
 
     const themes: ThemeConfig[] = [];

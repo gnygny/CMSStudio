@@ -21,6 +21,8 @@ interface PagesViewProps {
   state: CmsStateBundle;
   initialOpenId?: string;
   onStateChange: (next: CmsStateBundle) => void;
+  onOpenPreview?: (route: string) => void;
+  registerLeaveGuard?: (guard: ((proceed: () => void) => void) | null) => void;
 }
 
 function makeBlankPage(state: CmsStateBundle): PageEntry {
@@ -56,7 +58,13 @@ function makeBlankPage(state: CmsStateBundle): PageEntry {
   };
 }
 
-export const PagesView: React.FC<PagesViewProps> = ({ state, initialOpenId, onStateChange }) => {
+export const PagesView: React.FC<PagesViewProps> = ({
+  state,
+  initialOpenId,
+  onStateChange,
+  onOpenPreview,
+  registerLeaveGuard,
+}) => {
   const [editing, setEditing] = useState<{ entry: PageEntry; isNew: boolean } | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
 
@@ -117,18 +125,29 @@ export const PagesView: React.FC<PagesViewProps> = ({ state, initialOpenId, onSt
   if (editing) {
     return (
       <EntryEditor
+        key={editing.entry.id}
         kind="page"
         entry={editing.entry}
         state={state}
         isNew={editing.isNew}
         onCancel={() => setEditing(null)}
-        onSave={async (draft) => {
+        onOpenPreview={onOpenPreview}
+        registerLeaveGuard={registerLeaveGuard}
+        onSave={async (draft, note) => {
           const pageDraft = draft as PageEntry;
           const res = editing.isNew
-            ? await api.createPage(pageDraft)
-            : await api.updatePage(pageDraft.id, pageDraft);
+            ? await api.createPage({ ...pageDraft, revisionNote: note })
+            : await api.updatePage(pageDraft.id, { ...pageDraft, revisionNote: note });
           onStateChange(res.state);
           setEditing({ entry: res.page, isNew: false });
+          return res.page;
+        }}
+        onUpdateRevisions={async (revs) => {
+          if (editing.isNew) return;
+          const res = await api.updatePageRevisions(editing.entry.id, revs);
+          onStateChange(res.state);
+          const refreshed = res.state.pages.find((p) => p.id === editing.entry.id);
+          if (refreshed) setEditing({ entry: refreshed, isNew: false });
         }}
       />
     );

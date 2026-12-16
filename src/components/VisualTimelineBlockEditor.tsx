@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Copy,
+  FolderOpen,
   GitCommitHorizontal,
   Plus,
   Sparkles,
@@ -14,6 +15,7 @@ import type {
   VisualTimelineItem,
   VisualTimelineLayout,
 } from '../types/cms';
+import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
 const LAYOUT_OPTIONS: Array<{ id: VisualTimelineLayout; label: string; hint: string }> = [
   { id: 'alternating', label: 'Alternating Spine', hint: 'Left & right cards along a central timeline' },
@@ -91,6 +93,7 @@ export const VisualTimelineBlockEditor: React.FC<VisualTimelineBlockEditorProps>
   const layout: VisualTimelineLayout = data.visualTimelineLayout || 'alternating';
   const accent = data.visualTimelineAccent || '#2563eb';
   const showProgress = data.visualTimelineShowProgress !== false;
+  const [pickerIdx, setPickerIdx] = useState<number | null>(null);
   const imageMedia = media.filter(
     (m) => m.kind === 'image' || m.kind === 'vector' || m.kind === 'animated'
   );
@@ -532,22 +535,15 @@ export const VisualTimelineBlockEditor: React.FC<VisualTimelineBlockEditorProps>
                 placeholder="Image URL (optional)"
                 className="sm:col-span-4 px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
               />
-              <select
-                value=""
-                onChange={(e) => {
-                  const chosen = imageMedia.find((m) => m.id === e.target.value);
-                  if (chosen) updateItem(idx, { imageUrl: chosen.url });
-                }}
+              <button
+                type="button"
+                onClick={() => setPickerIdx(idx)}
                 aria-label={`Choose library image for milestone ${idx + 1}`}
-                className="sm:col-span-2 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300"
+                className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
               >
-                <option value="">Media…</option>
-                {imageMedia.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.title}
-                  </option>
-                ))}
-              </select>
+                <FolderOpen className="w-3 h-3 text-blue-600 shrink-0" />
+                <span className="truncate">{item.imageUrl ? 'Change' : 'Library…'}</span>
+              </button>
               <input
                 value={item.linkUrl || ''}
                 onChange={(e) => updateItem(idx, { linkUrl: e.target.value })}
@@ -564,6 +560,20 @@ export const VisualTimelineBlockEditor: React.FC<VisualTimelineBlockEditorProps>
           </div>
         ))}
       </div>
+
+      <MediaLibraryPickerModal
+        open={pickerIdx !== null}
+        media={media}
+        accept="image"
+        title={pickerIdx !== null ? `Choose Image for Milestone #${pickerIdx + 1}` : 'Choose Milestone Image'}
+        selectedUrls={pickerIdx !== null && items[pickerIdx]?.imageUrl ? [items[pickerIdx].imageUrl!] : []}
+        onClose={() => setPickerIdx(null)}
+        onSelect={(picked) => {
+          if (pickerIdx !== null && picked[0]) {
+            updateItem(pickerIdx, { imageUrl: picked[0].url });
+          }
+        }}
+      />
     </div>
   );
 };

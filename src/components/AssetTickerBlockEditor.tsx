@@ -28,6 +28,8 @@ import {
   ASSET_TICKER_DESIGNS,
   ASSET_TICKER_GROUPS,
   MIC_DIRECTORY,
+  buildSmoothSvgAreaPath,
+  buildSmoothSvgSplinePath,
   computeAthDrawdownPct,
   computeMarketRegime,
   computeOverallMarketSentiment,
@@ -38,6 +40,7 @@ import {
   getAssetHistorySeries,
   normalizeAssetTickerConfig,
   renderSparklineSvg,
+  resolveDisplayedAssets,
   searchInstrumentCatalog,
 } from '../utils/assetTicker';
 
@@ -57,6 +60,7 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
   const [activeCatFilter, setActiveCatFilter] = useState<'all' | AssetTickerCategory>('all');
   const [showAssetTable, setShowAssetTable] = useState(false);
   const [showInstrumentFinder, setShowInstrumentFinder] = useState(true);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(ASSET_TICKER_GROUPS[0]?.id || '');
   const [finderQuery, setFinderQuery] = useState('');
   const [selectedCatalogIds, setSelectedCatalogIds] = useState<string[]>([]);
   const [previewPeriod, setPreviewPeriod] = useState<AssetHistoryPeriod>(cfg.defaultPeriod || '1M');
@@ -76,12 +80,13 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
   };
 
   const visibleAssets = useMemo(() => {
-    return cfg.assets.filter((a) => {
-      if (!cfg.showCategories.includes(a.category)) return false;
+    const resolved = resolveDisplayedAssets(cfg);
+    if (cfg.displayMode === 'single') return resolved;
+    return resolved.filter((a) => {
       if (activeCatFilter !== 'all' && a.category !== activeCatFilter) return false;
       return true;
     });
-  }, [cfg.assets, cfg.showCategories, activeCatFilter]);
+  }, [cfg, activeCatFilter]);
 
   const sentiment = useMemo(() => computeOverallMarketSentiment(visibleAssets), [visibleAssets]);
   const designMeta = ASSET_TICKER_DESIGNS.find((d) => d.id === cfg.design) || ASSET_TICKER_DESIGNS[0];
@@ -115,10 +120,26 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
     setSelectedCatalogIds([]);
   };
 
-  const addGroupPack = (groupId: string) => {
+  const addGroupPack = (groupId: string, replaceExisting = false) => {
     const pack = ASSET_TICKER_GROUPS.find((g) => g.id === groupId);
     if (!pack) return;
     const items = ASSET_INSTRUMENT_CATALOG.filter((a) => pack.assetIds.includes(a.id));
+    if (replaceExisting && items.length > 0) {
+      const fresh = items.map((item) => ({
+        ...item,
+        id: `ast-${item.symbol.toLowerCase().replace(/[^a-z0-9]/g, '')}-${Date.now().toString(36).slice(-3)}`,
+        sparkline: item.sparkline ? [...item.sparkline] : undefined,
+      }));
+      const nextCats = Array.from(new Set(fresh.map((a) => a.category)));
+      setActiveChartAssetId(fresh[0].id);
+      patch({
+        assets: fresh,
+        showCategories: nextCats,
+        selectedChartAssetId: fresh[0].id,
+        singleAssetId: fresh[0].id,
+      });
+      return;
+    }
     addCatalogItems(items);
   };
 
@@ -204,7 +225,7 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
           <Landmark className="w-4 h-4 text-[var(--accent)]" />
           <span className="text-xs font-semibold text-[var(--ink)]">Bank &amp; Crypto Asset Ticker</span>
           <span className="text-[11px] font-mono text-[var(--muted)]">
-            10 Designs · Ticker &amp; ISO 10383 MIC · {visibleAssets.length} Active
+            20 Designs · Ticker &amp; ISO 10383 MIC · {visibleAssets.length} Selected
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -298,29 +319,78 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
             })}
           </div>
 
-          {/* Curated Group Packs */}
-          <div className="space-y-1.5">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-              Add Asset Groups (1-Click Batch)
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-              {ASSET_TICKER_GROUPS.map((pack) => (
-                <button
-                  key={pack.id}
-                  type="button"
-                  onClick={() => addGroupPack(pack.id)}
-                  className="flex items-start justify-between gap-2 p-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] text-left transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-[var(--ink)] truncate">{pack.label}</div>
-                    <div className="text-[10px] text-[var(--muted)] truncate">{pack.description}</div>
-                  </div>
-                  <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-mono font-semibold text-[var(--accent)]">
-                    <Plus className="w-3 h-3" /> {pack.assetIds.length}
+          {/* Add Asset Group Selector */}
+          <div className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="vsl-at-group-select"
+                className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]"
+              >
+                Add Asset Group
+              </label>
+              {(() => {
+                const activeGroup = ASSET_TICKER_GROUPS.find((g) => g.id === selectedGroupId);
+                return activeGroup ? (
+                  <span className="text-[10px] text-[var(--muted)] truncate max-w-[360px]">
+                    {activeGroup.description}
                   </span>
-                </button>
-              ))}
+                ) : null;
+              })()}
             </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <select
+                id="vsl-at-group-select"
+                value={selectedGroupId}
+                onChange={(e) => setSelectedGroupId(e.target.value)}
+                className="input-base text-xs flex-1"
+              >
+                {ASSET_TICKER_GROUPS.map((pack) => (
+                  <option key={pack.id} value={pack.id}>
+                    {pack.label} ({pack.assetIds.length} assets · {pack.mics.join(', ')})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => addGroupPack(selectedGroupId, false)}
+                className="btn-primary px-3 py-1.5 text-xs shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Group
+              </button>
+              <button
+                type="button"
+                onClick={() => addGroupPack(selectedGroupId, true)}
+                className="btn-secondary px-2.5 py-1.5 text-xs shrink-0"
+                title="Replace current asset selection with only this group"
+              >
+                Use Only Group
+              </button>
+            </div>
+          </div>
+
+          {/* Current Asset Selection Chips */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mr-1">
+              Selected Assets ({cfg.assets.length}):
+            </span>
+            {cfg.assets.map((asset) => (
+              <span
+                key={asset.id}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)] text-[11px] font-mono text-[var(--ink)]"
+              >
+                {asset.symbol}
+                {cfg.assets.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removeAsset(asset.id)}
+                    aria-label={`Remove ${asset.symbol}`}
+                    className="text-[var(--muted)] hover:text-rose-500"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </span>
+            ))}
           </div>
 
           {/* Catalog Search Results (One-by-one + multi-select checkbox) */}
@@ -380,11 +450,11 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
         </div>
       )}
 
-      {/* Design Selector Grid (10 Designs) */}
+      {/* Design Selector Grid (20 Designs) */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
           <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] flex items-center gap-1.5">
-            <Palette className="w-3.5 h-3.5" /> 10 Customizable Market Designs
+            <Palette className="w-3.5 h-3.5" /> 20 Customizable Market Designs
           </label>
           <span className="text-[11px] text-[var(--muted)]">{designMeta.summary}</span>
         </div>
@@ -411,6 +481,67 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Display Mode: Single Asset vs Multiple Assets */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 rounded-lg bg-[var(--canvas)] border border-[var(--border)]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">Display Scope:</span>
+          <div className="inline-flex rounded-lg border border-[var(--border)] overflow-hidden bg-[var(--surface)] text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = cfg.singleAssetId || activeChartAssetId || cfg.assets[0]?.id || '';
+                setActiveChartAssetId(targetId);
+                patch({ displayMode: 'single', singleAssetId: targetId, selectedChartAssetId: targetId });
+              }}
+              className={`px-3 py-1 font-semibold transition-colors ${
+                cfg.displayMode === 'single'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--ink)] hover:bg-[var(--canvas)]'
+              }`}
+            >
+              Single Asset
+            </button>
+            <button
+              type="button"
+              onClick={() => patch({ displayMode: 'multiple' })}
+              className={`px-3 py-1 font-semibold transition-colors ${
+                cfg.displayMode !== 'single'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--ink)] hover:bg-[var(--canvas)]'
+              }`}
+            >
+              Multiple Assets ({cfg.assets.length})
+            </button>
+          </div>
+        </div>
+        {cfg.displayMode === 'single' ? (
+          <div className="flex items-center gap-2 flex-1 min-w-[220px] justify-end">
+            <label htmlFor="vsl-at-single-select" className="text-[11px] font-medium text-[var(--muted)] whitespace-nowrap">
+              Featured Asset:
+            </label>
+            <select
+              id="vsl-at-single-select"
+              value={cfg.singleAssetId || cfg.assets[0]?.id || ''}
+              onChange={(e) => {
+                setActiveChartAssetId(e.target.value);
+                patch({ singleAssetId: e.target.value, selectedChartAssetId: e.target.value });
+              }}
+              className="input-base text-xs font-mono max-w-[280px]"
+            >
+              {cfg.assets.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.symbol} {a.mic ? `(${a.mic})` : ''} — {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <span className="text-[11px] text-[var(--muted)]">
+            Showing {visibleAssets.length} of {cfg.assets.length} tracked instruments
+          </span>
+        )}
       </div>
 
       {/* Main Controls Row */}
@@ -579,21 +710,23 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                   : 'Neutral Regime'}
               </span>
             )}
-            <div className="inline-flex rounded-md border border-current/15 overflow-hidden text-[11px]">
-              {(['all', ...cfg.showCategories] as Array<'all' | AssetTickerCategory>).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setActiveCatFilter(cat)}
-                  className={`px-2 py-1 font-medium transition-colors ${
-                    activeCatFilter === cat ? 'text-white' : 'opacity-75 hover:opacity-100'
-                  }`}
-                  style={activeCatFilter === cat ? { backgroundColor: cfg.accentColor } : undefined}
-                >
-                  {cat === 'all' ? 'All' : getAssetCategoryLabel(cat).split(' ')[0]}
-                </button>
-              ))}
-            </div>
+            {cfg.displayMode !== 'single' && (
+              <div className="inline-flex rounded-md border border-current/15 overflow-hidden text-[11px]">
+                {(['all', ...cfg.showCategories] as Array<'all' | AssetTickerCategory>).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setActiveCatFilter(cat)}
+                    className={`px-2 py-1 font-medium transition-colors ${
+                      activeCatFilter === cat ? 'text-white' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={activeCatFilter === cat ? { backgroundColor: cfg.accentColor } : undefined}
+                  >
+                    {cat === 'all' ? 'All' : getAssetCategoryLabel(cat).split(' ')[0]}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -680,11 +813,8 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                 v,
                 label: chartSeries.pointLabels[i] || chartSeries.labels[i] || `Pt ${i + 1}`,
               }));
-              const linePoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
-              const areaPath =
-                `M ${coords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} ` +
-                coords.map((c) => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ') +
-                ` L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+              const smoothLinePath = buildSmoothSvgSplinePath(coords, 0.55, padT, padT + plotH);
+              const areaPath = buildSmoothSvgAreaPath(coords, padT + plotH, 0.55, padT, padT + plotH);
               const activePoint = hoveredIdx !== null && coords[hoveredIdx] ? coords[hoveredIdx] : null;
               const deltaFromStartPct =
                 activePoint && chartSeries.startPrice > 0
@@ -732,13 +862,13 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                       );
                     })}
                     <path d={areaPath} fill={`url(#${gradId})`} />
-                    <polyline
+                    <path
+                      d={smoothLinePath}
                       fill="none"
                       stroke={lineStroke}
-                      strokeWidth="2.2"
+                      strokeWidth="2.4"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      points={linePoints}
                     />
                     {activePoint ? (
                       <>
@@ -825,8 +955,8 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {visibleAssets.slice(0, 6).map((asset) => {
+        <div className={`grid grid-cols-1 ${visibleAssets.length === 1 ? '' : 'sm:grid-cols-2 lg:grid-cols-3'} gap-2.5`}>
+          {visibleAssets.map((asset) => {
             const isUp = asset.change24hPct >= 0;
             const athDiff = computeAthDrawdownPct(asset.priceUsd, asset.athUsd);
             const isChartTarget = chartAsset?.id === asset.id;

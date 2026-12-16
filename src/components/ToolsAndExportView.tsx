@@ -11,12 +11,14 @@ import {
   RefreshCw,
   Zap,
   CheckCircle2,
-  MinusCircle,
+  Layers,
+  Puzzle,
+  AlertCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, EpubExportOptions, JsonExportOptions } from '../types/cms';
 import { sanitizeJsonFilename } from '../utils/jsonExport';
-import { analyzeExportFeatures } from '../utils/exportAnalyzer';
+import { analyzeDeepVaultExport } from '../utils/exportAnalyzer';
 import { EpubStudioPanel } from './EpubStudioPanel';
 import { JsonExportStudioPanel } from './JsonExportStudioPanel';
 
@@ -119,7 +121,12 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
     setBusy(true);
     try {
       const res = await api.buildStaticSite();
-      flash(`Pre-built ${res.builtFiles.length} static HTML5 files to verselio-store/public-build/.`);
+      const kbInfo = res.summary
+        ? ` (${(res.summary.cssBytes / 1024).toFixed(1)} KB CSS, ${(res.summary.jsBytes / 1024).toFixed(1)} KB JS, ${res.summary.enabledPluginIds.length} active plugins)`
+        : '';
+      flash(`Analyzed vault & rendered ${res.builtFiles.length} optimized HTML5 files${kbInfo}.`);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Static HTML5 build failed.');
     } finally {
       setBusy(false);
     }
@@ -133,15 +140,21 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
       onStateChange(res.state);
       setWxXml('');
       flash(`Imported ${res.importedPostsCount} post(s) and ${res.importedPagesCount} page(s) from WordPress WXR.`);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'WordPress WXR import failed.');
     } finally {
       setBusy(false);
     }
   };
 
   const handleSaveBackupPolicy = async () => {
-    const res = await api.saveCollection('cmsSettings', cmsDraft);
-    onStateChange(res.state);
-    flash('Backup schedule & retention policy saved.');
+    try {
+      const res = await api.saveCollection('cmsSettings', cmsDraft);
+      onStateChange(res.state);
+      flash('Backup schedule & retention policy saved.');
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Failed to save backup policy.');
+    }
   };
 
   return (
@@ -218,14 +231,13 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
 
       {/* EXPORT TAB */}
       {tab === 'export' && (() => {
-        const audit = analyzeExportFeatures(state);
-        const activeModules = audit.modules.filter((m) => m.included);
-        const strippedModules = audit.modules.filter((m) => !m.included);
-        const savedKb = (audit.estimatedSavedBytes / 1024).toFixed(1);
+        const deep = analyzeDeepVaultExport(state);
+        const activeModules = deep.manifest.modules.filter((m) => m.included);
+        const activeKb = (deep.estimatedActiveBundleBytes / 1024).toFixed(1);
         return (
         <div className="space-y-5">
-          {/* Pre-Export Tree-Shaking & Plugin Optimization Analyzer */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          {/* Pre-Export Deep Vault & Plugin Code Analysis */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
                 <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 flex items-center justify-center shrink-0">
@@ -233,73 +245,147 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
                 </div>
                 <div>
                   <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                    Pre-Export Tree-Shaking &amp; Plugin Optimization Audit
+                    Pre-Export Deep Vault &amp; Plugin Optimization Audit
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Automatically scans enabled/disabled plugins and published content blocks to strip unused CSS &amp; JavaScript before generating your static ZIP.
+                    Deeply inspects every post, page, nested block, theme setting, store gateway, and enabled plugin so every active plugin is published while keeping static HTML5/CSS/JS as light as possible.
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-4 text-xs shrink-0">
-                <div className="text-right">
+              <div className="flex items-center gap-3 shrink-0 flex-wrap">
+                <div className="text-right text-xs">
                   <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-sm">
-                    ~{savedKb} KB stripped ({audit.estimatedSavingsPct}%)
+                    {deep.estimatedHtmlFilesCount} HTML5 files · ~{activeKb} KB active modules
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    {activeModules.length} active · {strippedModules.length} omitted
+                    {deep.enabledPlugins.length} enabled plugins published · {deep.totalBlocksCount} blocks
+                    {deep.nestedBlocksCount > 0 ? ` (${deep.nestedBlocksCount} nested)` : ''}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleBuildStatic}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                  <span>Analyze &amp; Render Code</span>
+                </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Included in Export Bundle ({activeModules.length})</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {activeModules.map((mod) => (
-                    <div
-                      key={mod.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 text-xs"
-                    >
-                      <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                        {mod.label}
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-500 shrink-0">
-                        {((mod.estimatedCssBytes + mod.estimatedJsBytes) / 1024).toFixed(1)} KB
-                      </span>
-                    </div>
-                  ))}
-                  {activeModules.length === 0 && (
-                    <div className="text-xs text-slate-500 col-span-2">
-                      Core lightweight HTML5 shell only — zero optional plugin overhead.
-                    </div>
-                  )}
-                </div>
+            {/* Deep Section-by-Section Vault Analysis */}
+            <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-blue-600" />
+                <span>Deep Section Analysis Before Render ({deep.sections.length} Vault Sections)</span>
               </div>
-
-              <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                  <MinusCircle className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Tree-Shaken / Omitted to Keep Code Light ({strippedModules.length})</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {strippedModules.map((mod) => (
-                    <div
-                      key={mod.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50/50 dark:bg-slate-950/40 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500"
-                    >
-                      <span className="truncate line-through decoration-slate-400/70">{mod.label}</span>
-                      <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
-                        −{((mod.estimatedCssBytes + mod.estimatedJsBytes) / 1024).toFixed(1)} KB
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {deep.sections.map((sec) => (
+                  <div
+                    key={sec.id}
+                    className="p-3.5 rounded-lg bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        {sec.title}
                       </span>
+                      {sec.status === 'ready' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      )}
                     </div>
-                  ))}
-                </div>
+                    <div className="text-[11px] font-mono text-blue-700 dark:text-blue-400">
+                      {sec.summary}
+                    </div>
+                    <ul className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      {sec.details.map((line, i) => (
+                        <li key={i} className="leading-snug">
+                          • {line}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </div>
             </div>
+
+            {/* Enabled Plugins — All Active Plugins Are Published */}
+            <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <Puzzle className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Enabled Plugins Published in Build ({deep.enabledPlugins.length})</span>
+              </div>
+              {deep.enabledPlugins.length === 0 ? (
+                <div className="text-xs text-slate-500">
+                  No optional plugins enabled — exporting pure core HTML5/CSS/JS shell.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {deep.enabledPlugins.map((plg) => (
+                    <div
+                      key={plg.id}
+                      className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {plg.name}
+                        </span>
+                        <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 shrink-0">
+                          v{plg.version} · Published
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                        {plg.usageDetail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Active Runtime Code Modules Included */}
+            <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Optimized Runtime Modules Rendered ({activeModules.length})</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                {activeModules.map((mod) => (
+                  <div
+                    key={mod.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 text-xs"
+                  >
+                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                      {mod.label}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                      {((mod.estimatedCssBytes + mod.estimatedJsBytes) / 1024).toFixed(1)} KB
+                    </span>
+                  </div>
+                ))}
+                {activeModules.length === 0 && (
+                  <div className="text-xs text-slate-500 col-span-full">
+                    Core lightweight HTML5 shell only — zero optional runtime overhead.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {deep.preflightNotes.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                {deep.preflightNotes.map((note, idx) => (
+                  <div
+                    key={idx}
+                    className="text-[11px] text-slate-600 dark:text-slate-400 flex items-start gap-1.5"
+                  >
+                    <span className="text-blue-600 dark:text-blue-400 font-bold">›</span>
+                    <span>{note}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -526,9 +612,13 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  const res = await api.createBackup();
-                  onStateChange(res.state);
-                  flash('Created compressed ML-KEM-768 encrypted backup snapshot.');
+                  try {
+                    const res = await api.createBackup();
+                    onStateChange(res.state);
+                    flash('Created compressed ML-KEM-768 encrypted backup snapshot.');
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : 'Backup creation failed.');
+                  }
                 }}
                 className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
               >
@@ -564,9 +654,13 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      const res = await api.restoreBackup(bak.id);
-                      onStateChange(res.state);
-                      flash(`Restored snapshot ${bak.filename}.`);
+                      try {
+                        const res = await api.restoreBackup(bak.id);
+                        onStateChange(res.state);
+                        flash(`Restored snapshot ${bak.filename}.`);
+                      } catch (err) {
+                        flash(err instanceof Error ? err.message : 'Restore failed.');
+                      }
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
                   >
