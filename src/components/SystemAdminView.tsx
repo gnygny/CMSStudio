@@ -712,12 +712,16 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Site Name</label>
+                <label htmlFor="admin-blog-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Blog Title (Default: Verselio Studio)
+                </label>
                 <input
+                  id="admin-blog-title"
                   type="text"
                   value={siteDraft.siteName}
                   onChange={(e) => setSiteDraft((s) => ({ ...s, siteName: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  placeholder="Verselio Studio"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
@@ -726,7 +730,7 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
                   type="url"
                   value={siteDraft.siteUrl}
                   onChange={(e) => setSiteDraft((s) => ({ ...s, siteUrl: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
@@ -735,7 +739,7 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
                   type="number"
                   value={siteDraft.rssImageWidth}
                   onChange={(e) => setSiteDraft((s) => ({ ...s, rssImageWidth: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div>
@@ -744,9 +748,47 @@ export const SystemAdminView: React.FC<SystemAdminViewProps> = ({ state, onState
                   type="number"
                   value={siteDraft.rssImageHeight}
                   onChange={(e) => setSiteDraft((s) => ({ ...s, rssImageHeight: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-3">
+              <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Enable Website Search Feature
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    When disabled, the header search box, Search nav link, search.html, and search-index.json are omitted from exported code.
+                  </p>
+                </div>
+                <input
+                  id="admin-search-enabled"
+                  type="checkbox"
+                  checked={siteDraft.searchEnabled !== false}
+                  onChange={(e) => setSiteDraft((s) => ({ ...s, searchEnabled: e.target.checked }))}
+                  className="mt-0.5 rounded border-slate-300 text-blue-600 cursor-pointer shrink-0"
+                />
+              </label>
+
+              <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Hide Store from Published CMS Output
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    When enabled, store.html, store-data.json, Store buttons, and public checkout scripts are excluded completely.
+                  </p>
+                </div>
+                <input
+                  id="admin-store-hidden"
+                  type="checkbox"
+                  checked={Boolean(siteDraft.storeHidden)}
+                  onChange={(e) => setSiteDraft((s) => ({ ...s, storeHidden: e.target.checked }))}
+                  className="mt-0.5 rounded border-slate-300 text-blue-600 cursor-pointer shrink-0"
+                />
+              </label>
             </div>
 
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">

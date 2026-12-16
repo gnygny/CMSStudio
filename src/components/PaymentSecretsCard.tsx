@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Eye, EyeOff, Save, Trash2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Lock, Eye, EyeOff, Save, Trash2, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
 import { api, type PaymentSecretsStatus } from '../api/client';
 
 interface PaymentSecretsCardProps {
@@ -96,15 +96,22 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
       onSubmit={handleSave}
       className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
             <Lock className="w-4 h-4 text-blue-600" />
-            Payment Gateway Secret Keys
+            Payment Gateway Secret Keys (Quantum-Resistant Vault)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Sealed server-side with ML-KEM-768 + AES-256-GCM encryption. Never sent back in plaintext or included in exports.
+            Each Stripe, PayPal, and Shopify credential is sealed individually with FIPS 203 ML-KEM-768 + AES-256-GCM and decrypted ephemerally only during an active payment transaction.
           </p>
+        </div>
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] font-mono text-emerald-800 dark:text-emerald-300 shrink-0">
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+          <span>{status?.pqAlgorithm || 'ML-KEM-768+AES-256-GCM'}</span>
+          {status?.keyFingerprint && (
+            <span className="opacity-75">· {status.keyFingerprint.slice(0, 12)}</span>
+          )}
         </div>
       </div>
 
@@ -143,7 +150,7 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
               }`}
             >
               {status?.stripeConfigured
-                ? `${sourceLabel(status.stripeSource)} · ${status.stripeHint}`
+                ? `${status.stripePqSealed ? 'PQ-Sealed · ' : ''}${sourceLabel(status.stripeSource)} · ${status.stripeHint}`
                 : 'Not Configured'}
             </span>
           </div>
@@ -203,7 +210,7 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
               }`}
             >
               {status?.paypalConfigured
-                ? `${sourceLabel(status.paypalSource)} · ${status.paypalHint}`
+                ? `${status.paypalPqSealed ? 'PQ-Sealed · ' : ''}${sourceLabel(status.paypalSource)} · ${status.paypalHint}`
                 : 'Not Configured'}
             </span>
           </div>
@@ -263,7 +270,7 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
               }`}
             >
               {status?.shopifyConfigured
-                ? `${sourceLabel(status.shopifySource)} · ${status.shopifyHint}`
+                ? `${status.shopifyPqSealed ? 'PQ-Sealed · ' : ''}${sourceLabel(status.shopifySource)} · ${status.shopifyHint}`
                 : 'Not Configured (Cart Permalink works without token)'}
             </span>
           </div>

@@ -6,6 +6,8 @@ import {
   Check,
   Copy,
   Edit3,
+  Eye,
+  EyeOff,
   GripVertical,
   LayoutGrid,
   List,
@@ -463,6 +465,14 @@ export const PostsView: React.FC<PostsViewProps> = ({
                             <span>{author?.name || 'Author'}</span>
                             <span>·</span>
                             <span className="font-mono tabular-nums">Rev #{post.revisionCounter}</span>
+                            {post.hidden && (
+                              <>
+                                <span>·</span>
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium text-[11px]">
+                                  <EyeOff className="w-3 h-3" /> Hidden
+                                </span>
+                              </>
+                            )}
                             {post.paywall.enabled && (
                               <>
                                 <span>·</span>
@@ -534,6 +544,26 @@ export const PostsView: React.FC<PostsViewProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
+                            const nextHidden = !post.hidden;
+                            const res = await api.updatePost(post.id, {
+                              hidden: nextHidden,
+                              revisionNote: nextHidden ? 'Hidden from CMS output' : 'Restored visibility',
+                            });
+                            onStateChange(res.state);
+                          }}
+                          aria-label={post.hidden ? `Show ${post.title}` : `Hide ${post.title}`}
+                          title={post.hidden ? 'Show in CMS output' : 'Hide from CMS output'}
+                          className={`p-1.5 rounded-md border cursor-pointer ${
+                            post.hidden
+                              ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {post.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
                             const nextStatus: EntryStatus = post.status === 'archived' ? 'draft' : 'archived';
                             const res = await api.updatePost(post.id, {
                               status: nextStatus,
@@ -543,7 +573,7 @@ export const PostsView: React.FC<PostsViewProps> = ({
                           }}
                           aria-label={`Archive ${post.title}`}
                           className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                          title={post.status === 'archived' ? 'Restore to draft' : 'Archive (hide)'}
+                          title={post.status === 'archived' ? 'Restore to draft' : 'Archive'}
                         >
                           <Archive className="w-3.5 h-3.5" />
                         </button>

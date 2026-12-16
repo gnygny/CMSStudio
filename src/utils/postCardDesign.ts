@@ -49,6 +49,7 @@ export const DEFAULT_POST_CARD_DESIGN: PostCardDesignConfig = {
   showReadingTime: true,
   excerptLines: 3,
   showFullContent: false,
+  enableCardLink: true,
 };
 
 export interface PostCardPresetDefinition {
@@ -217,6 +218,7 @@ export function normalizePostCardDesign(cfg?: Partial<PostCardDesignConfig>): Po
   return {
     ...DEFAULT_POST_CARD_DESIGN,
     ...(cfg || {}),
+    enableCardLink: cfg?.enableCardLink !== false,
   };
 }
 

@@ -442,7 +442,7 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
             </button>
           )}
 
-          {(compactPreview || (!cfg.showStarVoting && !cfg.showHeartLike)) && (
+          {cfg.enableCardLink !== false && (compactPreview || (!cfg.showStarVoting && !cfg.showHeartLike)) && (
             <span
               className="text-[11px] font-semibold"
               style={{ color: isColorPanel ? '#ffffff' : isOverlay || isMirrorReflect ? '#93c5fd' : accent }}
@@ -558,7 +558,7 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
         {!compactPreview && (
           <div className="pt-1 flex items-center justify-between text-[11px] font-semibold" style={{ color: accent }}>
             <span>{post.monthFolder}</span>
-            <span>Read →</span>
+            {cfg.enableCardLink !== false && <span>Read →</span>}
           </div>
         )}
       </div>
@@ -860,7 +860,7 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
                 transition: isParallaxDepth ? 'transform 260ms ease' : undefined,
               }}
             >
-              {onOpen && !compactPreview ? (
+              {onOpen && !compactPreview && cfg.enableCardLink !== false ? (
                 <button
                   type="button"
                   onClick={() => onOpen(post)}
@@ -1114,17 +1114,19 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
               <span className="text-[11px] font-semibold text-white">
                 {author?.name || 'Editorial'} · {estimateReadingMinutes(post)} min
               </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setClickedFlipped(false);
-                  if (onOpen && !compactPreview) onOpen(post);
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white text-slate-900 text-[11px] font-bold hover:bg-white/90 cursor-pointer"
-              >
-                <span>Open Post</span>
-              </button>
+              {cfg.enableCardLink !== false && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setClickedFlipped(false);
+                    if (onOpen && !compactPreview) onOpen(post);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white text-slate-900 text-[11px] font-bold hover:bg-white/90 cursor-pointer"
+                >
+                  <span>Open Post</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

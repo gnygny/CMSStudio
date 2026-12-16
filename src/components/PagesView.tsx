@@ -8,6 +8,8 @@ import {
   CornerUpLeft,
   Copy,
   Edit3,
+  Eye,
+  EyeOff,
   Trash2,
   FileWarning,
   Link2,
@@ -226,6 +228,14 @@ export const PagesView: React.FC<PagesViewProps> = ({
                       <span>{page.status}</span>
                       <span>·</span>
                       <span>{page.template}</span>
+                      {page.hidden && (
+                        <>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium text-[11px]">
+                            <EyeOff className="w-3 h-3" /> Hidden
+                          </span>
+                        </>
+                      )}
                       {inbound.length > 0 && (
                         <>
                           <span>·</span>
@@ -275,6 +285,28 @@ export const PagesView: React.FC<PagesViewProps> = ({
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>Edit</span>
                   </button>
+                  {!page.is404 && (
+                    <button
+                      type="button"
+                      aria-label={page.hidden ? `Show ${page.title}` : `Hide ${page.title}`}
+                      title={page.hidden ? 'Show page in CMS output' : 'Hide page from CMS output'}
+                      onClick={async () => {
+                        const nextHidden = !page.hidden;
+                        const res = await api.updatePage(page.id, {
+                          hidden: nextHidden,
+                          revisionNote: nextHidden ? 'Hidden from CMS output' : 'Restored visibility',
+                        });
+                        onStateChange(res.state);
+                      }}
+                      className={`p-1.5 rounded border cursor-pointer ${
+                        page.hidden
+                          ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {page.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
                   {!page.is404 && (
                     <button
                       type="button"

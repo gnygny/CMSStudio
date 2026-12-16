@@ -27,6 +27,12 @@ export interface PaymentSecretsStatus {
   shopifyConfigured?: boolean;
   shopifyHint?: string;
   shopifySource?: 'vault' | 'env' | 'none';
+  stripePqSealed?: boolean;
+  paypalPqSealed?: boolean;
+  shopifyPqSealed?: boolean;
+  pqAlgorithm?: 'ML-KEM-768+AES-256-GCM';
+  keyFingerprint?: string;
+  decryptOnTransactionOnly?: boolean;
   updatedAt?: string;
 }
 
@@ -419,6 +425,15 @@ export class VerselioClient {
     });
   }
 
+  public requestCheckoutToken(): Promise<{
+    txToken: string;
+    idempotencyKey: string;
+    expiresAt: string;
+    pqAlgorithm: 'ML-KEM-768+AES-256-GCM';
+  }> {
+    return this.request('/api/store/checkout-token', { method: 'POST' });
+  }
+
   public fetchState(): Promise<CmsStateBundle> {
     return this.request<CmsStateBundle>('/api/cms/state');
   }
@@ -555,6 +570,8 @@ export class VerselioClient {
     gatewayId: string;
     paymentMethodDetail?: string;
     source?: 'admin-storefront' | 'public-store';
+    txToken?: string;
+    idempotencyKey?: string;
   }): Promise<{ ok: boolean; order: StoreOrder; state?: CmsStateBundle }> {
     return this.request('/api/store/checkout', {
       method: 'POST',

@@ -15,6 +15,8 @@ import {
   FileText,
   ShoppingBag,
   ExternalLink,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, StoreCoupon, StoreOrder, StoreProduct } from '../types/cms';
@@ -196,31 +198,85 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
 
   const activeCoupons = state.coupons.filter((c) => c.active);
 
+  const storeHidden = Boolean(state.siteSettings.storeHidden);
+
+  const toggleStoreVisibility = async () => {
+    const nextHidden = !storeHidden;
+    const res = await api.saveCollection('siteSettings', {
+      ...state.siteSettings,
+      storeHidden: nextHidden,
+    });
+    onStateChange(res.state);
+    setOrderNotice(
+      nextHidden
+        ? 'Store hidden — store.html, store-data.json, and storefront scripts are excluded from CMS output.'
+        : 'Store restored — store.html and storefront checkout are active in CMS output.'
+    );
+    setTimeout(() => setOrderNotice(null), 5000);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Store, Shopping Cart &amp; Checkout
-          </h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Store, Shopping Cart &amp; Checkout
+            </h1>
+            {storeHidden && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                <EyeOff className="w-3 h-3" />
+                Hidden from Site
+              </span>
+            )}
+          </div>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             Select editions and options, manage your shopping cart, apply coupons, and complete multi-gateway payments
           </p>
         </div>
 
-        {tab === 'storefront' && summary.itemCount > 0 && (
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button
             type="button"
-            onClick={() => setCheckoutOpen(true)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm cursor-pointer shrink-0"
+            onClick={() => void toggleStoreVisibility()}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+              storeHidden
+                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/70'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
           >
-            <ShoppingCart className="w-4 h-4" />
-            <span>
-              Checkout ({summary.itemCount} · {formatCurrency(summary.total)})
-            </span>
+            {storeHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            <span>{storeHidden ? 'Show Store on Site' : 'Hide Store from Site'}</span>
           </button>
-        )}
+
+          {tab === 'storefront' && summary.itemCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setCheckoutOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm cursor-pointer shrink-0"
+            >
+              <ShoppingCart className="w-4 h-4" />
+              <span>
+                Checkout ({summary.itemCount} · {formatCurrency(summary.total)})
+              </span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {storeHidden && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <span className="inline-flex items-center gap-2">
+            <EyeOff className="w-4 h-4 shrink-0" />
+            <span>
+              <strong>Store is currently hidden.</strong> It will not be rendered in your exported HTML5 site, navigation menus, sitemap, or search index, and public storefront checkout is locked.
+            </span>
+          </span>
+        </div>
+      )}
 
       {orderNotice && (
         <div

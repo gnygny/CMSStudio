@@ -3,10 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   deriveDeterministicPqKeyPair,
+  pqDecryptGatewaySecret,
   pqDecryptJson,
+  pqEncryptGatewaySecret,
   pqEncryptJson,
+  signTransactionPayload,
+  verifyTransactionSignature,
   type PasswordHashRecord,
+  type PaymentSecretGateway,
   type PqEnvelope,
+  type PqGatewaySecretEnvelope,
   type PqKeyPair,
 } from './crypto';
 import type {
@@ -70,16 +76,34 @@ export interface PaymentSecretsVault {
   updatedAt?: string;
 }
 
+interface SealedPaymentSecretsDiskRecord {
+  v: 'vsl-pq-payvault-2';
+  alg: 'ML-KEM-768+AES-256-GCM';
+  sealedStripe?: PqGatewaySecretEnvelope;
+  stripeHint?: string;
+  sealedPaypal?: PqGatewaySecretEnvelope;
+  paypalHint?: string;
+  sealedShopify?: PqGatewaySecretEnvelope;
+  shopifyHint?: string;
+  updatedAt?: string;
+}
+
 export interface PaymentSecretsStatus {
   stripeConfigured: boolean;
   stripeHint: string;
   stripeSource: 'vault' | 'env' | 'none';
+  stripePqSealed: boolean;
   paypalConfigured: boolean;
   paypalHint: string;
   paypalSource: 'vault' | 'env' | 'none';
+  paypalPqSealed: boolean;
   shopifyConfigured: boolean;
   shopifyHint: string;
   shopifySource: 'vault' | 'env' | 'none';
+  shopifyPqSealed: boolean;
+  pqAlgorithm: 'ML-KEM-768+AES-256-GCM';
+  keyFingerprint: string;
+  decryptOnTransactionOnly: boolean;
   updatedAt?: string;
 }
 
@@ -320,54 +344,192 @@ export class FlatFileCmsStore {
     this.writeEncryptedFile(authPath, record, 'gzip', 6);
   }
 
-  public getPaymentSecrets(): PaymentSecretsVault {
+  private readSealedPaymentRecord(): SealedPaymentSecretsDiskRecord {
     const secPath = safeResolve(this.dirs.config, 'payment-secrets.vsl.pq');
-    return this.readEncryptedFile<PaymentSecretsVault>(secPath) ?? {};
+    const raw = this.readEncryptedFile<SealedPaymentSecretsDiskRecord | PaymentSecretsVault>(secPath);
+    if (!raw) {
+      return { v: 'vsl-pq-payvault-2', alg: 'ML-KEM-768+AES-256-GCM' };
+    }
+    if ('v' in raw && raw.v === 'vsl-pq-payvault-2') {
+      return raw;
+    }
+    // Transparently migrate legacy plaintext-inside-outer-vault record to per-gateway ML-KEM-768 sealed envelopes
+    const legacy = raw as PaymentSecretsVault;
+    const migrated: SealedPaymentSecretsDiskRecord = {
+      v: 'vsl-pq-payvault-2',
+      alg: 'ML-KEM-768+AES-256-GCM',
+      updatedAt: legacy.updatedAt || new Date().toISOString(),
+    };
+    if (legacy.stripeSecretKey?.trim()) {
+      const clean = legacy.stripeSecretKey.trim();
+      migrated.sealedStripe = pqEncryptGatewaySecret('stripe', clean, this.keyPair.publicKey);
+      migrated.stripeHint = maskSecretHint(clean);
+    }
+    if (legacy.paypalClientSecret?.trim()) {
+      const clean = legacy.paypalClientSecret.trim();
+      migrated.sealedPaypal = pqEncryptGatewaySecret('paypal', clean, this.keyPair.publicKey);
+      migrated.paypalHint = maskSecretHint(clean);
+    }
+    if (legacy.shopifyStorefrontToken?.trim()) {
+      const clean = legacy.shopifyStorefrontToken.trim();
+      migrated.sealedShopify = pqEncryptGatewaySecret('shopify', clean, this.keyPair.publicKey);
+      migrated.shopifyHint = maskSecretHint(clean);
+    }
+    this.writeEncryptedFile(secPath, migrated, 'gzip', 6);
+    return migrated;
+  }
+
+  public getPaymentSecrets(): PaymentSecretsVault {
+    const rec = this.readSealedPaymentRecord();
+    const out: PaymentSecretsVault = { updatedAt: rec.updatedAt };
+    if (rec.sealedStripe) {
+      out.stripeSecretKey = pqDecryptGatewaySecret(rec.sealedStripe, 'stripe', this.keyPair.secretKey);
+    }
+    if (rec.sealedPaypal) {
+      out.paypalClientSecret = pqDecryptGatewaySecret(rec.sealedPaypal, 'paypal', this.keyPair.secretKey);
+    }
+    if (rec.sealedShopify) {
+      out.shopifyStorefrontToken = pqDecryptGatewaySecret(rec.sealedShopify, 'shopify', this.keyPair.secretKey);
+    }
+    return out;
   }
 
   public savePaymentSecrets(vault: PaymentSecretsVault): void {
     const secPath = safeResolve(this.dirs.config, 'payment-secrets.vsl.pq');
-    this.writeEncryptedFile(secPath, vault, 'gzip', 6);
+    const sealed: SealedPaymentSecretsDiskRecord = {
+      v: 'vsl-pq-payvault-2',
+      alg: 'ML-KEM-768+AES-256-GCM',
+      updatedAt: vault.updatedAt || new Date().toISOString(),
+    };
+    if (vault.stripeSecretKey?.trim()) {
+      const clean = vault.stripeSecretKey.trim();
+      sealed.sealedStripe = pqEncryptGatewaySecret('stripe', clean, this.keyPair.publicKey);
+      sealed.stripeHint = maskSecretHint(clean);
+    }
+    if (vault.paypalClientSecret?.trim()) {
+      const clean = vault.paypalClientSecret.trim();
+      sealed.sealedPaypal = pqEncryptGatewaySecret('paypal', clean, this.keyPair.publicKey);
+      sealed.paypalHint = maskSecretHint(clean);
+    }
+    if (vault.shopifyStorefrontToken?.trim()) {
+      const clean = vault.shopifyStorefrontToken.trim();
+      sealed.sealedShopify = pqEncryptGatewaySecret('shopify', clean, this.keyPair.publicKey);
+      sealed.shopifyHint = maskSecretHint(clean);
+    }
+    this.writeEncryptedFile(secPath, sealed, 'gzip', 6);
+  }
+
+  /**
+   * Decrypts a single gateway's ML-KEM-768 sealed secret strictly for the duration
+   * of a live payment transaction callback, never caching plaintext in memory.
+   */
+  public async withDecryptedPaymentSecret<T>(
+    gateway: PaymentSecretGateway,
+    transactionFn: (ctx: {
+      secret: string | null;
+      source: 'vault' | 'env' | 'none';
+      pqSealed: boolean;
+      keyFingerprint: string;
+    }) => Promise<T> | T
+  ): Promise<T> {
+    const rec = this.readSealedPaymentRecord();
+    let secret: string | null = null;
+    let source: 'vault' | 'env' | 'none' = 'none';
+    let pqSealed = false;
+
+    try {
+      if (gateway === 'stripe') {
+        if (rec.sealedStripe) {
+          secret = pqDecryptGatewaySecret(rec.sealedStripe, 'stripe', this.keyPair.secretKey);
+          source = 'vault';
+          pqSealed = true;
+        } else if (process.env.STRIPE_SECRET_KEY?.trim()) {
+          secret = process.env.STRIPE_SECRET_KEY.trim();
+          source = 'env';
+        }
+      } else if (gateway === 'paypal') {
+        if (rec.sealedPaypal) {
+          secret = pqDecryptGatewaySecret(rec.sealedPaypal, 'paypal', this.keyPair.secretKey);
+          source = 'vault';
+          pqSealed = true;
+        } else if (process.env.PAYPAL_CLIENT_SECRET?.trim()) {
+          secret = process.env.PAYPAL_CLIENT_SECRET.trim();
+          source = 'env';
+        }
+      } else if (gateway === 'shopify') {
+        if (rec.sealedShopify) {
+          secret = pqDecryptGatewaySecret(rec.sealedShopify, 'shopify', this.keyPair.secretKey);
+          source = 'vault';
+          pqSealed = true;
+        } else if (process.env.SHOPIFY_STOREFRONT_TOKEN?.trim()) {
+          secret = process.env.SHOPIFY_STOREFRONT_TOKEN.trim();
+          source = 'env';
+        }
+      }
+      return await transactionFn({
+        secret,
+        source,
+        pqSealed,
+        keyFingerprint: this.keyPair.fingerprint,
+      });
+    } finally {
+      secret = null;
+    }
+  }
+
+  public signTransaction(payload: string): string {
+    return signTransactionPayload(payload, this.keyPair.secretKey);
+  }
+
+  public verifyTransaction(payload: string, signature: string): boolean {
+    return verifyTransactionSignature(payload, signature, this.keyPair.secretKey);
   }
 
   public getPaymentSecretsStatus(): PaymentSecretsStatus {
-    const vault = this.getPaymentSecrets();
+    // Reads ONLY masked metadata hints — NEVER decrypts Stripe/PayPal/Shopify secrets during status checks
+    const rec = this.readSealedPaymentRecord();
     const envStripe = process.env.STRIPE_SECRET_KEY?.trim() || '';
     const envPaypal = process.env.PAYPAL_CLIENT_SECRET?.trim() || '';
     const envShopify = process.env.SHOPIFY_STOREFRONT_TOKEN?.trim() || '';
 
-    const activeStripe = vault.stripeSecretKey?.trim() || envStripe;
-    const stripeSource: 'vault' | 'env' | 'none' = vault.stripeSecretKey?.trim()
+    const stripeInVault = Boolean(rec.sealedStripe);
+    const stripeSource: 'vault' | 'env' | 'none' = stripeInVault
       ? 'vault'
       : envStripe
         ? 'env'
         : 'none';
 
-    const activePaypal = vault.paypalClientSecret?.trim() || envPaypal;
-    const paypalSource: 'vault' | 'env' | 'none' = vault.paypalClientSecret?.trim()
+    const paypalInVault = Boolean(rec.sealedPaypal);
+    const paypalSource: 'vault' | 'env' | 'none' = paypalInVault
       ? 'vault'
       : envPaypal
         ? 'env'
         : 'none';
 
-    const activeShopify = vault.shopifyStorefrontToken?.trim() || envShopify;
-    const shopifySource: 'vault' | 'env' | 'none' = vault.shopifyStorefrontToken?.trim()
+    const shopifyInVault = Boolean(rec.sealedShopify);
+    const shopifySource: 'vault' | 'env' | 'none' = shopifyInVault
       ? 'vault'
       : envShopify
         ? 'env'
         : 'none';
 
     return {
-      stripeConfigured: Boolean(activeStripe),
-      stripeHint: activeStripe ? maskSecretHint(activeStripe) : '',
+      stripeConfigured: stripeSource !== 'none',
+      stripeHint: stripeInVault ? rec.stripeHint || '••••' : envStripe ? maskSecretHint(envStripe) : '',
       stripeSource,
-      paypalConfigured: Boolean(activePaypal),
-      paypalHint: activePaypal ? maskSecretHint(activePaypal) : '',
+      stripePqSealed: stripeInVault,
+      paypalConfigured: paypalSource !== 'none',
+      paypalHint: paypalInVault ? rec.paypalHint || '••••' : envPaypal ? maskSecretHint(envPaypal) : '',
       paypalSource,
-      shopifyConfigured: Boolean(activeShopify),
-      shopifyHint: activeShopify ? maskSecretHint(activeShopify) : '',
+      paypalPqSealed: paypalInVault,
+      shopifyConfigured: shopifySource !== 'none',
+      shopifyHint: shopifyInVault ? rec.shopifyHint || '••••' : envShopify ? maskSecretHint(envShopify) : '',
       shopifySource,
-      updatedAt: vault.updatedAt,
+      shopifyPqSealed: shopifyInVault,
+      pqAlgorithm: 'ML-KEM-768+AES-256-GCM',
+      keyFingerprint: this.keyPair.fingerprint,
+      decryptOnTransactionOnly: true,
+      updatedAt: rec.updatedAt,
     };
   }
 
@@ -1182,7 +1344,7 @@ export class FlatFileCmsStore {
         name: 'Primary Header Navigation',
         position: 'header',
         items: [
-          { id: 'mi-1', label: 'Journal', linkType: 'page', target: '/index', openInNewTab: false, order: 0 },
+          { id: 'mi-1', label: 'Blog', linkType: 'blog', target: '/index', openInNewTab: false, order: 0 },
           { id: 'mi-2', label: 'About', linkType: 'page', target: '/about', openInNewTab: false, order: 1 },
           { id: 'mi-3', label: 'Security', linkType: 'page', target: '/security', openInNewTab: false, order: 2 },
           { id: 'mi-4', label: 'Editions Store', linkType: 'store', target: '/store', openInNewTab: false, order: 3 },
@@ -1496,6 +1658,8 @@ export class FlatFileCmsStore {
       pecrCompliantMode: true,
       zeroCookiesEnforced: true,
       zeroLocalStorageEnforced: true,
+      storeHidden: false,
+      searchEnabled: true,
       showTagsAtPostEnd: true,
       showTagsAtPageEnd: true,
       postNavigationEnabled: true,

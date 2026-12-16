@@ -109,6 +109,121 @@ export function pqDecryptJson<T>(envelope: PqEnvelope, secretKey: Uint8Array): T
   return JSON.parse(raw.toString('utf8')) as T;
 }
 
+export type PaymentSecretGateway = 'stripe' | 'paypal' | 'shopify';
+
+export interface PqGatewaySecretEnvelope {
+  v: 'vsl-pq-pay1';
+  alg: 'ML-KEM-768+AES-256-GCM';
+  gateway: PaymentSecretGateway;
+  kemCt: string;
+  iv: string;
+  tag: string;
+  data: string;
+  sealedAt: string;
+}
+
+/**
+ * Seals a single payment gateway secret (Stripe, PayPal, or Shopify) using
+ * FIPS 203 ML-KEM-768 + AES-256-GCM with domain-separated AAD and immediate
+ * zeroization of ephemeral key material.
+ */
+export function pqEncryptGatewaySecret(
+  gateway: PaymentSecretGateway,
+  plaintext: string,
+  publicKey: Uint8Array
+): PqGatewaySecretEnvelope {
+  const secretBuf = Buffer.from(plaintext, 'utf8');
+  const { cipherText, sharedSecret } = ml_kem768.encapsulate(publicKey);
+  const sharedBuf = Buffer.from(sharedSecret);
+  try {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', sharedBuf, iv);
+    cipher.setAAD(Buffer.from(`vsl-pq-pay1:${gateway}`, 'utf8'));
+    const encrypted = Buffer.concat([cipher.update(secretBuf), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return {
+      v: 'vsl-pq-pay1',
+      alg: 'ML-KEM-768+AES-256-GCM',
+      gateway,
+      kemCt: Buffer.from(cipherText).toString('base64'),
+      iv: iv.toString('base64'),
+      tag: tag.toString('base64'),
+      data: encrypted.toString('base64'),
+      sealedAt: new Date().toISOString(),
+    };
+  } finally {
+    secretBuf.fill(0);
+    sharedBuf.fill(0);
+    sharedSecret.fill(0);
+  }
+}
+
+/**
+ * Ephemerally decapsulates a sealed payment gateway secret solely for the
+ * duration of an active payment transaction and zeroes intermediate buffers.
+ */
+export function pqDecryptGatewaySecret(
+  envelope: PqGatewaySecretEnvelope,
+  expectedGateway: PaymentSecretGateway,
+  secretKey: Uint8Array
+): string {
+  if (!envelope || envelope.v !== 'vsl-pq-pay1' || envelope.gateway !== expectedGateway) {
+    throw new Error(`Invalid or mismatched PQ payment envelope for ${expectedGateway}`);
+  }
+  const kemCt = new Uint8Array(Buffer.from(envelope.kemCt, 'base64'));
+  const sharedSecret = ml_kem768.decapsulate(kemCt, secretKey);
+  const sharedBuf = Buffer.from(sharedSecret);
+  let decryptedBuf: Buffer | null = null;
+  try {
+    const iv = Buffer.from(envelope.iv, 'base64');
+    const tag = Buffer.from(envelope.tag, 'base64');
+    const data = Buffer.from(envelope.data, 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', sharedBuf, iv);
+    decipher.setAAD(Buffer.from(`vsl-pq-pay1:${expectedGateway}`, 'utf8'));
+    decipher.setAuthTag(tag);
+    decryptedBuf = Buffer.concat([decipher.update(data), decipher.final()]);
+    return decryptedBuf.toString('utf8');
+  } finally {
+    sharedBuf.fill(0);
+    sharedSecret.fill(0);
+    if (decryptedBuf) decryptedBuf.fill(0);
+  }
+}
+
+function deriveTxHmacKey(secretKey: Uint8Array): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(secretKey),
+      Buffer.from('verselio-tx-hmac-salt-v1', 'utf8'),
+      Buffer.from('verselio-payment-transaction-integrity', 'utf8'),
+      32
+    )
+  );
+}
+
+export function signTransactionPayload(payload: string, secretKey: Uint8Array): string {
+  const key = deriveTxHmacKey(secretKey);
+  try {
+    return crypto.createHmac('sha256', key).update(payload, 'utf8').digest('hex');
+  } finally {
+    key.fill(0);
+  }
+}
+
+export function verifyTransactionSignature(
+  payload: string,
+  signature: string,
+  secretKey: Uint8Array
+): boolean {
+  if (!signature || !/^[a-f0-9]{64}$/i.test(signature)) return false;
+  const expected = signTransactionPayload(payload, secretKey);
+  const a = Buffer.from(expected, 'hex');
+  const b = Buffer.from(signature, 'hex');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export interface PasswordHashRecord {
   alg: 'scrypt-N32768-r8-p1';
   salt: string;

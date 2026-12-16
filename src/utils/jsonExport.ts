@@ -175,6 +175,7 @@ function sanitizePostEntry(post: PostEntry, opts: JsonExportOptions): Record<str
     slug: post.slug,
     monthFolder: post.monthFolder,
     status: post.status,
+    hidden: Boolean(post.hidden),
     scheduledAt: post.scheduledAt,
     order: post.order,
     featured: post.featured,
@@ -228,6 +229,7 @@ function sanitizePageEntry(page: PageEntry, opts: JsonExportOptions): Record<str
     slug: page.slug,
     monthFolder: page.monthFolder,
     status: page.status,
+    hidden: Boolean(page.hidden),
     scheduledAt: page.scheduledAt,
     parentId: page.parentId,
     order: page.order,
@@ -300,7 +302,7 @@ export function buildJsonFeed11(
 ): Record<string, unknown> {
   const baseUrl = normalizeBaseUrl(state.siteSettings.siteUrl);
   const authorById = new Map(state.authors.map((a) => [a.id, a]));
-  const publishedPosts = sortPostsForExport(state.posts).filter((p) => p.status === 'published');
+  const publishedPosts = sortPostsForExport(state.posts).filter((p) => p.status === 'published' && !p.hidden);
 
   const toAbsoluteFeedUrl = (rawUrl: string | undefined): string | undefined => {
     if (!rawUrl) return undefined;
@@ -363,11 +365,11 @@ export function buildJsonExportPayload(
   const selected = new Set(opts.collections);
 
   const filteredPosts = sortPostsForExport(state.posts).filter((p) =>
-    opts.publishedOnly ? p.status === 'published' : true
+    opts.publishedOnly ? p.status === 'published' && !p.hidden : true
   );
   const filteredPages = [...state.pages]
     .sort((a, b) => a.order - b.order)
-    .filter((p) => (opts.publishedOnly ? p.status === 'published' : true));
+    .filter((p) => (opts.publishedOnly ? p.status === 'published' && !p.hidden : true));
 
   if (opts.format === 'json-feed') {
     const feed = buildJsonFeed11(state);

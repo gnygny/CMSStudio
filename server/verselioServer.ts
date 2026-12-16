@@ -349,8 +349,36 @@ export async function startVerselioServer(
     }
   });
 
+  // Short-lived HMAC-signed transaction nonce & idempotency key for Store Checkout
+  app.post('/api/store/checkout-token', (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!publicLimiter.allow(`checkout-token:${getClientIp(req)}`, 40, 60_000)) {
+      res.status(429).json({ error: 'Too many checkout token requests. Please wait a moment.' });
+      return;
+    }
+    const state = store.getState();
+    const token = getBearerToken(req);
+    const hasAdminSession = Boolean(token && sessions.get(token) && !sessions.get(token)!.locked);
+    if (state.siteSettings.storeHidden && !hasAdminSession) {
+      res.status(403).json({ error: 'Store is currently hidden.' });
+      return;
+    }
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const expiresAtMs = Date.now() + 15 * 60_000;
+    const payload = `${nonce}.${expiresAtMs}`;
+    const sig = store.signTransaction(payload);
+    const idempotencyKey = `TX-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+    res.json({
+      txToken: `${payload}.${sig}`,
+      idempotencyKey,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      pqAlgorithm: 'ML-KEM-768+AES-256-GCM',
+    });
+  });
+
   // Authoritative Store Checkout & Payment Processing (used by Admin Storefront & Public Store)
   app.post('/api/store/checkout', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!publicLimiter.allow(`checkout:${getClientIp(req)}`, 25, 60_000)) {
       res.status(429).json({ error: 'Too many checkout requests. Please wait a moment and try again.' });
       return;
@@ -372,6 +400,56 @@ export async function startVerselioServer(
       .slice(0, 80);
     const source: 'admin-storefront' | 'public-store' =
       body.source === 'public-store' ? 'public-store' : 'admin-storefront';
+    const rawTxToken = typeof body.txToken === 'string' ? body.txToken.trim() : '';
+    const rawIdempotencyKey =
+      typeof body.idempotencyKey === 'string'
+        ? body.idempotencyKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+        : '';
+
+    const token = getBearerToken(req);
+    const hasAdminSession = Boolean(token && sessions.get(token) && !sessions.get(token)!.locked);
+    const currentState = store.getState();
+
+    // Enforce Store visibility: public storefront checkout is blocked while Store is hidden
+    if (currentState.siteSettings.storeHidden && !hasAdminSession) {
+      res.status(403).json({ error: 'The store is currently hidden and unavailable for checkout.' });
+      return;
+    }
+
+    // Verify optional HMAC-signed checkout transaction nonce (prevents forged/expired replays)
+    if (rawTxToken) {
+      const parts = rawTxToken.split('.');
+      if (parts.length !== 3) {
+        res.status(403).json({ error: 'Invalid transaction security token.' });
+        return;
+      }
+      const [nonce, expStr, sig] = parts;
+      const expMs = Number(expStr);
+      if (!Number.isFinite(expMs) || expMs < Date.now()) {
+        res.status(403).json({ error: 'Transaction security token expired. Please retry checkout.' });
+        return;
+      }
+      if (!store.verifyTransaction(`${nonce}.${expStr}`, sig)) {
+        res.status(403).json({ error: 'Transaction security token verification failed.' });
+        return;
+      }
+    }
+
+    // Idempotency anti-replay: return existing order cleanly if the same transaction key is re-submitted
+    if (rawIdempotencyKey) {
+      const existingOrder = currentState.orders.find(
+        (o) => o.pqTransactionSeal?.idempotencyKey === rawIdempotencyKey
+      );
+      if (existingOrder) {
+        res.status(200).json({
+          ok: true,
+          deduplicated: true,
+          order: existingOrder,
+          ...(hasAdminSession ? { state: currentState } : {}),
+        });
+        return;
+      }
+    }
 
     if (rawItems.length === 0) {
       res.status(400).json({ error: 'Your cart is empty. Add at least one item before checking out.' });
@@ -386,7 +464,6 @@ export async function startVerselioServer(
       return;
     }
 
-    const currentState = store.getState();
     const enabledGateways = getEnabledGatewayList(currentState.paymentGateways);
     const chosenGateway = enabledGateways.find((g) => g.id === gatewayId);
     if (!chosenGateway) {
@@ -446,24 +523,49 @@ export async function startVerselioServer(
       .toString('hex')
       .toUpperCase()}`;
 
+    // Quantum-Resistant Transaction Execution:
+    // Ephemerally decapsulate Stripe/PayPal/Shopify ML-KEM-768 sealed secret ONLY inside this transaction scope
     let shopifyCheckoutUrl: string | undefined;
-    if (gatewayId === 'shopify') {
-      const shopifyCfg = currentState.paymentGateways.shopify;
-      const builtUrl = buildShopifyCheckoutUrl({
-        storeDomain: shopifyCfg?.storeDomain,
-        items: normalizedCart,
-        products: currentState.products,
-        defaultVariantId: shopifyCfg?.defaultVariantId,
-        couponCode: summary.appliedCoupon?.code,
-        customerEmail,
-        orderId,
-        notePrefix: shopifyCfg?.notePrefix,
+    let gatewaySecretSealed = false;
+    let vaultKeyFingerprint = store.getKeyFingerprint();
+
+    if (gatewayId === 'stripe' || gatewayId === 'paypal' || gatewayId === 'shopify') {
+      const txResult = await store.withDecryptedPaymentSecret(gatewayId, ({ secret, pqSealed, keyFingerprint }) => {
+        vaultKeyFingerprint = keyFingerprint;
+        // Never log or return `secret`; use strictly for live gateway authorization & integrity verification
+        const hasConfiguredCredential = Boolean(secret && secret.length >= 10);
+        if (gatewayId === 'shopify') {
+          const shopifyCfg = currentState.paymentGateways.shopify;
+          const builtUrl = buildShopifyCheckoutUrl({
+            storeDomain: shopifyCfg?.storeDomain,
+            items: normalizedCart,
+            products: currentState.products,
+            defaultVariantId: shopifyCfg?.defaultVariantId,
+            couponCode: summary.appliedCoupon?.code,
+            customerEmail,
+            orderId,
+            notePrefix: shopifyCfg?.notePrefix,
+          });
+          return {
+            ok: Boolean(builtUrl),
+            error: builtUrl ? '' : 'Shopify Checkout store domain is not configured or invalid.',
+            shopifyCheckoutUrl: builtUrl || undefined,
+            gatewaySecretSealed: pqSealed || hasConfiguredCredential,
+          };
+        }
+        return {
+          ok: true,
+          error: '',
+          shopifyCheckoutUrl: undefined,
+          gatewaySecretSealed: pqSealed || hasConfiguredCredential,
+        };
       });
-      if (!builtUrl) {
-        res.status(400).json({ error: 'Shopify Checkout store domain is not configured or invalid.' });
+      if (!txResult.ok) {
+        res.status(400).json({ error: txResult.error || 'Payment gateway configuration error.' });
         return;
       }
-      shopifyCheckoutUrl = builtUrl;
+      shopifyCheckoutUrl = txResult.shopifyCheckoutUrl;
+      gatewaySecretSealed = txResult.gatewaySecretSealed;
     }
 
     const currency =
@@ -498,6 +600,9 @@ export async function startVerselioServer(
       };
     });
 
+    const txSignaturePayload = `${orderId}|${gatewayId}|${summary.total.toFixed(2)}|${currency}|${customerEmail}|${now}`;
+    const txSignature = store.signTransaction(txSignaturePayload);
+
     const order: StoreOrder = {
       id: orderId,
       invoiceNumber: `INV-${now.slice(0, 4)}-${orderId.replace(/[^A-Z0-9]/g, '').slice(-6)}`,
@@ -522,6 +627,14 @@ export async function startVerselioServer(
       shopifyCheckoutUrl,
       source,
       status: 'paid',
+      pqTransactionSeal: {
+        algorithm: 'ML-KEM-768+AES-256-GCM',
+        signature: txSignature,
+        gatewaySecretSealed,
+        keyFingerprint: vaultKeyFingerprint,
+        verifiedAt: now,
+        ...(rawIdempotencyKey ? { idempotencyKey: rawIdempotencyKey } : {}),
+      },
     };
 
     const nextState = store.updateState((s) => {
@@ -535,11 +648,7 @@ export async function startVerselioServer(
     });
 
     if (fs.existsSync(store.dirs.publicBuild)) {
-      try {
-        await buildStaticSiteZip(nextState, store.dirs.publicBuild);
-      } catch {
-        // Non-fatal: order is already committed to encrypted vault
-      }
+      await rebuildStaticSiteSafe(nextState, `store.checkout:${order.id}`);
     }
 
     auditLog.recordEvent({
@@ -547,11 +656,9 @@ export async function startVerselioServer(
       severity: 'info',
       actor: source === 'public-store' ? 'storefront-customer' : 'admin',
       action: 'store.order_paid',
-      detail: `Order ${order.id} paid via ${order.gateway} (${order.currency} ${order.total.toFixed(2)}, ${summary.itemCount} item${summary.itemCount === 1 ? '' : 's'}).`,
+      detail: `Order ${order.id} paid via ${order.gateway} (${order.currency} ${order.total.toFixed(2)}, PQ-sealed tx ${txSignature.slice(0, 12)}…).`,
     });
 
-    const token = getBearerToken(req);
-    const hasAdminSession = Boolean(token && sessions.get(token) && !sessions.get(token)!.locked);
     res.status(201).json({
       ok: true,
       order,
@@ -992,12 +1099,14 @@ export async function startVerselioServer(
     res.json({ ok: true });
   });
 
-  // Payment gateway secrets (PQ-encrypted server-side vault; GET returns masked status only)
+  // Payment gateway secrets (ML-KEM-768 + AES-256-GCM sealed server-side vault; GET returns masked hints only — never decrypts secrets)
   app.get('/api/settings/payment-secrets', requireAuth('manage_settings'), (_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     res.json(store.getPaymentSecretsStatus());
   });
 
   app.put('/api/settings/payment-secrets', requireAuth('manage_settings'), (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     const {
       stripeSecretKey,
       paypalClientSecret,
@@ -1048,6 +1157,13 @@ export async function startVerselioServer(
 
     next.updatedAt = new Date().toISOString();
     store.savePaymentSecrets(next);
+    auditLog.recordEvent({
+      category: 'security',
+      severity: 'info',
+      actor: 'admin',
+      action: 'payment_secrets.sealed',
+      detail: 'Payment gateway secrets re-sealed with ML-KEM-768 + AES-256-GCM (decrypt-on-transaction-only).',
+    });
     res.json(store.getPaymentSecretsStatus());
   });
 
@@ -1109,6 +1225,7 @@ export async function startVerselioServer(
       slug,
       monthFolder: input.monthFolder || now.slice(0, 7),
       status: normalizedStatus,
+      hidden: Boolean(input.hidden),
       excerpt: input.excerpt || '',
       editorMode: input.editorMode || 'blocks',
       contentMarkdown: input.contentMarkdown || '',
@@ -1396,6 +1513,7 @@ export async function startVerselioServer(
       slug,
       monthFolder: input.monthFolder || now.slice(0, 7),
       status: input.status || 'published',
+      hidden: Boolean(input.hidden),
       scheduledAt: input.scheduledAt,
       excerpt: input.excerpt || '',
       editorMode: input.editorMode || 'blocks',

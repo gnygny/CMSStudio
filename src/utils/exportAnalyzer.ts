@@ -16,6 +16,7 @@ export interface ExportFeatureManifest {
   disabledPluginIds: string[];
   usedBlockTypes: ContentBlockType[];
   hasPublishedStore: boolean;
+  hasSearchFeature: boolean;
   hasScrollProgressBar: boolean;
   hasScrollReveal: boolean;
   hasCaptcha: boolean;
@@ -110,8 +111,8 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const enabledPluginIds = plugins.filter((p) => p.enabled).map((p) => p.id);
   const disabledPluginIds = plugins.filter((p) => !p.enabled).map((p) => p.id);
 
-  const publishedPosts = (state.posts || []).filter((p) => p.status === 'published');
-  const publishedPages = (state.pages || []).filter((p) => p.status === 'published');
+  const publishedPosts = (state.posts || []).filter((p) => p.status === 'published' && !p.hidden);
+  const publishedPages = (state.pages || []).filter((p) => p.status === 'published' && !p.hidden);
   const allPublished = [...publishedPosts, ...publishedPages];
 
   const blockSet = new Set<ContentBlockType>();
@@ -133,7 +134,8 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   );
   const hasScrollReveal = Boolean(scrollFx?.enabled !== false);
   const hasCaptcha = allPublished.some((e) => Boolean(e.captcha?.enabled));
-  const hasPublishedStore = (state.products || []).some((p) => p.active);
+  const hasPublishedStore = !state.siteSettings?.storeHidden && (state.products || []).some((p) => p.active);
+  const hasSearchFeature = state.siteSettings?.searchEnabled !== false;
 
   const hasPopupPlugin = enabledSet.has(POPUP_PLUGIN_ID);
   const hasTopToPagePlugin = enabledSet.has(TOP_TO_PAGE_PLUGIN_ID);
@@ -468,6 +470,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     disabledPluginIds,
     usedBlockTypes: Array.from(blockSet),
     hasPublishedStore,
+    hasSearchFeature,
     hasScrollProgressBar,
     hasScrollReveal,
     hasCaptcha,
@@ -577,10 +580,14 @@ export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
   const manifest = analyzeExportFeatures(state);
   const posts = state.posts || [];
   const pages = state.pages || [];
-  const publishedPosts = posts.filter((p) => p.status === 'published');
-  const draftPosts = posts.filter((p) => p.status !== 'published');
-  const publishedPages = pages.filter((p) => p.status === 'published');
-  const draftPages = pages.filter((p) => p.status !== 'published');
+  const storeHidden = Boolean(state.siteSettings?.storeHidden);
+  const searchEnabled = state.siteSettings?.searchEnabled !== false;
+  const publishedPosts = posts.filter((p) => p.status === 'published' && !p.hidden);
+  const hiddenPostsCount = posts.filter((p) => p.hidden).length;
+  const draftPosts = posts.filter((p) => p.status !== 'published' || p.hidden);
+  const publishedPages = pages.filter((p) => p.status === 'published' && !p.hidden);
+  const hiddenPagesCount = pages.filter((p) => p.hidden).length;
+  const draftPages = pages.filter((p) => p.status !== 'published' || p.hidden);
 
   const blockTypeCounts: Record<string, number> = {};
   const totals = { total: 0, nested: 0 };
@@ -591,7 +598,9 @@ export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
   }
 
   const pluginUsageMap: Record<string, string> = {
-    'plg-static-search': 'Publishes search.html & compressed search-index.json',
+    'plg-static-search': searchEnabled
+      ? 'Publishes search.html & compressed search-index.json'
+      : 'Search disabled in Site Settings — search.html & index omitted',
     'plg-plyr-engine':
       blockTypeCounts.media > 0
         ? `Used by ${blockTypeCounts.media} Plyr audio/video block(s)`
@@ -718,12 +727,19 @@ export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
     {
       id: 'sec-store',
       title: 'Store, Checkout & Digital Delivery',
-      summary: `${activeProducts.length} active product(s) · ${enabledGateways.length} gateway(s)`,
-      itemCount: activeProducts.length,
-      details: [
-        `Gateways: ${enabledGateways.length > 0 ? enabledGateways.join(', ') : 'None enabled'}`,
-        `${digitalProducts.length} digital download product(s) · ${(state.coupons || []).filter((c) => c.active).length} active coupon(s) · PDF invoice generator ready`,
-      ],
+      summary: storeHidden
+        ? 'Hidden — omitted from exported CMS code'
+        : `${activeProducts.length} active product(s) · ${enabledGateways.length} gateway(s)`,
+      itemCount: storeHidden ? 0 : activeProducts.length,
+      details: storeHidden
+        ? [
+            'Store visibility is set to Hidden — store.html, store-data.json, and storefront scripts are not emitted.',
+            'Public checkout API is locked while the store is hidden.',
+          ]
+        : [
+            `Gateways: ${enabledGateways.length > 0 ? enabledGateways.join(', ') : 'None enabled'}`,
+            `${digitalProducts.length} digital download product(s) · ${(state.coupons || []).filter((c) => c.active).length} active coupon(s) · ML-KEM-768 transaction sealing active`,
+          ],
       status: 'ready',
     },
     {
@@ -732,7 +748,9 @@ export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
       summary: `${(state.media || []).length} library item(s) · ${(state.galleries || []).length} gallery collection(s)`,
       itemCount: (state.media || []).length,
       details: [
-        'Generates rss.xml, feed.json, sitemap.xml, robots.txt, and search-index.json',
+        searchEnabled
+          ? 'Generates rss.xml, feed.json, sitemap.xml, robots.txt, and search-index.json'
+          : 'Generates rss.xml, feed.json, sitemap.xml, and robots.txt (Search disabled — search-index.json omitted)',
         'Universal server configs: .htaccess, nginx.conf, Caddyfile, web.config, _redirects, vercel.json',
       ],
       status: 'ready',
@@ -743,8 +761,19 @@ export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
   if (publishedPosts.length === 0 && publishedPages.length === 0) {
     preflightNotes.push('No published posts or pages found yet — publish at least one entry so visitors see content.');
   }
-  if (draftPosts.length > 0) {
-    preflightNotes.push(`${draftPosts.length} post(s) are currently draft or archived and excluded from the public build.`);
+  if (hiddenPostsCount > 0 || hiddenPagesCount > 0) {
+    preflightNotes.push(
+      `${hiddenPostsCount} post(s) and ${hiddenPagesCount} page(s) are marked Hidden and completely excluded from exported HTML, feeds, menus, and search.`
+    );
+  }
+  if (storeHidden) {
+    preflightNotes.push('Store is Hidden — store.html, store-data.json, and checkout scripts are omitted from the static build.');
+  }
+  if (!searchEnabled) {
+    preflightNotes.push('Website Search is disabled — search.html, search-index.json, and search UI are omitted from the build.');
+  }
+  if (draftPosts.length - hiddenPostsCount > 0) {
+    preflightNotes.push(`${draftPosts.length - hiddenPostsCount} post(s) are currently draft or archived and excluded from the public build.`);
   }
   if (manifest.hasPollBlock) {
     preflightNotes.push('Interactive Polls detected — unique-IP voting ledger synced for static + live endpoints.');
@@ -754,7 +783,8 @@ export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
   }
 
   const nonIndexPublishedPages = publishedPages.filter((p) => p.slug !== 'index' && !p.is404);
-  const estimatedHtmlFilesCount = 3 + publishedPosts.length + nonIndexPublishedPages.length + (page404 ? 1 : 0);
+  const baseStaticPages = 1 + (storeHidden ? 0 : 1) + (searchEnabled ? 1 : 0);
+  const estimatedHtmlFilesCount = baseStaticPages + publishedPosts.length + nonIndexPublishedPages.length + (page404 ? 1 : 0);
   const estimatedActiveBundleBytes = manifest.modules
     .filter((m) => m.included)
     .reduce((sum, m) => sum + m.estimatedCssBytes + m.estimatedJsBytes, 0);

@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   Image as ImageIcon,
   Eye,
+  EyeOff,
   AlertTriangle,
   FolderOpen,
 } from 'lucide-react';
@@ -1957,6 +1958,12 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
               <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white truncate">
                 {isNew ? `New ${kind === 'post' ? 'Post' : 'Page'}` : draft.title || 'Untitled'}
               </h1>
+              {draft.hidden && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 shrink-0">
+                  <EyeOff className="w-3 h-3" />
+                  Hidden
+                </span>
+              )}
               {isDirty && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300/70 dark:border-amber-800 shrink-0">
                   Unsaved changes
@@ -2469,6 +2476,25 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                     />
                   </div>
                 </div>
+
+                <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 cursor-pointer">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                      <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Hide {isPost ? 'Post' : 'Page'} from CMS Output</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      When hidden, this {isPost ? 'post' : 'page'} will not be rendered in exported HTML, menus, feeds, or search.
+                    </p>
+                  </div>
+                  <input
+                    id="entry-hidden-toggle"
+                    type="checkbox"
+                    checked={Boolean(draft.hidden)}
+                    onChange={(e) => setField('hidden', e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-blue-600 cursor-pointer shrink-0"
+                  />
+                </label>
 
                 {!isPost && draft.status === 'scheduled' && (
                   <div>

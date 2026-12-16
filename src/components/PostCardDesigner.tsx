@@ -11,6 +11,7 @@ import {
   FileText,
   Heart,
   LayoutGrid,
+  Link2,
   Moon,
   Palette,
   Plus,
@@ -1373,6 +1374,19 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({
                   <Star className="w-3.5 h-3.5 text-amber-500" />
                   <span>Interactive Features &amp; Metadata</span>
                 </div>
+
+                <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-blue-600" /> Enable Post Card Link
+                  </span>
+                  <input
+                    id="postcard-enable-link"
+                    type="checkbox"
+                    checked={draft.enableCardLink !== false}
+                    onChange={(e) => updateDraft('enableCardLink', e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 cursor-pointer"
+                  />
+                </label>
 
                 <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                   <span className="inline-flex items-center gap-1.5">

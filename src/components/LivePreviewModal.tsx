@@ -53,10 +53,13 @@ export const LivePreviewModal: React.FC<LivePreviewModalProps> = ({
     pluginsCount?: number;
   } | null>(null);
 
+  const storeHidden = Boolean(state?.siteSettings?.storeHidden);
+  const searchEnabled = state?.siteSettings?.searchEnabled !== false;
+
   const publishedPages = useMemo(
     () =>
       [...(state?.pages || [])]
-        .filter((p) => p.status === 'published' && !p.is404 && p.slug !== 'index')
+        .filter((p) => p.status === 'published' && !p.hidden && !p.is404 && p.slug !== 'index')
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     [state?.pages]
   );
@@ -64,7 +67,7 @@ export const LivePreviewModal: React.FC<LivePreviewModalProps> = ({
   const publishedPosts = useMemo(
     () =>
       [...(state?.posts || [])]
-        .filter((p) => p.status === 'published')
+        .filter((p) => p.status === 'published' && !p.hidden)
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     [state?.posts]
   );
@@ -141,30 +144,34 @@ export const LivePreviewModal: React.FC<LivePreviewModalProps> = ({
                 <Home className="w-3 h-3" />
                 <span>Home</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setRoute('store.html')}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                  route === 'store.html'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                <ShoppingBag className="w-3 h-3" />
-                <span>Store</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoute('search.html')}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                  route === 'search.html'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                <Search className="w-3 h-3" />
-                <span>Site Search</span>
-              </button>
+              {!storeHidden && (
+                <button
+                  type="button"
+                  onClick={() => setRoute('store.html')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                    route === 'store.html'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <ShoppingBag className="w-3 h-3" />
+                  <span>Store</span>
+                </button>
+              )}
+              {searchEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setRoute('search.html')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                    route === 'search.html'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Search className="w-3 h-3" />
+                  <span>Site Search</span>
+                </button>
+              )}
             </div>
             {(publishedPages.length > 0 || publishedPosts.length > 0) && (
               <select
@@ -174,8 +181,8 @@ export const LivePreviewModal: React.FC<LivePreviewModalProps> = ({
                 className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] font-medium text-slate-800 dark:text-slate-100 max-w-[240px]"
               >
                 <option value="index.html">Home (index.html)</option>
-                <option value="store.html">Store (store.html)</option>
-                <option value="search.html">Site Search (search.html)</option>
+                {!storeHidden && <option value="store.html">Store (store.html)</option>}
+                {searchEnabled && <option value="search.html">Site Search (search.html)</option>}
                 {publishedPages.length > 0 && (
                   <optgroup label="Published Pages">
                     {publishedPages.map((p) => {

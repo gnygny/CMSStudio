@@ -1062,6 +1062,7 @@ export interface BaseEntry {
   slug: string;
   monthFolder: string; // YYYY-MM
   status: EntryStatus;
+  hidden?: boolean;
   scheduledAt?: string;
   excerpt: string;
   editorMode: EditorMode;
@@ -1288,10 +1289,11 @@ export interface Blueprint {
 export interface MenuItemNode {
   id: string;
   label: string;
-  linkType: 'page' | 'post' | 'tag' | 'category' | 'custom' | 'store';
+  linkType: 'blog' | 'page' | 'post' | 'tag' | 'category' | 'custom' | 'store';
   target: string;
   openInNewTab: boolean;
   order: number;
+  children?: MenuItemNode[];
 }
 
 export interface MenuCollection {
@@ -1429,6 +1431,14 @@ export interface StoreOrder {
   shopifyCheckoutUrl?: string;
   source?: 'admin-storefront' | 'public-store';
   status: 'paid' | 'pending' | 'fulfilled';
+  pqTransactionSeal?: {
+    algorithm: 'ML-KEM-768+AES-256-GCM';
+    signature: string;
+    gatewaySecretSealed: boolean;
+    keyFingerprint: string;
+    verifiedAt: string;
+    idempotencyKey?: string;
+  };
 }
 
 export interface ThemeBlock {
@@ -1634,6 +1644,7 @@ export interface PostCardDesignConfig {
   showTags: boolean;
   showReadingTime: boolean;
   showFullContent?: boolean;
+  enableCardLink?: boolean;
   excerptLines: 2 | 3 | 4;
 }
 
@@ -1910,6 +1921,8 @@ export interface SiteSettings {
   pecrCompliantMode: boolean;
   zeroCookiesEnforced: boolean;
   zeroLocalStorageEnforced: boolean;
+  storeHidden?: boolean;
+  searchEnabled?: boolean;
   showTagsAtPostEnd?: boolean;
   showTagsAtPageEnd?: boolean;
   postNavigationEnabled?: boolean;

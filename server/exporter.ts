@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { DEMO_AUDIO_SPECS, getDemoAudioBuffer, resolveDemoAudioIdFromUrl } from './demoAudio';
-import type { CmsStateBundle, EpubExportOptions, PageEntry, PostEntry } from '../src/types/cms';
+import type { CmsStateBundle, EpubExportOptions, MenuItemNode, PageEntry, PostEntry } from '../src/types/cms';
 import { escapeHtml, markdownToSafeHtml, renderEntryBodyHtml, sanitizeUrl } from '../src/utils/content';
 import {
   buildImageFilterCss,
@@ -121,7 +121,7 @@ function guessImageMime(filename: string): string {
 export function generateRssXml(state: CmsStateBundle): string {
   const { siteSettings, posts, authors } = state;
   const published = sortPostsByOrder(posts)
-    .filter((p) => p.status === 'published')
+    .filter((p) => p.status === 'published' && !p.hidden)
     .slice(0, siteSettings.rssItemLimit || 20);
 
   const itemsXml = published
@@ -167,12 +167,18 @@ export function generateSitemapXml(state: CmsStateBundle): string {
     { loc: `${base}/`, lastmod: new Date().toISOString() },
   ];
 
-  for (const post of sortPostsByOrder(state.posts).filter((p) => p.status === 'published' && !p.seo.noIndex)) {
+  for (const post of sortPostsByOrder(state.posts).filter((p) => p.status === 'published' && !p.hidden && !p.seo.noIndex)) {
     urls.push({ loc: `${base}/posts/${post.slug}.html`, lastmod: post.updatedAt });
   }
-  for (const page of state.pages.filter((p) => p.status === 'published' && !p.is404 && !p.seo.noIndex)) {
+  for (const page of state.pages.filter((p) => p.status === 'published' && !p.hidden && !p.is404 && !p.seo.noIndex)) {
     const pLoc = page.slug === 'index' ? `${base}/` : `${base}/${page.slug}.html`;
     urls.push({ loc: pLoc, lastmod: page.updatedAt });
+  }
+  if (!state.siteSettings.storeHidden) {
+    urls.push({ loc: `${base}/store.html`, lastmod: new Date().toISOString() });
+  }
+  if (state.siteSettings.searchEnabled !== false) {
+    urls.push({ loc: `${base}/search.html`, lastmod: new Date().toISOString() });
   }
 
   const body = urls
@@ -576,6 +582,14 @@ header .brand{font-family:${headingFont};font-weight:700;font-size:1.15rem;color
 header nav{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
 header nav a{color:var(--ink);text-decoration:none;font-size:.92rem;opacity:.84}
 header nav a:hover{opacity:1;color:var(--accent)}
+.vsl-nav-group{position:relative;display:inline-flex;align-items:center;gap:4px}
+.vsl-nav-caret{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:none;border-radius:6px;background:transparent;color:var(--ink);opacity:.72;cursor:pointer;font-size:.72rem;line-height:1;transition:transform .18s ease,opacity .15s,background .15s}
+.vsl-nav-caret:hover,.vsl-nav-group.is-open .vsl-nav-caret{opacity:1;background:var(--surface);color:var(--accent)}
+.vsl-nav-group.is-open .vsl-nav-caret{transform:rotate(180deg)}
+.vsl-nav-submenu{position:absolute;top:calc(100% + 8px);left:0;min-width:190px;padding:6px;border-radius:var(--radius);border:var(--border);background:var(--canvas);box-shadow:0 16px 36px -14px rgba(15,23,42,.28);display:none;flex-direction:column;gap:2px;z-index:60}
+.vsl-nav-group:hover>.vsl-nav-submenu,.vsl-nav-group:focus-within>.vsl-nav-submenu,.vsl-nav-group.is-open>.vsl-nav-submenu{display:flex}
+.vsl-nav-submenu a{display:block;padding:8px 11px;border-radius:calc(var(--radius) * 0.7);font-size:.86rem;opacity:.88;white-space:nowrap}
+.vsl-nav-submenu a:hover{background:var(--surface);opacity:1;color:var(--accent)}
 .site-actions{display:flex;align-items:center;gap:10px;position:relative;flex-wrap:wrap}
 .vsl-theme-toggle{display:inline-flex;align-items:center;gap:6px;padding:8px 11px;border-radius:var(--radius);border:var(--border);background:var(--surface);color:var(--ink);font:inherit;font-size:.82rem;font-weight:600;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s,background-color .15s}
 .vsl-theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
@@ -952,6 +966,8 @@ ${buildModernBlocksStaticCss(manifest)}
 
 function buildStaticRuntimeScript(state: CmsStateBundle): string {
   const manifest = analyzeExportFeatures(state);
+  const searchEnabled = state.siteSettings.searchEnabled !== false;
+  const storeVisible = !state.siteSettings.storeHidden;
   const theme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
@@ -1112,6 +1128,75 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     });
   }` : ''}
 
+  function esc(str){
+    return String(str || '')
+      .replace(/&/g,'&amp;')
+      .replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;')
+      .replace(/'/g,'&#39;');
+  }
+
+  function safeSiteUrl(raw){
+    var s = String(raw || '').replace(/[\\u0000-\\u001f\\u007f]/g, '').trim();
+    if (!s) return '#';
+    if (/^\\/\\//.test(s)) return '#';
+    if (/^(https?:\\/\\/|\\/|\\.\\.\\/|\\.\\/|#|assets\\/|posts\\/|data:(?:image|video)\\/(?:png|jpe?g|webp|gif|avif|mp4|webm|ogg);base64,)/i.test(s)) {
+      return s;
+    }
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
+      return s;
+    }
+    return '#';
+  }
+
+  // Accessible top navigation sub-menus (touch/click/Escape support)
+  var navGroups = document.querySelectorAll('.vsl-nav-group');
+  if (navGroups.length) {
+    each(navGroups, function(group){
+      var toggle = group.querySelector('[data-vsl-submenu-toggle]');
+      var parentLink = group.querySelector('.vsl-nav-parent');
+      function setOpen(next){
+        group.classList.toggle('is-open', next);
+        if (toggle) toggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+      }
+      if (toggle) {
+        toggle.addEventListener('click', function(e){
+          e.preventDefault();
+          e.stopPropagation();
+          var willOpen = !group.classList.contains('is-open');
+          each(navGroups, function(g){ if (g !== group) { g.classList.remove('is-open'); var t = g.querySelector('[data-vsl-submenu-toggle]'); if (t) t.setAttribute('aria-expanded', 'false'); } });
+          setOpen(willOpen);
+        });
+      }
+      if (parentLink && parentLink.getAttribute('href') === '#') {
+        parentLink.addEventListener('click', function(e){
+          e.preventDefault();
+          setOpen(!group.classList.contains('is-open'));
+        });
+      }
+    });
+    document.addEventListener('click', function(e){
+      each(navGroups, function(group){
+        if (!group.contains(e.target)) {
+          group.classList.remove('is-open');
+          var t = group.querySelector('[data-vsl-submenu-toggle]');
+          if (t) t.setAttribute('aria-expanded', 'false');
+        }
+      });
+    });
+    document.addEventListener('keydown', function(e){
+      if (e.key === 'Escape') {
+        each(navGroups, function(group){
+          group.classList.remove('is-open');
+          var t = group.querySelector('[data-vsl-submenu-toggle]');
+          if (t) t.setAttribute('aria-expanded', 'false');
+        });
+      }
+    });
+  }
+
+  ${searchEnabled ? `
   // 2. Built-In Website Search Engine (inline bootstrap + live JSON fallback + magnifying glass trigger)
   var bootstrapSearchEl = document.getElementById('vsl-search-bootstrap');
   var bootstrapSearchItems = null;
@@ -1140,28 +1225,6 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     if (tags.indexOf(q) !== -1) s += 5;
     if (excerpt.indexOf(q) !== -1) s += 3;
     return s;
-  }
-
-  function esc(str){
-    return String(str || '')
-      .replace(/&/g,'&amp;')
-      .replace(/</g,'&lt;')
-      .replace(/>/g,'&gt;')
-      .replace(/"/g,'&quot;')
-      .replace(/'/g,'&#39;');
-  }
-
-  function safeSiteUrl(raw){
-    var s = String(raw || '').replace(/[\\u0000-\\u001f\\u007f]/g, '').trim();
-    if (!s) return '#';
-    if (/^\\/\\//.test(s)) return '#';
-    if (/^(https?:\\/\\/|\\/|\\.\\.\\/|\\.\\/|#|assets\\/|posts\\/|data:(?:image|video)\\/(?:png|jpe?g|webp|gif|avif|mp4|webm|ogg);base64,)/i.test(s)) {
-      return s;
-    }
-    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
-      return s;
-    }
-    return '#';
   }
 
   var headerInput = document.querySelector('[data-vsl-search-input]');
@@ -1282,7 +1345,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       });
     });
     renderPageResults();
-  }
+  }` : ''}
 
   // 3. Post Card 3D Perspective Tilt, 3D Depth Parallax & Image Pointer Parallax
   if (!reduce) {
@@ -1585,6 +1648,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     });
   });
 
+  ${storeVisible ? `
   // 6. Interactive Public Store: Variant Selection, Shopping Cart Drawer & 3-Step Payment Process
   var storeRoot = document.querySelector('[data-vsl-store-root]');
   if (storeRoot) {
@@ -1992,11 +2056,21 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
             renderCheckoutModal();
           }
 
-          fetch('/api/store/checkout', {
+          fetch('/api/store/checkout-token', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify(payload)
+            body: '{}'
+          }).then(function(tr){
+            return tr.ok ? tr.json() : null;
+          }).catch(function(){ return null; }).then(function(tok){
+            var securedPayload = Object.assign({}, payload, tok && tok.txToken ? { txToken: tok.txToken, idempotencyKey: tok.idempotencyKey } : {});
+            return fetch('/api/store/checkout', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify(securedPayload)
+            });
           }).then(function(r){
             return r.json().then(function(d){ return { ok: r.ok, status: r.status, data: d }; });
           }).then(function(res){
@@ -2164,7 +2238,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
         }
       })
       .catch(function(){});
-  }
+  }` : ''}
 
   ${manifest.hasPopupPlugin ? `
   // 10. Magnific-Popup inspired multi-popup controller (timers, animations, Esc/click dismiss, redirect)
@@ -3138,9 +3212,18 @@ function buildSitePluginInjections(
       const labelHtml = tCfg.label
         ? `<span class="vsl-ticker-label">${escapeHtml(tCfg.label)}</span>`
         : '';
+      const storeHiddenInPlg = Boolean(state.siteSettings.storeHidden);
+      const searchDisabledInPlg = state.siteSettings.searchEnabled === false;
       const passHtml = tCfg.items
         .map((item) => {
-          const href = resolveTickerLinkHref(item.linkUrl, depthPrefix);
+          let href = resolveTickerLinkHref(item.linkUrl, depthPrefix);
+          const normHref = (href || '').replace(/^(\.\.\/)+/, '').replace(/^\/+/, '').toLowerCase();
+          if (storeHiddenInPlg && (normHref === 'store.html' || normHref === 'store')) {
+            href = '';
+          }
+          if (searchDisabledInPlg && (normHref === 'search.html' || normHref === 'search')) {
+            href = '';
+          }
           const content = href
             ? `<a href="${escapeHtml(href)}"${item.openInNewTab ? ' target="_blank" rel="noopener noreferrer"' : ''}>${escapeHtml(item.text)}</a>`
             : `<span>${escapeHtml(item.text)}</span>`;
@@ -3274,43 +3357,133 @@ function buildHtmlDocument(
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
   const modes = resolveThemeColorModes(theme);
   const scroll = normalizeScrollEffects(theme?.scrollEffects);
+  const searchEnabled = state.siteSettings.searchEnabled !== false;
+  const storeHidden = Boolean(state.siteSettings.storeHidden);
   const headerMenu = state.menus.find((m) => m.position === 'header') || state.menus[0];
   const seenNavHrefs = new Set<string>();
-  const navItems: Array<{ label: string; href: string }> = [];
-  for (const item of headerMenu?.items || []) {
-    const cleanTarget = item.target.replace(/^\//, '');
-    const relHref =
-      item.target === '/index' || cleanTarget === 'index'
-        ? 'index.html'
-        : item.target === '/store' || cleanTarget === 'store'
-          ? 'store.html'
-          : `${cleanTarget}.html`;
-    if (!seenNavHrefs.has(relHref)) {
-      seenNavHrefs.add(relHref);
-      navItems.push({ label: item.label, href: `${depthPrefix}${relHref}` });
+  const pageBySlug = new Map(state.pages.map((p) => [p.slug, p]));
+  const postBySlug = new Map(state.posts.map((p) => [p.slug, p]));
+
+  const resolveMenuHref = (item: MenuItemNode): { href: string; dedupeKey: string } | null => {
+    const rawTarget = String(item.target || '').trim();
+    const cleanTarget = rawTarget.replace(/^\/+/, '');
+    if (item.linkType === 'blog' || rawTarget === '/index' || cleanTarget === 'index' || cleanTarget === 'index.html') {
+      return { href: `${depthPrefix}index.html`, dedupeKey: 'index.html' };
     }
+    if (item.linkType === 'store' || rawTarget === '/store' || cleanTarget === 'store' || cleanTarget === 'store.html') {
+      if (storeHidden) return null;
+      return { href: `${depthPrefix}store.html`, dedupeKey: 'store.html' };
+    }
+    if (item.linkType === 'page') {
+      const slugKey = cleanTarget.replace(/\.html$/i, '');
+      const matchedPage = pageBySlug.get(slugKey);
+      if (matchedPage && (matchedPage.status !== 'published' || matchedPage.hidden)) {
+        return null;
+      }
+      const rel = slugKey === 'index' ? 'index.html' : `${safeExportSlug(slugKey, matchedPage?.id || item.id)}.html`;
+      return { href: `${depthPrefix}${rel}`, dedupeKey: rel };
+    }
+    if (item.linkType === 'post') {
+      const slugKey = cleanTarget.replace(/^posts\//i, '').replace(/\.html$/i, '');
+      const matchedPost = postBySlug.get(slugKey);
+      if (matchedPost && (matchedPost.status !== 'published' || matchedPost.hidden)) {
+        return null;
+      }
+      const rel = `posts/${safeExportSlug(slugKey, matchedPost?.id || item.id)}.html`;
+      return { href: `${depthPrefix}${rel}`, dedupeKey: rel };
+    }
+    if (rawTarget.startsWith('#')) {
+      return { href: rawTarget, dedupeKey: `anchor:${item.id}` };
+    }
+    if (/^https?:\/\//i.test(rawTarget)) {
+      const safe = sanitizeUrl(rawTarget);
+      if (!safe || safe === '#') return null;
+      return { href: safe, dedupeKey: safe };
+    }
+    const lowerClean = cleanTarget.toLowerCase();
+    if (!searchEnabled && (lowerClean === 'search' || lowerClean === 'search.html')) {
+      return null;
+    }
+    const matchedPage = pageBySlug.get(cleanTarget.replace(/\.html$/i, ''));
+    if (matchedPage && (matchedPage.status !== 'published' || matchedPage.hidden)) {
+      return null;
+    }
+    const rel = cleanTarget.endsWith('.html') ? cleanTarget : `${cleanTarget}.html`;
+    return { href: `${depthPrefix}${rel}`, dedupeKey: rel };
+  };
+
+  interface ResolvedNavEntry {
+    label: string;
+    href: string;
+    children: Array<{ label: string; href: string }>;
   }
-  // Automatically surface newly created published pages in site navigation
+  const navEntries: ResolvedNavEntry[] = [];
+  const sortedMenuItems = [...(headerMenu?.items || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+  for (const item of sortedMenuItems) {
+    const resolved = resolveMenuHref(item);
+    const resolvedChildren: Array<{ label: string; href: string }> = [];
+    const sortedChildren = [...(item.children || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    for (const child of sortedChildren) {
+      const childResolved = resolveMenuHref(child);
+      if (!childResolved) continue;
+      if (childResolved.dedupeKey && childResolved.dedupeKey !== '#') {
+        seenNavHrefs.add(childResolved.dedupeKey);
+      }
+      resolvedChildren.push({ label: child.label, href: childResolved.href });
+    }
+
+    if (!resolved) {
+      // If parent itself was hidden (e.g., hidden page) and has no visible children, omit completely
+      if (resolvedChildren.length === 0) continue;
+      navEntries.push({ label: item.label, href: '#', children: resolvedChildren });
+      continue;
+    }
+    if (resolved.dedupeKey !== `anchor:${item.id}` && seenNavHrefs.has(resolved.dedupeKey) && resolvedChildren.length === 0) {
+      continue;
+    }
+    seenNavHrefs.add(resolved.dedupeKey);
+    navEntries.push({ label: item.label, href: resolved.href, children: resolvedChildren });
+  }
+
+  // Automatically surface newly created visible published pages not already in top menu or sub-menus
   const extraPublishedPages = [...state.pages]
-    .filter((p) => p.status === 'published' && !p.is404 && p.slug !== 'index')
+    .filter((p) => p.status === 'published' && !p.hidden && !p.is404 && p.slug !== 'index')
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   for (const page of extraPublishedPages) {
     const relHref = `${safeExportSlug(page.slug, page.id)}.html`;
     if (!seenNavHrefs.has(relHref)) {
       seenNavHrefs.add(relHref);
-      navItems.push({ label: page.title, href: `${depthPrefix}${relHref}` });
+      navEntries.push({ label: page.title, href: `${depthPrefix}${relHref}`, children: [] });
     }
   }
-  const navLinks = navItems
-    .map((item) => `<a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a>`)
+
+  const navLinks = navEntries
+    .map((entry) => {
+      if (entry.children.length === 0) {
+        return `<a href="${escapeHtml(entry.href)}">${escapeHtml(entry.label)}</a>`;
+      }
+      const subLinks = entry.children
+        .map((c) => `<a role="menuitem" href="${escapeHtml(c.href)}">${escapeHtml(c.label)}</a>`)
+        .join('');
+      return `<div class="vsl-nav-group"><a class="vsl-nav-parent" href="${escapeHtml(entry.href)}">${escapeHtml(entry.label)}</a><button type="button" class="vsl-nav-caret" data-vsl-submenu-toggle="true" aria-expanded="false" aria-label="Toggle ${escapeHtml(entry.label)} submenu">▾</button><div class="vsl-nav-submenu" role="menu">${subLinks}</div></div>`;
+    })
     .join('');
 
   const footerCols = state.globals.footerColumns
-    .map(
-      (col) => `<div><h4 style="margin:0 0 12px;color:#fff">${escapeHtml(col.heading)}</h4><div style="display:flex;flex-direction:column;gap:8px;font-size:.9rem">${col.links
+    .map((col) => {
+      const visibleLinks = col.links.filter((l) => {
+        const clean = String(l.url || '').trim().replace(/^\/+/, '').toLowerCase();
+        if (storeHidden && (clean === 'store' || clean === 'store.html')) return false;
+        if (!searchEnabled && (clean === 'search' || clean === 'search.html')) return false;
+        const matched = pageBySlug.get(clean.replace(/\.html$/i, ''));
+        if (matched && (matched.status !== 'published' || matched.hidden)) return false;
+        return true;
+      });
+      return `<div><h4 style="margin:0 0 12px;color:#fff">${escapeHtml(col.heading)}</h4><div style="display:flex;flex-direction:column;gap:8px;font-size:.9rem">${visibleLinks
         .map((l) => `<a href="${escapeHtml(sanitizeUrl(l.url))}">${escapeHtml(l.label)}</a>`)
-        .join('')}</div></div>`
-    )
+        .join('')}</div></div>`;
+    })
     .join('');
 
   const socialHtml = state.globals.socialLinks
@@ -3344,9 +3517,10 @@ function buildHtmlDocument(
   const themeToggleHtml = modes.allowThemeToggle
     ? `<button type="button" class="vsl-theme-toggle" data-vsl-site-theme-toggle="true" aria-pressed="false" aria-label="Switch color theme" title="Toggle light and dark theme"><span class="vsl-icon-moon">${moonSvg}</span><span class="vsl-icon-sun">${sunSvg}</span><span class="vsl-theme-label">Dark</span></button>`
     : '';
-  const searchBootstrapTag = docOpts?.searchIndexJson
-    ? `<script type="application/json" id="vsl-search-bootstrap">${docOpts.searchIndexJson}</script>`
-    : '';
+  const searchBootstrapTag =
+    searchEnabled && docOpts?.searchIndexJson
+      ? `<script type="application/json" id="vsl-search-bootstrap">${docOpts.searchIndexJson}</script>`
+      : '';
   const pluginInjections = buildSitePluginInjections(
     state,
     depthPrefix,
@@ -3377,15 +3551,15 @@ function buildHtmlDocument(
   <header class="site-header">
     <div class="container row">
       <a class="brand" href="${depthPrefix}index.html">${escapeHtml(state.siteSettings.siteName)}</a>
-      <nav aria-label="Primary navigation">${navLinks}<a href="${depthPrefix}search.html">Search</a></nav>
+      <nav aria-label="Primary navigation">${navLinks}${searchEnabled ? `<a href="${depthPrefix}search.html">Search</a>` : ''}</nav>
       <div class="site-actions">
-        <div class="vsl-search-box">
+        ${searchEnabled ? `<div class="vsl-search-box">
           <input type="search" class="search-input" placeholder="Search site... (/)" aria-label="Search website" data-vsl-search-input="true" autocomplete="off" />
           <button type="button" class="vsl-search-btn" data-vsl-search-submit="true" aria-label="Launch website search" title="Search">${searchSvg}</button>
           <div class="vsl-search-results" data-vsl-search-results="true" role="region" aria-label="Search results"></div>
-        </div>
+        </div>` : ''}
         ${themeToggleHtml}
-        <a class="btn" href="${depthPrefix}store.html">Store</a>
+        ${!storeHidden ? `<a class="btn" href="${depthPrefix}store.html">Store</a>` : ''}
       </div>
     </div>
   </header>
@@ -3516,58 +3690,69 @@ export async function buildStaticSiteZip(
   addText('sitemap.xml', generateSitemapXml(state));
   addText('robots.txt', state.siteSettings.robotsTxt);
 
-  const publishedPosts = sortPostsByOrder(state.posts).filter((p) => p.status === 'published');
-  const searchIndex = [
-    ...publishedPosts.map((p) => ({
-      title: p.title,
-      url: `posts/${safeExportSlug(p.slug, p.id)}.html`,
-      excerpt: p.excerpt,
-      tags: p.tags,
-      type: 'post',
-    })),
-    ...state.pages
-      .filter((p) => p.status === 'published' && !p.is404)
-      .map((p) => ({
-        title: p.title,
-        url: p.slug === 'index' ? 'index.html' : `${safeExportSlug(p.slug, p.id)}.html`,
-        excerpt: p.excerpt,
-        tags: p.tags,
-        type: 'page',
-      })),
-    ...state.products
-      .filter((pr) => pr.active)
-      .map((pr) => ({
-        title: pr.title,
-        url: 'store.html',
-        excerpt: `$${pr.price.toFixed(2)} ${pr.currency} — ${pr.description}`,
-        tags: pr.sizes,
-        type: 'store',
-      })),
-    ...(state.galleries || []).map((g) => ({
-      title: g.name,
-      url: 'index.html',
-      excerpt: g.description || `${g.mediaIds.length} curated images`,
-      tags: g.tags,
-      type: 'gallery',
-    })),
-  ];
-  addText('search-index.json', JSON.stringify(searchIndex));
-  const searchIndexInlineJson = safeInlineJson(searchIndex);
+  const searchEnabled = state.siteSettings.searchEnabled !== false;
+  const storeHidden = Boolean(state.siteSettings.storeHidden);
+  const publishedPosts = sortPostsByOrder(state.posts).filter((p) => p.status === 'published' && !p.hidden);
+  const publishedPages = state.pages.filter((p) => p.status === 'published' && !p.hidden);
+  const searchIndex = searchEnabled
+    ? [
+        ...publishedPosts.map((p) => ({
+          title: p.title,
+          url: `posts/${safeExportSlug(p.slug, p.id)}.html`,
+          excerpt: p.excerpt,
+          tags: p.tags,
+          type: 'post',
+        })),
+        ...publishedPages
+          .filter((p) => !p.is404)
+          .map((p) => ({
+            title: p.title,
+            url: p.slug === 'index' ? 'index.html' : `${safeExportSlug(p.slug, p.id)}.html`,
+            excerpt: p.excerpt,
+            tags: p.tags,
+            type: 'page',
+          })),
+        ...(!storeHidden
+          ? state.products
+              .filter((pr) => pr.active)
+              .map((pr) => ({
+                title: pr.title,
+                url: 'store.html',
+                excerpt: `$${pr.price.toFixed(2)} ${pr.currency} — ${pr.description}`,
+                tags: pr.sizes,
+                type: 'store',
+              }))
+          : []),
+        ...(state.galleries || []).map((g) => ({
+          title: g.name,
+          url: 'index.html',
+          excerpt: g.description || `${g.mediaIds.length} curated images`,
+          tags: g.tags,
+          type: 'gallery',
+        })),
+      ]
+    : [];
+  if (searchEnabled) {
+    addText('search-index.json', JSON.stringify(searchIndex));
+  }
+  const searchIndexInlineJson = searchEnabled ? safeInlineJson(searchIndex) : undefined;
   const docOpts = { searchIndexJson: searchIndexInlineJson, buildStamp, mapAssetUrl };
   const searchIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 
-  // Dedicated Website Search Page
-  addText(
-    'search.html',
-    buildHtmlDocument(
-      state,
-      `Search — ${state.siteSettings.siteName}`,
-      `Search articles, pages, store editions, and galleries on ${state.siteSettings.siteName}.`,
-      `<section><h1>Search Website</h1><p class="meta">Instant client-side flat-file search with zero cookies and zero tracking.</p><div class="vsl-page-search-row"><input type="search" class="search-input" placeholder="Type keywords, tags, or product names..." aria-label="Full site search" data-vsl-page-search-input="true" /><button type="button" class="vsl-page-search-submit" data-vsl-page-search-submit="true" aria-label="Run search">${searchIconSvg}<span>Search</span></button></div><div class="vsl-search-filters"><button type="button" class="vsl-filter-btn active" data-vsl-search-filter="all">All</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="post">Posts</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="page">Pages</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="store">Store</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="gallery">Galleries</button></div><div data-vsl-page-search-results="true"></div></section>`,
-      '',
-      { ...docOpts, pageContext: { kind: 'search', slug: 'search' } }
-    )
-  );
+  // Dedicated Website Search Page (only emitted when search feature is enabled)
+  if (searchEnabled) {
+    addText(
+      'search.html',
+      buildHtmlDocument(
+        state,
+        `Search — ${state.siteSettings.siteName}`,
+        `Search articles, pages${storeHidden ? '' : ', store editions,'} and galleries on ${state.siteSettings.siteName}.`,
+        `<section><h1>Search Website</h1><p class="meta">Instant client-side flat-file search with zero cookies and zero tracking.</p><div class="vsl-page-search-row"><input type="search" class="search-input" placeholder="Type keywords, tags, or topics..." aria-label="Full site search" data-vsl-page-search-input="true" /><button type="button" class="vsl-page-search-submit" data-vsl-page-search-submit="true" aria-label="Run search">${searchIconSvg}<span>Search</span></button></div><div class="vsl-search-filters"><button type="button" class="vsl-filter-btn active" data-vsl-search-filter="all">All</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="post">Posts</button><button type="button" class="vsl-filter-btn" data-vsl-search-filter="page">Pages</button>${!storeHidden ? '<button type="button" class="vsl-filter-btn" data-vsl-search-filter="store">Store</button>' : ''}<button type="button" class="vsl-filter-btn" data-vsl-search-filter="gallery">Galleries</button></div><div data-vsl-page-search-results="true"></div></section>`,
+        '',
+        { ...docOpts, pageContext: { kind: 'search', slug: 'search' } }
+      )
+    );
+  }
 
   const activeTheme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
@@ -3677,9 +3862,12 @@ export async function buildStaticSiteZip(
         !isFlipCard && cardCfg.specularGlare && cardCfg.effect3d !== 'none'
           ? `<div class="vsl-card-glare" aria-hidden="true"></div>`
           : '';
+      const cardLinkEnabled = cardCfg.enableCardLink !== false;
       const mediaHtml =
         mappedHero && !isTeaserThumbCard
-          ? `<a class="vsl-card-media" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></a>`
+          ? cardLinkEnabled
+            ? `<a class="vsl-card-media" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></a>`
+            : `<div class="vsl-card-media"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></div>`
           : '';
       const sepHtml =
         cardCfg.separatorStyle !== 'none' &&
@@ -3703,7 +3891,9 @@ export async function buildStaticSiteZip(
                 `<button type="button" class="vsl-star-btn${s <= Math.round(baseAvg) ? ' active' : ''}" data-star="${s}" aria-label="Vote ${s} star${s > 1 ? 's' : ''}">★</button>`
             )
             .join('')}<span class="vsl-star-score">${baseAvg.toFixed(1)} (${baseCount})</span></div>`
-        : `<a style="color:var(--vsl-card-accent,var(--accent));font-weight:600;text-decoration:none;font-size:.86rem" href="posts/${escapeHtml(pSlug)}.html">Read article →</a>`;
+        : cardLinkEnabled
+          ? `<a style="color:var(--vsl-card-accent,var(--accent));font-weight:600;text-decoration:none;font-size:.86rem" href="posts/${escapeHtml(pSlug)}.html">Read article →</a>`
+          : '';
 
       const heartBtnHtml = cardCfg.showHeartLike
         ? `<button type="button" class="vsl-heart-btn" data-vsl-heart-btn="true" data-post-id="${escapeHtml(p.id)}" data-likes="${likesCount}" aria-pressed="false" aria-label="Like ${escapeHtml(p.title)}" title="Like this post">${heartSvg}<span class="vsl-heart-count">${likesCount}</span></button>`
@@ -3739,43 +3929,58 @@ export async function buildStaticSiteZip(
         : `<p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p>`;
 
       const cleanCardTags = (p.tags || []).map((t) => String(t || '').trim()).filter(Boolean);
+      const renderCardTagChip = (t: string) =>
+        searchEnabled
+          ? `<a class="vsl-tag-chip" href="search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`
+          : `<span class="vsl-tag-chip">#${escapeHtml(t)}</span>`;
       const cardTagsHtml =
         cardCfg.showTags && cleanCardTags.length > 0
-          ? `<div class="vsl-card-tags" aria-label="Post tags">${cleanCardTags
-              .map(
-                (t) =>
-                  `<a class="vsl-tag-chip" href="search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`
-              )
-              .join('')}</div>`
+          ? `<div class="vsl-card-tags" aria-label="Post tags">${cleanCardTags.map(renderCardTagChip).join('')}</div>`
           : '';
 
       // Special layout: Inset Knockout Panel
       let cardInnerHtml: string;
       if (isKnockoutCard) {
         const bgRule = mappedHero ? `background-image:${safeCssBgUrl(mappedHero)}` : '';
-        cardInnerHtml = `${mediaHtml}<div class="vsl-knockout-panel"><h3 class="vsl-knockout-title" style="${bgRule}"><a href="posts/${escapeHtml(pSlug)}.html" style="color:inherit;text-decoration:none">${escapeHtml(p.title)}</a></h3>${cardCopyHtml}${cardTagsHtml}<div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>`;
+        const knockoutTitleInner = cardLinkEnabled
+          ? `<a href="posts/${escapeHtml(pSlug)}.html" style="color:inherit;text-decoration:none">${escapeHtml(p.title)}</a>`
+          : escapeHtml(p.title);
+        cardInnerHtml = `${mediaHtml}<div class="vsl-knockout-panel"><h3 class="vsl-knockout-title" style="${bgRule}">${knockoutTitleInner}</h3>${cardCopyHtml}${cardTagsHtml}<div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>`;
       } else {
         const materialHeadHtml = isMaterialAvatarCard
           ? `<div class="vsl-material-head"><span class="vsl-material-avatar" aria-hidden="true">${escapeHtml(authorInitials)}</span><div><div style="font-weight:700;font-size:.82rem">${escapeHtml(authorName)}</div><div class="meta" style="font-size:.72rem">${escapeHtml(p.monthFolder)}</div></div></div>`
           : '';
+        const teaserTitleHtml = cardLinkEnabled
+          ? `<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>`
+          : `<h3 class="vsl-card-title">${escapeHtml(p.title)}</h3>`;
+        const teaserThumbHtml = mappedHero
+          ? cardLinkEnabled
+            ? `<a class="vsl-teaser-thumb" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async" /></a>`
+            : `<div class="vsl-teaser-thumb"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async" /></div>`
+          : '';
         const teaserTopHtml = isTeaserThumbCard
-          ? `<div class="vsl-teaser-top"><div style="min-width:0;flex:1"><h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3><div class="meta">${escapeHtml(cleanCardTags[0] || p.monthFolder)}</div></div>${mappedHero ? `<a class="vsl-teaser-thumb" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async" /></a>` : ''}</div>`
+          ? `<div class="vsl-teaser-top"><div style="min-width:0;flex:1">${teaserTitleHtml}<div class="meta">${escapeHtml(cleanCardTags[0] || p.monthFolder)}</div></div>${teaserThumbHtml}</div>`
           : '';
         const diagonalBarHtml = isDiagonalCard
           ? `<div class="vsl-card-accent-bar-inline" aria-hidden="true"></div>`
           : '';
         const bodyTitleHtml = isTeaserThumbCard
           ? ''
-          : `<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>`;
+          : cardLinkEnabled
+            ? `<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>`
+            : `<h3 class="vsl-card-title">${escapeHtml(p.title)}</h3>`;
         cardInnerHtml = `${topOrnament}${cornerIdx}${glareHtml}${materialHeadHtml}${teaserTopHtml}${mediaHtml}${sepHtml}<div class="vsl-card-body">${metaParts.length && !isMaterialAvatarCard ? `<span class="meta">${metaParts.join(' · ')}</span>` : ''}${bodyTitleHtml}${diagonalBarHtml}${cardCopyHtml}${cardTagsHtml}<div class="vsl-card-footer">${starsHtml}${rightWrap}</div></div>${bottomOrnament}`;
       }
 
       if (isFlipCard) {
-        const flipBackTags = cleanCardTags
-          .slice(0, 4)
-          .map((t) => `<a class="vsl-tag-chip" href="search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`)
-          .join('');
-        return `<div class="vsl-flip-card" data-flip-trigger="${escapeHtml(cardCfg.flipTrigger || 'hover')}"${revealAttr}${delayAttr}><div class="vsl-flip-inner"><article class="vsl-flip-front vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${altReverseCls}">${cardInnerHtml}</article><div class="vsl-flip-back"><div><div class="meta">${escapeHtml(p.monthFolder)} · ${escapeHtml(authorName)}</div><h3 class="vsl-card-title" style="margin-top:8px"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3><p class="vsl-card-excerpt" style="margin-top:8px">${escapeHtml(p.excerpt)}</p>${flipBackTags ? `<div class="vsl-card-tags" style="margin-top:10px">${flipBackTags}</div>` : ''}</div><div class="vsl-card-footer"><a style="color:var(--vsl-card-accent,var(--accent));font-weight:700;text-decoration:none" href="posts/${escapeHtml(pSlug)}.html">Open Article →</a><button type="button" class="vsl-flip-toggle-btn" data-vsl-flip-toggle="true">Front</button></div></div></div></div>`;
+        const flipBackTags = cleanCardTags.slice(0, 4).map(renderCardTagChip).join('');
+        const flipBackTitle = cardLinkEnabled
+          ? `<h3 class="vsl-card-title" style="margin-top:8px"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>`
+          : `<h3 class="vsl-card-title" style="margin-top:8px">${escapeHtml(p.title)}</h3>`;
+        const flipBackCta = cardLinkEnabled
+          ? `<a style="color:var(--vsl-card-accent,var(--accent));font-weight:700;text-decoration:none" href="posts/${escapeHtml(pSlug)}.html">Open Article →</a>`
+          : `<span></span>`;
+        return `<div class="vsl-flip-card" data-flip-trigger="${escapeHtml(cardCfg.flipTrigger || 'hover')}"${revealAttr}${delayAttr}><div class="vsl-flip-inner"><article class="vsl-flip-front vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${altReverseCls}">${cardInnerHtml}</article><div class="vsl-flip-back"><div><div class="meta">${escapeHtml(p.monthFolder)} · ${escapeHtml(authorName)}</div>${flipBackTitle}<p class="vsl-card-excerpt" style="margin-top:8px">${escapeHtml(p.excerpt)}</p>${flipBackTags ? `<div class="vsl-card-tags" style="margin-top:10px">${flipBackTags}</div>` : ''}</div><div class="vsl-card-footer">${flipBackCta}<button type="button" class="vsl-flip-toggle-btn" data-vsl-flip-toggle="true">Front</button></div></div></div></div>`;
       }
 
       const articleHtml = `<article class="vsl-post-card vsl-layout-${escapeHtml(cardCfg.layout)}${altReverseCls}${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${cardInnerHtml}</article>`;
@@ -3804,9 +4009,10 @@ export async function buildStaticSiteZip(
     const cleanTags = (entry.tags || []).map((t) => String(t || '').trim()).filter(Boolean);
     if (cleanTags.length === 0) return '';
     const chips = cleanTags
-      .map(
-        (t) =>
-          `<a class="vsl-tag-chip" href="${escapeHtml(depthPrefix)}search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`
+      .map((t) =>
+        searchEnabled
+          ? `<a class="vsl-tag-chip" href="${escapeHtml(depthPrefix)}search.html?q=${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`
+          : `<span class="vsl-tag-chip">#${escapeHtml(t)}</span>`
       )
       .join('');
     return `<footer class="vsl-entry-tags" aria-label="${entry.type === 'post' ? 'Post tags' : 'Page tags'}"><span class="vsl-entry-tags-label">Tags</span><div class="vsl-entry-tags-list">${chips}</div></footer>`;
@@ -3824,7 +4030,7 @@ export async function buildStaticSiteZip(
   };
 
   // Render the published Home page (slug === 'index') content directly onto index.html
-  const homePage = state.pages.find((p) => p.slug === 'index' && p.status === 'published');
+  const homePage = publishedPages.find((p) => p.slug === 'index');
   let homePageSectionHtml = '';
   if (homePage) {
     const homeHeroImg = renderEntryHeroImgHtml(homePage, '');
@@ -3843,11 +4049,19 @@ export async function buildStaticSiteZip(
     }
   }
 
+  const siteNameTrimmed = (state.siteSettings.siteName || 'Verselio Studio').trim() || 'Verselio Studio';
+  const rawHomeMetaTitle = (homePage?.seo.metaTitle || '').trim();
+  const homeTitle =
+    !rawHomeMetaTitle ||
+    (siteNameTrimmed !== 'Verselio Studio' && rawHomeMetaTitle.startsWith('Verselio Studio'))
+      ? `${siteNameTrimmed} — ${state.siteSettings.tagline}`
+      : rawHomeMetaTitle;
+
   addText(
     'index.html',
     buildHtmlDocument(
       state,
-      homePage?.seo.metaTitle || `${state.siteSettings.siteName} — ${state.siteSettings.tagline}`,
+      homeTitle,
       homePage?.seo.metaDescription || state.siteSettings.seoDefaultDescription,
       `${heroHtml}${homePageSectionHtml}<section><h2>Latest Publications</h2><div class="vsl-posts-grid">${postCards}</div></section>`,
       '',
@@ -3909,8 +4123,8 @@ export async function buildStaticSiteZip(
     );
   }
 
-  // Individual Pages + 404.html
-  for (const page of state.pages.filter((p) => p.status === 'published')) {
+  // Individual Pages + 404.html (hidden pages are never emitted)
+  for (const page of publishedPages) {
     if (page.slug === 'index') continue;
     const filename = page.is404 ? '404.html' : `${safeExportSlug(page.slug, page.id)}.html`;
     const pageHeroImg = renderEntryHeroImgHtml(page, '');
@@ -3942,77 +4156,78 @@ export async function buildStaticSiteZip(
     );
   }
 
-  // Interactive Store Data (safe public catalog, coupons, enabled gateway labels — zero secrets)
-  const activeProducts = state.products.filter((p) => p.active);
-  const shopifySafeDomain = state.paymentGateways.shopify?.enabled
-    ? sanitizeShopifyDomain(state.paymentGateways.shopify.storeDomain)
-    : '';
-  const storePublicData = {
-    products: activeProducts.map((p) => ({
-      id: p.id,
-      title: p.title,
-      slug: p.slug,
-      price: p.price,
-      currency: p.currency,
-      sizes: p.sizes,
-      options: p.options,
-      stock: p.stock,
-      image: mapAssetUrl(p.image),
-      isDigital: Boolean(p.isDigital),
-      digitalFileName: p.digitalFileName || '',
-      digitalFileUrl: p.isDigital && p.digitalFileUrl ? mapAssetUrl(p.digitalFileUrl) : '',
-      shopifyVariantId: sanitizeShopifyVariantId(p.shopifyVariantId),
-    })),
-    coupons: state.coupons
-      .filter((c) => c.active)
-      .map((c) => ({
-        id: c.id,
-        code: c.code,
-        discountType: c.discountType,
-        value: c.value,
-        minSubtotal: c.minSubtotal,
-        active: c.active,
+  // Interactive Store Data & Store Page (completely omitted when Store is Hidden)
+  if (!storeHidden) {
+    const activeProducts = state.products.filter((p) => p.active);
+    const shopifySafeDomain = state.paymentGateways.shopify?.enabled
+      ? sanitizeShopifyDomain(state.paymentGateways.shopify.storeDomain)
+      : '';
+    const storePublicData = {
+      products: activeProducts.map((p) => ({
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        price: p.price,
+        currency: p.currency,
+        sizes: p.sizes,
+        options: p.options,
+        stock: p.stock,
+        image: mapAssetUrl(p.image),
+        isDigital: Boolean(p.isDigital),
+        digitalFileName: p.digitalFileName || '',
+        digitalFileUrl: p.isDigital && p.digitalFileUrl ? mapAssetUrl(p.digitalFileUrl) : '',
+        shopifyVariantId: sanitizeShopifyVariantId(p.shopifyVariantId),
       })),
-    gateways: getEnabledGatewayList(state.paymentGateways),
-    shopify:
-      state.paymentGateways.shopify?.enabled && shopifySafeDomain
-        ? {
-            storeDomain: shopifySafeDomain,
-            defaultVariantId: sanitizeShopifyVariantId(state.paymentGateways.shopify.defaultVariantId),
-            notePrefix: state.paymentGateways.shopify.notePrefix || 'Verselio Store',
-          }
-        : null,
-  };
-  addText('store-data.json', JSON.stringify(storePublicData));
+      coupons: state.coupons
+        .filter((c) => c.active)
+        .map((c) => ({
+          id: c.id,
+          code: c.code,
+          discountType: c.discountType,
+          value: c.value,
+          minSubtotal: c.minSubtotal,
+          active: c.active,
+        })),
+      gateways: getEnabledGatewayList(state.paymentGateways),
+      shopify:
+        state.paymentGateways.shopify?.enabled && shopifySafeDomain
+          ? {
+              storeDomain: shopifySafeDomain,
+              defaultVariantId: sanitizeShopifyVariantId(state.paymentGateways.shopify.defaultVariantId),
+              notePrefix: state.paymentGateways.shopify.notePrefix || 'Verselio Store',
+            }
+          : null,
+    };
+    addText('store-data.json', JSON.stringify(storePublicData));
 
-  // Interactive Store Page with Variant Selection, Shopping Cart Drawer & 3-Step Payment Modal
-  const productCards = activeProducts
-    .map((prod) => {
-      const defaultSize = prod.sizes[0] || '';
-      const defaultOption = prod.options[0] || '';
-      const sizeChips = prod.sizes.length
-        ? `<div class="vsl-variant-label">Format / Size</div><div class="vsl-variant-row" role="group" aria-label="Select size for ${escapeHtml(prod.title)}">${prod.sizes
-            .map(
-              (s, i) =>
-                `<button type="button" class="vsl-variant-chip${i === 0 ? ' active' : ''}" data-vsl-size-btn="${escapeHtml(s)}" aria-pressed="${i === 0 ? 'true' : 'false'}">${escapeHtml(s)}</button>`
-            )
-            .join('')}</div>`
-        : '';
-      const optionChips = prod.options.length
-        ? `<div class="vsl-variant-label">Edition Option</div><div class="vsl-variant-row" role="group" aria-label="Select option for ${escapeHtml(prod.title)}">${prod.options
-            .map(
-              (o, i) =>
-                `<button type="button" class="vsl-variant-chip${i === 0 ? ' active' : ''}" data-vsl-option-btn="${escapeHtml(o)}" aria-pressed="${i === 0 ? 'true' : 'false'}">${escapeHtml(o)}</button>`
-            )
-            .join('')}</div>`
-        : '';
+    // Interactive Store Page with Variant Selection, Shopping Cart Drawer & 3-Step Payment Modal
+    const productCards = activeProducts
+      .map((prod) => {
+        const defaultSize = prod.sizes[0] || '';
+        const defaultOption = prod.options[0] || '';
+        const sizeChips = prod.sizes.length
+          ? `<div class="vsl-variant-label">Format / Size</div><div class="vsl-variant-row" role="group" aria-label="Select size for ${escapeHtml(prod.title)}">${prod.sizes
+              .map(
+                (s, i) =>
+                  `<button type="button" class="vsl-variant-chip${i === 0 ? ' active' : ''}" data-vsl-size-btn="${escapeHtml(s)}" aria-pressed="${i === 0 ? 'true' : 'false'}">${escapeHtml(s)}</button>`
+              )
+              .join('')}</div>`
+          : '';
+        const optionChips = prod.options.length
+          ? `<div class="vsl-variant-label">Edition Option</div><div class="vsl-variant-row" role="group" aria-label="Select option for ${escapeHtml(prod.title)}">${prod.options
+              .map(
+                (o, i) =>
+                  `<button type="button" class="vsl-variant-chip${i === 0 ? ' active' : ''}" data-vsl-option-btn="${escapeHtml(o)}" aria-pressed="${i === 0 ? 'true' : 'false'}">${escapeHtml(o)}</button>`
+              )
+              .join('')}</div>`
+          : '';
 
-      return `<article class="card vsl-product-card" data-vsl-product-card="true" data-product-id="${escapeHtml(prod.id)}" data-selected-size="${escapeHtml(defaultSize)}" data-selected-option="${escapeHtml(defaultOption)}">${prod.image ? `<img src="${escapeHtml(mapAssetUrl(prod.image))}" alt="${escapeHtml(prod.title)}" loading="lazy" decoding="async" />` : ''}<span class="vsl-stock-pill" data-vsl-stock-pill="true">${prod.stock > 0 ? `${prod.stock} in stock` : 'Out of stock'}</span><div class="card-body"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><h3 style="margin:0">${escapeHtml(prod.title)}</h3><strong style="white-space:nowrap">$${prod.price.toFixed(2)} ${escapeHtml(prod.currency)}</strong></div><p style="margin:0;font-size:.9rem;opacity:.8">${escapeHtml(prod.description)}</p>${sizeChips}${optionChips}<div class="vsl-product-actions" style="margin-top:auto"><div class="vsl-qty-stepper"><button type="button" data-vsl-card-qty-dec="true" aria-label="Decrease quantity for ${escapeHtml(prod.title)}">−</button><span data-vsl-card-qty="true">1</span><button type="button" data-vsl-card-qty-inc="true" aria-label="Increase quantity for ${escapeHtml(prod.title)}">+</button></div><button type="button" class="vsl-add-btn" data-vsl-add-to-cart="true" aria-label="Add ${escapeHtml(prod.title)} to cart"${prod.stock <= 0 ? ' disabled' : ''}>${prod.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}</button></div></div></article>`;
-    })
-    .join('');
+        return `<article class="card vsl-product-card" data-vsl-product-card="true" data-product-id="${escapeHtml(prod.id)}" data-selected-size="${escapeHtml(defaultSize)}" data-selected-option="${escapeHtml(defaultOption)}">${prod.image ? `<img src="${escapeHtml(mapAssetUrl(prod.image))}" alt="${escapeHtml(prod.title)}" loading="lazy" decoding="async" />` : ''}<span class="vsl-stock-pill" data-vsl-stock-pill="true">${prod.stock > 0 ? `${prod.stock} in stock` : 'Out of stock'}</span><div class="card-body"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><h3 style="margin:0">${escapeHtml(prod.title)}</h3><strong style="white-space:nowrap">$${prod.price.toFixed(2)} ${escapeHtml(prod.currency)}</strong></div><p style="margin:0;font-size:.9rem;opacity:.8">${escapeHtml(prod.description)}</p>${sizeChips}${optionChips}<div class="vsl-product-actions" style="margin-top:auto"><div class="vsl-qty-stepper"><button type="button" data-vsl-card-qty-dec="true" aria-label="Decrease quantity for ${escapeHtml(prod.title)}">−</button><span data-vsl-card-qty="true">1</span><button type="button" data-vsl-card-qty-inc="true" aria-label="Increase quantity for ${escapeHtml(prod.title)}">+</button></div><button type="button" class="vsl-add-btn" data-vsl-add-to-cart="true" aria-label="Add ${escapeHtml(prod.title)} to cart"${prod.stock <= 0 ? ' disabled' : ''}>${prod.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}</button></div></div></article>`;
+      })
+      .join('');
 
-  const storeBootstrapTag = `<script type="application/json" id="vsl-store-bootstrap">${safeInlineJson(storePublicData)}</script>`;
-  const storeBodyHtml = `<section data-vsl-store-root="true">
+    const storeBootstrapTag = `<script type="application/json" id="vsl-store-bootstrap">${safeInlineJson(storePublicData)}</script>`;
+    const storeBodyHtml = `<section data-vsl-store-root="true">
     <div class="vsl-store-header">
       <div>
         <h1>Studio Store</h1>
@@ -4040,24 +4255,29 @@ export async function buildStaticSiteZip(
     ${storeBootstrapTag}
   </section>`;
 
-  addText(
-    'store.html',
-    buildHtmlDocument(
-      state,
-      `Store — ${state.siteSettings.siteName}`,
-      'Print monographs, portfolios, and editions with shopping cart and multi-gateway checkout.',
-      storeBodyHtml,
-      '',
-      { ...docOpts, pageContext: { kind: 'store', slug: 'store' } }
-    )
-  );
+    addText(
+      'store.html',
+      buildHtmlDocument(
+        state,
+        `Store — ${state.siteSettings.siteName}`,
+        'Print monographs, portfolios, and editions with shopping cart and multi-gateway checkout.',
+        storeBodyHtml,
+        '',
+        { ...docOpts, pageContext: { kind: 'store', slug: 'store' } }
+      )
+    );
+  }
 
-  // Prune stale generated HTML files from publicBuildDir so deleted/unpublished/renamed entries never linger
+  // Prune stale generated HTML & feature JSON files from publicBuildDir so deleted/unpublished/hidden entries never linger
   if (publicBuildDir && fs.existsSync(publicBuildDir)) {
-    const pruneHtmlDir = (dirAbs: string, relPrefix: string) => {
+    const pruneDir = (dirAbs: string, relPrefix: string) => {
       if (!fs.existsSync(dirAbs)) return;
       for (const entryName of fs.readdirSync(dirAbs)) {
-        if (!entryName.endsWith('.html')) continue;
+        const isManaged =
+          entryName.endsWith('.html') ||
+          entryName === 'store-data.json' ||
+          entryName === 'search-index.json';
+        if (!isManaged) continue;
         const relKey = relPrefix ? `${relPrefix}/${entryName}` : entryName;
         if (!Object.prototype.hasOwnProperty.call(files, relKey)) {
           try {
@@ -4068,8 +4288,8 @@ export async function buildStaticSiteZip(
         }
       }
     };
-    pruneHtmlDir(publicBuildDir, '');
-    pruneHtmlDir(path.join(publicBuildDir, 'posts'), 'posts');
+    pruneDir(publicBuildDir, '');
+    pruneDir(path.join(publicBuildDir, 'posts'), 'posts');
   }
 
   const summary: StaticBuildSummary = {

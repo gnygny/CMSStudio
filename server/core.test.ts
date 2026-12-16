@@ -4850,6 +4850,517 @@ test('Suppressed post scheduling, Rewrite & Validate revisions, and live /site-p
   }
 });
 
+test('Hide Pages, Posts, and Store completely omits hidden items from exported CMS code and blocks public store checkout', async () => {
+  const { startVerselioServer } = await import('./verselioServer');
+  const { analyzeDeepVaultExport, analyzeExportFeatures } = await import('../src/utils/exportAnalyzer');
+  const { buildJsonFeed11 } = await import('../src/utils/jsonExport');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-hidden-items-'));
+  const prevPass = process.env.VERSELIO_ADMIN_PASSWORD;
+  process.env.VERSELIO_ADMIN_PASSWORD = 'HiddenTest#2026!Strong';
+  let srv: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const initial = cms.getState();
+    const publishedPosts = initial.posts.filter((p) => p.status === 'published');
+    const publishedPages = initial.pages.filter((p) => p.status === 'published' && p.slug !== 'index' && !p.is404);
+    assert.ok(publishedPosts.length >= 2, 'Expected at least 2 seeded published posts');
+    assert.ok(publishedPages.length >= 2, 'Expected at least 2 seeded non-index published pages');
+
+    const hiddenPost = publishedPosts[0];
+    const visiblePost = publishedPosts[1];
+    const hiddenPage = publishedPages[0];
+    const visiblePage = publishedPages[1];
+
+    cms.updateState((s) => {
+      const p = s.posts.find((item) => item.id === hiddenPost.id);
+      if (p) p.hidden = true;
+      const pg = s.pages.find((item) => item.id === hiddenPage.id);
+      if (pg) pg.hidden = true;
+      s.siteSettings.storeHidden = true;
+    });
+
+    const state = cms.getState();
+    const { zipBuffer } = await buildStaticSiteZip(state);
+    const zip = await JSZip.loadAsync(zipBuffer);
+
+    // Hidden Post & Page HTML files must not exist
+    assert.equal(zip.file(`posts/${hiddenPost.slug}.html`), null, 'Hidden post HTML file must not be generated');
+    assert.ok(zip.file(`posts/${visiblePost.slug}.html`), 'Visible post HTML file must still be generated');
+    assert.equal(zip.file(`${hiddenPage.slug}.html`), null, 'Hidden page HTML file must not be generated');
+    assert.ok(zip.file(`${visiblePage.slug}.html`), 'Visible page HTML file must still be generated');
+
+    // Hidden Store files must not exist
+    assert.equal(zip.file('store.html'), null, 'store.html must not be generated when Store is hidden');
+    assert.equal(zip.file('store-data.json'), null, 'store-data.json must not be generated when Store is hidden');
+
+    const indexHtml = (await zip.file('index.html')?.async('string')) || '';
+    const rssXml = (await zip.file('rss.xml')?.async('string')) || '';
+    const sitemapXml = (await zip.file('sitemap.xml')?.async('string')) || '';
+    const searchJson = (await zip.file('search-index.json')?.async('string')) || '';
+    const siteFxJs = (await zip.file('assets/site-fx.js')?.async('string')) || '';
+    const jsonFeed = buildJsonFeed11(state);
+
+    // Verify hidden post omitted everywhere
+    assert.ok(!indexHtml.includes(hiddenPost.slug), 'index.html must not link to hidden post');
+    assert.ok(!rssXml.includes(hiddenPost.slug), 'rss.xml must not include hidden post');
+    assert.ok(!sitemapXml.includes(hiddenPost.slug), 'sitemap.xml must not include hidden post');
+    assert.ok(!searchJson.includes(hiddenPost.slug), 'search-index.json must not index hidden post');
+    const feedItems = (Array.isArray(jsonFeed.items) ? jsonFeed.items : []) as Array<{ url?: string }>;
+    assert.ok(!feedItems.some((item) => String(item.url || '').includes(hiddenPost.slug)), 'JSON Feed must not include hidden post');
+
+    // Verify hidden page omitted everywhere
+    assert.ok(!indexHtml.includes(`${hiddenPage.slug}.html`), 'index.html nav must not link to hidden page');
+    assert.ok(!sitemapXml.includes(`${hiddenPage.slug}.html`), 'sitemap.xml must not include hidden page');
+    assert.ok(!searchJson.includes(`${hiddenPage.slug}.html`), 'search-index.json must not index hidden page');
+
+    // Verify hidden store omitted everywhere
+    assert.ok(!indexHtml.includes('href="store.html"'), 'index.html header must not include Store link when hidden');
+    assert.ok(!sitemapXml.includes('store.html'), 'sitemap.xml must not include store.html when hidden');
+    assert.ok(!searchJson.includes('store.html'), 'search-index.json must not index store products when hidden');
+    assert.ok(!siteFxJs.includes('data-vsl-store-root'), 'assets/site-fx.js must omit store runtime when Store is hidden');
+
+    // Analyzer reflects hidden store and excludes hidden entries
+    const features = analyzeExportFeatures(state);
+    assert.equal(features.hasPublishedStore, false, 'Export analyzer must report inactive store when storeHidden=true');
+    const deep = analyzeDeepVaultExport(state);
+    assert.ok(deep.preflightNotes.some((n) => n.toLowerCase().includes('hidden')), 'Deep audit should note hidden entries/store');
+
+    // Public storefront checkout returns 403 when Store is hidden
+    srv = await startVerselioServer({
+      dataDir: tmpDir,
+      port: 0,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      isDesktopApp: true,
+    });
+    const pubCheckout = await fetch(`${srv.url}/api/store/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'public-store',
+        gatewayId: 'stripe',
+        customerName: 'Alice',
+        customerEmail: 'alice@example.com',
+        items: [{ productId: state.products[0].id, quantity: 1 }],
+      }),
+    });
+    assert.equal(pubCheckout.status, 403, 'Public storefront checkout must return 403 when storeHidden=true');
+  } finally {
+    if (srv) await srv.close();
+    if (prevPass === undefined) delete process.env.VERSELIO_ADMIN_PASSWORD;
+    else process.env.VERSELIO_ADMIN_PASSWORD = prevPass;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Quantum-resistant per-gateway encryption for Stripe, PayPal, and Shopify + signed idempotent checkout transactions', async () => {
+  const { startVerselioServer } = await import('./verselioServer');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-pq-pay-'));
+  const prevPass = process.env.VERSELIO_ADMIN_PASSWORD;
+  process.env.VERSELIO_ADMIN_PASSWORD = 'PqPay#2026!VaultStrong';
+  let srv: Awaited<ReturnType<typeof startVerselioServer>> | null = null;
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const stripeSec = 'sk_test_51QuantumSealedStripe9911';
+    const paypalSec = 'EPaypalQuantumSealedSecret7722';
+    const shopifySec = 'shpat_QuantumSealedShopify5533';
+
+    cms.savePaymentSecrets({
+      stripeSecretKey: stripeSec,
+      paypalClientSecret: paypalSec,
+      shopifyStorefrontToken: shopifySec,
+      updatedAt: new Date().toISOString(),
+    });
+
+    // Disk file must be PQ-encrypted (outer vsl-pq1 ML-KEM-768+AES-256-GCM wrapping inner per-gateway vsl-pq-pay1 envelopes) with ZERO plaintext leaks
+    const vaultFile = path.join(tmpDir, 'config', 'payment-secrets.vsl.pq');
+    const rawDisk = fs.readFileSync(vaultFile, 'utf8');
+    assert.ok(!rawDisk.includes(stripeSec), 'Disk vault must never contain plaintext Stripe secret');
+    assert.ok(!rawDisk.includes(paypalSec), 'Disk vault must never contain plaintext PayPal secret');
+    assert.ok(!rawDisk.includes(shopifySec), 'Disk vault must never contain plaintext Shopify token');
+    const parsedDisk = JSON.parse(rawDisk) as {
+      v: string;
+      alg: string;
+      kemCt: string;
+      iv: string;
+      tag: string;
+      data: string;
+    };
+    assert.equal(parsedDisk.v, 'vsl-pq1');
+    assert.equal(parsedDisk.alg, 'ML-KEM-768+AES-256-GCM');
+    assert.ok(parsedDisk.kemCt && parsedDisk.iv && parsedDisk.tag && parsedDisk.data);
+
+    // Non-decrypting status endpoint reports per-gateway PQ seal flags
+    const status = cms.getPaymentSecretsStatus();
+    assert.equal(status.stripePqSealed, true);
+    assert.equal(status.paypalPqSealed, true);
+    assert.equal(status.shopifyPqSealed, true);
+    assert.equal(status.decryptOnTransactionOnly, true);
+    assert.equal(status.pqAlgorithm, 'ML-KEM-768+AES-256-GCM');
+    assert.ok(!JSON.stringify(status).includes(stripeSec));
+    assert.ok(!JSON.stringify(status).includes(paypalSec));
+    assert.ok(!JSON.stringify(status).includes(shopifySec));
+
+    // Ephemeral decryption works per-gateway inside transaction scope
+    const decStripe = await cms.withDecryptedPaymentSecret('stripe', (ctx) => ctx);
+    const decPaypal = await cms.withDecryptedPaymentSecret('paypal', (ctx) => ctx);
+    const decShopify = await cms.withDecryptedPaymentSecret('shopify', (ctx) => ctx);
+    assert.equal(decStripe.secret, stripeSec);
+    assert.equal(decStripe.pqSealed, true);
+    assert.equal(decPaypal.secret, paypalSec);
+    assert.equal(decPaypal.pqSealed, true);
+    assert.equal(decShopify.secret, shopifySec);
+    assert.equal(decShopify.pqSealed, true);
+
+    // Live HTTP server checkout token, tamper rejection, PQ seal, and idempotency deduplication
+    srv = await startVerselioServer({
+      dataDir: tmpDir,
+      port: 0,
+      host: '127.0.0.1',
+      fallbackToRandomPort: true,
+      isDesktopApp: true,
+    });
+    const base = srv.url;
+    const product = cms.getState().products.find((p) => p.active && p.stock >= 2);
+    assert.ok(product, 'Need an active seeded product with stock >= 2');
+    const stockBefore = product.stock;
+
+    // Issue checkout token
+    const tokRes = await fetch(`${base}/api/store/checkout-token`, { method: 'POST' });
+    assert.equal(tokRes.status, 200);
+    assert.ok((tokRes.headers.get('cache-control') || '').includes('no-store'));
+    const { txToken, idempotencyKey } = (await tokRes.json()) as { txToken: string; idempotencyKey: string };
+    assert.ok(txToken && txToken.includes('.'));
+    assert.ok(idempotencyKey && idempotencyKey.length >= 12);
+
+    // Tampered txToken must be rejected with 403
+    const badRes = await fetch(`${base}/api/store/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'public-store',
+        gatewayId: 'stripe',
+        txToken: `${txToken}tampered`,
+        idempotencyKey,
+        customerName: 'Claire Laurent',
+        customerEmail: 'claire@example.com',
+        shippingAddress: '10 Rue de Rivoli',
+        city: 'Paris',
+        postalCode: '75001',
+        country: 'France',
+        items: [{ productId: product.id, quantity: 1 }],
+      }),
+    });
+    assert.equal(badRes.status, 403, 'Tampered checkout txToken must be rejected with 403');
+
+    // Valid checkout succeeds with PQ transaction seal and Cache-Control: private, no-store
+    const checkoutPayload = {
+      source: 'public-store',
+      gatewayId: 'stripe',
+      txToken,
+      idempotencyKey,
+      customerName: 'Claire Laurent',
+      customerEmail: 'claire@example.com',
+      shippingAddress: '10 Rue de Rivoli',
+      city: 'Paris',
+      postalCode: '75001',
+      country: 'France',
+      paymentMethodLabel: 'Visa •••• 4242',
+      items: [{ productId: product.id, quantity: 1 }],
+    };
+    const okRes = await fetch(`${base}/api/store/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(checkoutPayload),
+    });
+    assert.equal(okRes.status, 201);
+    assert.ok((okRes.headers.get('cache-control') || '').includes('no-store'));
+    const okJson = (await okRes.json()) as {
+      ok: boolean;
+      order: {
+        id: string;
+        gateway: string;
+        pqTransactionSeal?: {
+          algorithm: string;
+          gatewaySecretSealed: boolean;
+          idempotencyKey?: string;
+          signature: string;
+          keyFingerprint: string;
+        };
+      };
+      updatedProducts: Array<{ id: string; stock: number }>;
+    };
+    assert.equal(okJson.ok, true);
+    assert.ok(okJson.order.gateway.toLowerCase().includes('stripe'));
+    assert.ok(okJson.order.pqTransactionSeal, 'Order must carry a quantum-resistant transaction seal');
+    assert.equal(okJson.order.pqTransactionSeal?.algorithm, 'ML-KEM-768+AES-256-GCM');
+    assert.equal(okJson.order.pqTransactionSeal?.gatewaySecretSealed, true);
+    assert.equal(okJson.order.pqTransactionSeal?.idempotencyKey, idempotencyKey);
+    assert.ok(okJson.order.pqTransactionSeal?.signature && okJson.order.pqTransactionSeal.signature.length >= 32);
+    assert.ok(!JSON.stringify(okJson).includes(stripeSec), 'Checkout response must never leak decrypted gateway secret');
+    const afterFirstStock = new FlatFileCmsStore(tmpDir).getState().products.find((p) => p.id === product.id)?.stock;
+    assert.equal(afterFirstStock, stockBefore - 1, 'Stock must decrement once');
+
+    // Replay with the same idempotencyKey returns the exact same order without decrementing stock a second time
+    const replayRes = await fetch(`${base}/api/store/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(checkoutPayload),
+    });
+    assert.equal(replayRes.status, 200);
+    const replayJson = (await replayRes.json()) as {
+      deduplicated?: boolean;
+      order: { id: string };
+    };
+    assert.equal(replayJson.deduplicated, true, 'Replayed idempotencyKey must be deduplicated');
+    assert.equal(replayJson.order.id, okJson.order.id, 'Deduplicated replay must return original order ID');
+    const reloadedStore = new FlatFileCmsStore(tmpDir);
+    const afterReplayStock = reloadedStore.getState().products.find((p) => p.id === product.id)?.stock;
+    assert.equal(afterReplayStock, stockBefore - 1, 'Replayed checkout must NOT decrement stock twice');
+  } finally {
+    if (srv) await srv.close();
+    if (prevPass === undefined) delete process.env.VERSELIO_ADMIN_PASSWORD;
+    else process.env.VERSELIO_ADMIN_PASSWORD = prevPass;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Post Card enableCardLink toggle disables and re-enables post links across card layouts', async () => {
+  const { DEFAULT_POST_CARD_DESIGN } = await import('../src/utils/postCardDesign');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-card-link-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+
+    // Disable links on regular vertical layout
+    cms.updateState((s) => {
+      const theme = s.themes.find((t) => t.id === s.cmsSettings.activeThemeId) || s.themes[0];
+      theme.postCardDesign = {
+        ...DEFAULT_POST_CARD_DESIGN,
+        layout: 'vertical',
+        enableCardLink: false,
+      };
+    });
+    const zipDisabled = await JSZip.loadAsync((await buildStaticSiteZip(cms.getState())).zipBuffer);
+    const indexDisabled = (await zipDisabled.file('index.html')?.async('string')) || '';
+    const gridDisabled = indexDisabled.slice(indexDisabled.indexOf('vsl-posts-grid'));
+    assert.ok(!gridDisabled.includes('href="posts/'), 'Disabled Post Card links must not render <a href="posts/..."> inside cards');
+
+    // Disable links on inset-knockout + flip-card 3D layout
+    cms.updateState((s) => {
+      const theme = s.themes.find((t) => t.id === s.cmsSettings.activeThemeId) || s.themes[0];
+      theme.postCardDesign = {
+        ...DEFAULT_POST_CARD_DESIGN,
+        layout: 'inset-knockout',
+        animation: 'flip-flop-y',
+        enableCardLink: false,
+      };
+    });
+    const zipFlipDisabled = await JSZip.loadAsync((await buildStaticSiteZip(cms.getState())).zipBuffer);
+    const indexFlipDisabled = (await zipFlipDisabled.file('index.html')?.async('string')) || '';
+    const gridFlipDisabled = indexFlipDisabled.slice(indexFlipDisabled.indexOf('vsl-posts-grid'));
+    assert.ok(!gridFlipDisabled.includes('href="posts/'), 'Disabled Post Card links must omit links on flip-card/knockout layout too');
+
+    // Re-enable links
+    cms.updateState((s) => {
+      const theme = s.themes.find((t) => t.id === s.cmsSettings.activeThemeId) || s.themes[0];
+      theme.postCardDesign = {
+        ...DEFAULT_POST_CARD_DESIGN,
+        layout: 'vertical',
+        enableCardLink: true,
+      };
+    });
+    const zipEnabled = await JSZip.loadAsync((await buildStaticSiteZip(cms.getState())).zipBuffer);
+    const indexEnabled = (await zipEnabled.file('index.html')?.async('string')) || '';
+    const gridEnabled = indexEnabled.slice(indexEnabled.indexOf('vsl-posts-grid'));
+    assert.ok(gridEnabled.includes('href="posts/'), 'Enabled Post Card links must render <a href="posts/..."> inside cards');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Blog Title defaults to "Verselio Studio" and propagates custom title to index.html, RSS, and JSON Feed', async () => {
+  const { buildJsonFeed11 } = await import('../src/utils/jsonExport');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-blog-title-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    assert.equal(cms.getState().siteSettings.siteName, 'Verselio Studio', 'Default blog title must be "Verselio Studio"');
+
+    cms.updateState((s) => {
+      s.siteSettings.siteName = 'Atelier Nord Journal';
+    });
+    const state = cms.getState();
+    const { zipBuffer } = await buildStaticSiteZip(state);
+    const zip = await JSZip.loadAsync(zipBuffer);
+
+    const indexHtml = (await zip.file('index.html')?.async('string')) || '';
+    const rssXml = (await zip.file('rss.xml')?.async('string')) || '';
+    const jsonFeed = buildJsonFeed11(state);
+
+    assert.ok(indexHtml.includes('<title>Atelier Nord Journal'), 'index.html <title> must reflect custom Blog Title');
+    assert.ok(indexHtml.includes('>Atelier Nord Journal</a>'), 'Header brand must reflect custom Blog Title');
+    assert.ok(rssXml.includes('<title>Atelier Nord Journal</title>'), 'RSS feed must reflect custom Blog Title');
+    assert.equal(jsonFeed.title, 'Atelier Nord Journal', 'JSON Feed must reflect custom Blog Title');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Disabling Search Feature omits search.html, search-index.json, header search UI, bootstrap JSON, and search runtime JS', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-disable-search-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    assert.equal(cms.getState().siteSettings.searchEnabled, true, 'Search should default to enabled');
+
+    cms.updateState((s) => {
+      s.siteSettings.searchEnabled = false;
+    });
+    const { zipBuffer } = await buildStaticSiteZip(cms.getState());
+    const zip = await JSZip.loadAsync(zipBuffer);
+
+    assert.equal(zip.file('search.html'), null, 'search.html must not be generated when Search is disabled');
+    assert.equal(zip.file('search-index.json'), null, 'search-index.json must not be generated when Search is disabled');
+
+    const indexHtml = (await zip.file('index.html')?.async('string')) || '';
+    const sitemapXml = (await zip.file('sitemap.xml')?.async('string')) || '';
+    const siteFxJs = (await zip.file('assets/site-fx.js')?.async('string')) || '';
+
+    assert.ok(!indexHtml.includes('vsl-search-box'), 'Header must not render search input box when disabled');
+    assert.ok(!indexHtml.includes('href="search.html"'), 'Header nav must not render Search link when disabled');
+    assert.ok(!indexHtml.includes('vsl-search-bootstrap'), 'HTML must not embed search bootstrap JSON when disabled');
+    assert.ok(!indexHtml.includes('search.html?q='), 'Tag chips must render as spans instead of search links when disabled');
+    assert.ok(!sitemapXml.includes('search.html'), 'sitemap.xml must not include search.html when disabled');
+    assert.ok(!siteFxJs.includes('search-index.json'), 'assets/site-fx.js must omit search runtime when disabled');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Top Menu reordering (Blog & Pages freely movable) and nested Sub-Menus render in order and omit hidden targets', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-top-menu-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    const initial = cms.getState();
+    const pages = initial.pages.filter((p) => p.status === 'published' && p.slug !== 'index' && !p.is404);
+    assert.ok(pages.length >= 2, 'Need at least 2 seeded non-index published pages');
+
+    // Add a 3rd published page that is hidden to verify sub-menu filters out hidden targets
+    const now = new Date().toISOString();
+    cms.updateState((s) => {
+      s.pages.push({
+        ...s.pages[0],
+        id: 'pg-secret-sub',
+        title: 'Hidden Secret Page',
+        slug: 'hidden-secret-page',
+        excerpt: 'Should never appear',
+        contentMarkdown: 'Secret',
+        blocks: [{ id: 'b-sec-1', type: 'paragraph', data: { text: 'Secret' } }],
+        editorMode: 'blocks',
+        status: 'published',
+        hidden: true,
+        is404: false,
+        tags: [],
+        monthFolder: '2026-12',
+        createdAt: now,
+        updatedAt: now,
+        revisions: [],
+        revisionCounter: 1,
+        order: 99,
+      });
+
+      const headerMenu = s.menus.find((m) => m.position === 'header');
+      assert.ok(headerMenu, 'Seeded header menu must exist');
+      headerMenu.items = [
+        {
+          id: 'mi-about-first',
+          label: 'Studio First',
+          linkType: 'page',
+          target: pages[0].slug,
+          openInNewTab: false,
+          order: 0,
+        },
+        {
+          id: 'mi-blog-second',
+          label: 'Journal',
+          linkType: 'blog',
+          target: '/index',
+          openInNewTab: false,
+          order: 1,
+          children: [
+            {
+              id: 'mi-sub-visible',
+              label: 'Nested Visible Page',
+              linkType: 'page',
+              target: pages[1].slug,
+              openInNewTab: false,
+              order: 0,
+            },
+            {
+              id: 'mi-sub-hidden',
+              label: 'Nested Hidden Page',
+              linkType: 'page',
+              target: 'hidden-secret-page',
+              openInNewTab: false,
+              order: 1,
+            },
+            {
+              id: 'mi-sub-ext',
+              label: 'External Docs',
+              linkType: 'custom',
+              target: 'https://example.org/docs',
+              order: 2,
+              openInNewTab: true,
+            },
+          ],
+        },
+        {
+          id: 'mi-custom-third',
+          label: 'Contact Last',
+          linkType: 'custom',
+          target: '#contact',
+          openInNewTab: false,
+          order: 2,
+        },
+      ];
+    });
+
+    const { zipBuffer } = await buildStaticSiteZip(cms.getState());
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const indexHtml = (await zip.file('index.html')?.async('string')) || '';
+    const styleCss = (await zip.file('assets/style.css')?.async('string')) || '';
+
+    const navStart = indexHtml.indexOf('<nav');
+    const navEnd = indexHtml.indexOf('</nav>');
+    assert.ok(navStart !== -1 && navEnd !== -1, 'index.html must contain <nav> element');
+    const navHtml = indexHtml.slice(navStart, navEnd);
+
+    const idxFirst = navHtml.indexOf('Studio First');
+    const idxJournal = navHtml.indexOf('Journal');
+    const idxLast = navHtml.indexOf('Contact Last');
+    assert.ok(idxFirst !== -1 && idxJournal !== -1 && idxLast !== -1, 'All custom top-level menu items must render');
+    assert.ok(idxFirst < idxJournal && idxJournal < idxLast, 'Top menu must preserve exact custom ordering (Page before Blog before Custom)');
+    assert.ok(navHtml.includes('href="#contact"'), 'Hash anchor menu item must preserve #contact href');
+
+    // Sub-menu structure rendered, visible child present, hidden child filtered out
+    assert.ok(navHtml.includes('vsl-nav-group'), 'Parent menu item with children must render .vsl-nav-group');
+    assert.ok(navHtml.includes('vsl-nav-submenu'), 'Sub-menu dropdown must render .vsl-nav-submenu');
+    assert.ok(navHtml.includes('Nested Visible Page'), 'Visible sub-menu child must render');
+    assert.ok(navHtml.includes('External Docs'), 'Custom sub-menu child must render');
+    assert.ok(!navHtml.includes('Nested Hidden Page'), 'Hidden page in sub-menu must NOT render');
+    assert.ok(!navHtml.includes('hidden-secret-page'), 'Hidden page slug must NOT appear in nav');
+
+    // Page already inside sub-menu should not be duplicated as an extra top-level link
+    const occurrences = navHtml.split(`${pages[1].slug}.html`).length - 1;
+    assert.equal(occurrences, 1, 'Page included inside a sub-menu must not be duplicated at top level');
+
+    // Stylesheet includes sub-menu dropdown CSS
+    assert.ok(styleCss.includes('.vsl-nav-submenu'), 'Exported stylesheet must include sub-menu CSS');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

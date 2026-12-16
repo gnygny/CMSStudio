@@ -1,5 +1,19 @@
-import React, { useState } from 'react';
-import { Plus, Trash2, MapPin, Save, ArrowUp, ArrowDown } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Plus,
+  Trash2,
+  MapPin,
+  Save,
+  ArrowUp,
+  ArrowDown,
+  CornerDownRight,
+  CornerUpLeft,
+  RefreshCw,
+  Search,
+  EyeOff,
+  Type,
+  FolderTree,
+} from 'lucide-react';
 import { api } from '../api/client';
 import type { AuthorItem, CmsStateBundle, MenuItemNode } from '../types/cms';
 import { slugify } from '../utils/blueprints';
@@ -12,11 +26,24 @@ interface SiteStructureViewProps {
 export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onStateChange }) => {
   const [tab, setTab] = useState<'menus' | 'authors' | 'footer' | 'fonts'>('menus');
 
+  // Header Identity & Site Feature quick controls
+  const [blogTitleDraft, setBlogTitleDraft] = useState(state.siteSettings.siteName || 'Verselio Studio');
+  const [searchEnabledDraft, setSearchEnabledDraft] = useState(state.siteSettings.searchEnabled !== false);
+  const [storeHiddenDraft, setStoreHiddenDraft] = useState(Boolean(state.siteSettings.storeHidden));
+  const [savingSiteBar, setSavingSiteBar] = useState(false);
+
+  useEffect(() => {
+    setBlogTitleDraft(state.siteSettings.siteName || 'Verselio Studio');
+    setSearchEnabledDraft(state.siteSettings.searchEnabled !== false);
+    setStoreHiddenDraft(Boolean(state.siteSettings.storeHidden));
+  }, [state.siteSettings.siteName, state.siteSettings.searchEnabled, state.siteSettings.storeHidden]);
+
   // Menu form
   const [selectedMenuId, setSelectedMenuId] = useState(state.menus[0]?.id || '');
   const [menuLabel, setMenuLabel] = useState('');
-  const [menuTarget, setMenuTarget] = useState('/');
+  const [menuTarget, setMenuTarget] = useState('/index');
   const [menuType, setMenuType] = useState<MenuItemNode['linkType']>('page');
+  const [parentItemId, setParentItemId] = useState<string>('');
 
   // Author form
   const [authorName, setAuthorName] = useState('');
@@ -33,28 +60,98 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
 
   const notify = (msg: string) => {
     setSavedNotice(msg);
-    setTimeout(() => setSavedNotice(null), 2500);
+    setTimeout(() => setSavedNotice(null), 2800);
+  };
+
+  const saveHeaderIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSiteBar(true);
+    try {
+      const nextTitle = blogTitleDraft.trim() || 'Verselio Studio';
+      const res = await api.saveCollection('siteSettings', {
+        ...state.siteSettings,
+        siteName: nextTitle,
+        searchEnabled: searchEnabledDraft,
+        storeHidden: storeHiddenDraft,
+      });
+      onStateChange(res.state);
+      setBlogTitleDraft(nextTitle);
+      notify('Blog title & header features saved and preview rebuilt.');
+    } finally {
+      setSavingSiteBar(false);
+    }
+  };
+
+  const persistActiveMenuItems = async (nextItems: MenuItemNode[], message?: string) => {
+    if (!activeMenu) return;
+    const normalized = nextItems.map((it, idx) => ({
+      ...it,
+      order: idx,
+      children: (it.children || []).map((c, cIdx) => ({ ...c, order: cIdx })),
+    }));
+    const nextMenus = state.menus.map((m) =>
+      m.id === activeMenu.id ? { ...m, items: normalized } : m
+    );
+    const res = await api.saveCollection('menus', nextMenus);
+    onStateChange(res.state);
+    if (message) notify(message);
+  };
+
+  const handleLinkTypeChange = (nextType: MenuItemNode['linkType']) => {
+    setMenuType(nextType);
+    if (nextType === 'blog') {
+      if (!menuLabel.trim()) setMenuLabel('Blog');
+      setMenuTarget('/index');
+    } else if (nextType === 'store') {
+      if (!menuLabel.trim()) setMenuLabel('Store');
+      setMenuTarget('/store');
+    } else if (nextType === 'page') {
+      const firstPage = state.pages.find((p) => !p.is404 && p.slug !== 'index');
+      if (firstPage) {
+        setMenuTarget(`/${firstPage.slug}`);
+        if (!menuLabel.trim()) setMenuLabel(firstPage.title);
+      }
+    } else if (nextType === 'post') {
+      const firstPost = state.posts[0];
+      if (firstPost) {
+        setMenuTarget(`/posts/${firstPost.slug}`);
+        if (!menuLabel.trim()) setMenuLabel(firstPost.title);
+      }
+    } else if (nextType === 'custom') {
+      setMenuTarget('#');
+    }
   };
 
   const addMenuItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeMenu || !menuLabel.trim()) return;
     const node: MenuItemNode = {
-      id: `mi-${Date.now()}`,
+      id: `mi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       label: menuLabel.trim(),
       linkType: menuType,
-      target: menuTarget.trim() || '/',
+      target: menuTarget.trim() || (menuType === 'blog' ? '/index' : menuType === 'store' ? '/store' : '#'),
       openInNewTab: false,
-      order: activeMenu.items.length,
+      order: 0,
     };
-    const nextMenus = state.menus.map((m) =>
-      m.id === activeMenu.id ? { ...m, items: [...m.items, node] } : m
-    );
-    const res = await api.saveCollection('menus', nextMenus);
-    onStateChange(res.state);
+
+    if (parentItemId) {
+      const nextItems = activeMenu.items.map((it) =>
+        it.id === parentItemId
+          ? {
+              ...it,
+              children: [...(it.children || []), { ...node, order: (it.children || []).length }],
+            }
+          : it
+      );
+      await persistActiveMenuItems(nextItems, `Sub-menu item "${node.label}" added.`);
+    } else {
+      await persistActiveMenuItems(
+        [...activeMenu.items, { ...node, order: activeMenu.items.length, children: [] }],
+        `Top-level menu item "${node.label}" added.`
+      );
+    }
     setMenuLabel('');
-    setMenuTarget('/');
-    notify('Menu item added.');
+    setMenuTarget(menuType === 'blog' ? '/index' : menuType === 'store' ? '/store' : '/');
   };
 
   const reorderMenuItem = async (idx: number, delta: number) => {
@@ -64,11 +161,123 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
     const items = [...activeMenu.items];
     const [moved] = items.splice(idx, 1);
     items.splice(target, 0, moved);
-    const nextMenus = state.menus.map((m) =>
-      m.id === activeMenu.id ? { ...m, items: items.map((it, i) => ({ ...it, order: i })) } : m
+    await persistActiveMenuItems(items, 'Top menu order updated.');
+  };
+
+  const reorderSubMenuItem = async (parentId: string, childIdx: number, delta: number) => {
+    if (!activeMenu) return;
+    const nextItems = activeMenu.items.map((it) => {
+      if (it.id !== parentId) return it;
+      const children = [...(it.children || [])];
+      const target = childIdx + delta;
+      if (target < 0 || target >= children.length) return it;
+      const [moved] = children.splice(childIdx, 1);
+      children.splice(target, 0, moved);
+      return { ...it, children };
+    });
+    await persistActiveMenuItems(nextItems, 'Sub-menu order updated.');
+  };
+
+  const indentIntoPrevious = async (idx: number) => {
+    if (!activeMenu || idx <= 0) return;
+    const items = [...activeMenu.items];
+    const item = items[idx];
+    if (!item || (item.children && item.children.length > 0)) return;
+    const parent = items[idx - 1];
+    items.splice(idx, 1);
+    items[idx - 1] = {
+      ...parent,
+      children: [...(parent.children || []), { ...item, children: undefined }],
+    };
+    await persistActiveMenuItems(items, `Moved "${item.label}" into "${parent.label}" sub-menu.`);
+  };
+
+  const promoteSubItemToTop = async (parentId: string, childId: string) => {
+    if (!activeMenu) return;
+    const items = [...activeMenu.items];
+    const pIdx = items.findIndex((x) => x.id === parentId);
+    if (pIdx === -1) return;
+    const parent = items[pIdx];
+    const child = (parent.children || []).find((c) => c.id === childId);
+    if (!child) return;
+    items[pIdx] = {
+      ...parent,
+      children: (parent.children || []).filter((c) => c.id !== childId),
+    };
+    items.splice(pIdx + 1, 0, { ...child, children: [] });
+    await persistActiveMenuItems(items, `Promoted "${child.label}" to top-level menu.`);
+  };
+
+  const removeSubMenuItem = async (parentId: string, childId: string) => {
+    if (!activeMenu) return;
+    const nextItems = activeMenu.items.map((it) =>
+      it.id === parentId
+        ? { ...it, children: (it.children || []).filter((c) => c.id !== childId) }
+        : it
     );
-    const res = await api.saveCollection('menus', nextMenus);
-    onStateChange(res.state);
+    await persistActiveMenuItems(nextItems, 'Sub-menu item removed.');
+  };
+
+  const syncBlogAndPagesIntoMenu = async () => {
+    if (!activeMenu) return;
+    const existingTargets = new Set<string>();
+    for (const item of activeMenu.items) {
+      existingTargets.add(item.target.replace(/^\/+/, '').replace(/\.html$/i, '') || 'index');
+      for (const ch of item.children || []) {
+        existingTargets.add(ch.target.replace(/^\/+/, '').replace(/\.html$/i, '') || 'index');
+      }
+    }
+    const additions: MenuItemNode[] = [];
+    if (!existingTargets.has('index')) {
+      additions.push({
+        id: `mi-blog-${Date.now()}`,
+        label: 'Blog',
+        linkType: 'blog',
+        target: '/index',
+        openInNewTab: false,
+        order: 0,
+        children: [],
+      });
+    }
+    const visiblePages = [...state.pages]
+      .filter((p) => p.status === 'published' && !p.hidden && !p.is404 && p.slug !== 'index')
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    for (const page of visiblePages) {
+      if (!existingTargets.has(page.slug)) {
+        additions.push({
+          id: `mi-page-${page.id}-${Date.now().toString(36).slice(-3)}`,
+          label: page.title,
+          linkType: 'page',
+          target: `/${page.slug}`,
+          openInNewTab: false,
+          order: 0,
+          children: [],
+        });
+      }
+    }
+    if (additions.length === 0) {
+      notify('Blog and all visible published pages are already in this menu.');
+      return;
+    }
+    await persistActiveMenuItems(
+      [...activeMenu.items, ...additions],
+      `Synced ${additions.length} item(s) into ${activeMenu.name} — reorder freely!`
+    );
+  };
+
+  const isTargetHidden = (node: MenuItemNode): boolean => {
+    if (node.linkType === 'store') return Boolean(state.siteSettings.storeHidden);
+    const clean = node.target.replace(/^\/+/, '').replace(/\.html$/i, '');
+    if (node.linkType === 'page') {
+      const p = state.pages.find((x) => x.slug === clean);
+      return Boolean(p && (p.hidden || p.status !== 'published'));
+    }
+    if (node.linkType === 'post') {
+      const slug = clean.replace(/^posts\//i, '');
+      const p = state.posts.find((x) => x.slug === slug);
+      return Boolean(p && (p.hidden || p.status !== 'published'));
+    }
+    return false;
   };
 
   const addAuthor = async (e: React.FormEvent) => {
@@ -134,111 +343,467 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
         ))}
       </div>
 
-      {/* MENUS */}
+      {/* MENUS + BLOG TITLE & SEARCH TOGGLE */}
       {tab === 'menus' && activeMenu && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="space-y-6">
+          {/* Blog Title & Site Header Features Card */}
           <form
-            onSubmit={addMenuItem}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 h-fit"
+            onSubmit={saveHeaderIdentity}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
           >
-            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Add Navigation Link
-            </h2>
-            <select
-              value={activeMenu.id}
-              onChange={(e) => setSelectedMenuId(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            >
-              {state.menus.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.position})
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={menuLabel}
-              onChange={(e) => setMenuLabel(e.target.value)}
-              placeholder="Link label (e.g. Journal)"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-              required
-            />
-            <select
-              value={menuType}
-              onChange={(e) => setMenuType(e.target.value as MenuItemNode['linkType'])}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            >
-              <option value="page">Page</option>
-              <option value="post">Post</option>
-              <option value="tag">Tag Archive</option>
-              <option value="store">Store</option>
-              <option value="custom">Custom URL</option>
-            </select>
-            <input
-              type="text"
-              value={menuTarget}
-              onChange={(e) => setMenuTarget(e.target.value)}
-              placeholder="/about or https://..."
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add Menu Item
-            </button>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Type className="w-4 h-4 text-blue-600" />
+                  <span>Blog Title &amp; Header Features</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Rename your blog (default &ldquo;Verselio Studio&rdquo;) and toggle Website Search or Store visibility in the top header
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingSiteBar}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-medium cursor-pointer shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingSiteBar ? 'Saving...' : 'Save Header Settings'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
+              <div>
+                <label htmlFor="structure-blog-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Blog Title
+                </label>
+                <input
+                  id="structure-blog-title"
+                  type="text"
+                  value={blogTitleDraft}
+                  onChange={(e) => setBlogTitleDraft(e.target.value)}
+                  placeholder="Verselio Studio"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 cursor-pointer">
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-100">
+                  <Search className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>Enable Search Feature</span>
+                </span>
+                <input
+                  id="structure-search-enabled"
+                  type="checkbox"
+                  checked={searchEnabledDraft}
+                  onChange={(e) => setSearchEnabledDraft(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 cursor-pointer">
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-100">
+                  <EyeOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>Hide Store from Site</span>
+                </span>
+                <input
+                  id="structure-store-hidden"
+                  type="checkbox"
+                  checked={storeHiddenDraft}
+                  onChange={(e) => setStoreHiddenDraft(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 cursor-pointer"
+                />
+              </label>
+            </div>
           </form>
 
-          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
-            <div className="px-5 py-3.5 text-xs font-medium text-slate-500 flex justify-between">
-              <span>{activeMenu.name}</span>
-              <span className="font-mono">{activeMenu.position}</span>
-            </div>
-            {activeMenu.items.map((item, idx) => (
-              <div key={item.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Add Menu / Sub-Menu Item Form */}
+            <form
+              onSubmit={addMenuItem}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 h-fit"
+            >
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <FolderTree className="w-4 h-4 text-blue-600" />
+                <span>Add Menu or Sub-Menu Link</span>
+              </h2>
+              <div>
+                <label htmlFor="menu-select" className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Target Menu
+                </label>
+                <select
+                  id="menu-select"
+                  value={activeMenu.id}
+                  onChange={(e) => {
+                    setSelectedMenuId(e.target.value);
+                    setParentItemId('');
+                  }}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  {state.menus.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.position})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="menu-parent-select" className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Placement (Top-Level or Sub-Menu)
+                </label>
+                <select
+                  id="menu-parent-select"
+                  value={parentItemId}
+                  onChange={(e) => setParentItemId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="">Top-Level Menu Item</option>
+                  {activeMenu.items.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      Sub-Menu under: {it.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="menu-type-select" className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Destination Type
+                </label>
+                <select
+                  id="menu-type-select"
+                  value={menuType}
+                  onChange={(e) => handleLinkTypeChange(e.target.value as MenuItemNode['linkType'])}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="blog">Blog (Home Posts)</option>
+                  <option value="page">Page</option>
+                  <option value="post">Post</option>
+                  <option value="store">Store</option>
+                  <option value="tag">Tag Archive</option>
+                  <option value="custom">Custom URL / Dropdown Group</option>
+                </select>
+              </div>
+
+              {menuType === 'page' && (
                 <div>
-                  <div className="text-sm font-medium text-slate-900 dark:text-white">{item.label}</div>
-                  <div className="text-xs font-mono text-slate-500">
-                    {item.linkType} · {item.target}
+                  <label htmlFor="menu-page-picker" className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Pick Existing Page
+                  </label>
+                  <select
+                    id="menu-page-picker"
+                    value={menuTarget}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMenuTarget(val);
+                      const slug = val.replace(/^\/+/, '');
+                      const matched = state.pages.find((p) => p.slug === slug);
+                      if (matched) setMenuLabel(matched.title);
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">— Choose a page —</option>
+                    {state.pages
+                      .filter((p) => !p.is404)
+                      .map((p) => (
+                        <option key={p.id} value={`/${p.slug}`}>
+                          {p.title} (/{p.slug}){p.hidden ? ' [Hidden]' : ''}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              {menuType === 'post' && (
+                <div>
+                  <label htmlFor="menu-post-picker" className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Pick Existing Post
+                  </label>
+                  <select
+                    id="menu-post-picker"
+                    value={menuTarget}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMenuTarget(val);
+                      const slug = val.replace(/^\/?posts\//, '');
+                      const matched = state.posts.find((p) => p.slug === slug);
+                      if (matched) setMenuLabel(matched.title);
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">— Choose a post —</option>
+                    {state.posts.map((p) => (
+                      <option key={p.id} value={`/posts/${p.slug}`}>
+                        {p.title}
+                        {p.hidden ? ' [Hidden]' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="menu-label-input" className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Link Label
+                </label>
+                <input
+                  id="menu-label-input"
+                  type="text"
+                  value={menuLabel}
+                  onChange={(e) => setMenuLabel(e.target.value)}
+                  placeholder={parentItemId ? 'Sub-item label (e.g. Architecture)' : 'Link label (e.g. Blog or About)'}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="menu-target-input" className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Target Path or URL
+                </label>
+                <input
+                  id="menu-target-input"
+                  type="text"
+                  value={menuTarget}
+                  onChange={(e) => setMenuTarget(e.target.value)}
+                  placeholder="/index, /about, # or https://..."
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{parentItemId ? 'Add Sub-Menu Item' : 'Add Top-Level Item'}</span>
+              </button>
+            </form>
+
+            {/* Reorderable Menu Tree with Sub-Menus */}
+            <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                    {activeMenu.name}{' '}
+                    <span className="font-mono font-normal text-slate-400">({activeMenu.position})</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Move Blog &amp; Pages into any order, or nest items inside dropdown sub-menus
                   </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label={`Move ${item.label} up`}
-                    onClick={() => reorderMenuItem(idx, -1)}
-                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-500 cursor-pointer"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Move ${item.label} down`}
-                    onClick={() => reorderMenuItem(idx, 1)}
-                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-500 cursor-pointer"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${item.label}`}
-                    onClick={async () => {
-                      const nextMenus = state.menus.map((m) =>
-                        m.id === activeMenu.id
-                          ? { ...m, items: m.items.filter((x) => x.id !== item.id) }
-                          : m
-                      );
-                      const res = await api.saveCollection('menus', nextMenus);
-                      onStateChange(res.state);
-                    }}
-                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => void syncBlogAndPagesIntoMenu()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Sync Blog &amp; Pages</span>
+                </button>
               </div>
-            ))}
+
+              {/* Live Top-Bar Preview */}
+              <div className="px-5 py-2.5 bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                <span className="font-display font-bold text-slate-900 dark:text-white">
+                  {blogTitleDraft || 'Verselio Studio'}
+                </span>
+                <span className="text-slate-300 dark:text-slate-700">|</span>
+                {activeMenu.items.map((it) => {
+                  const hidden = isTargetHidden(it);
+                  const childCount = (it.children || []).length;
+                  return (
+                    <span
+                      key={it.id}
+                      className={`inline-flex items-center gap-1 ${
+                        hidden
+                          ? 'line-through text-slate-400'
+                          : 'text-slate-700 dark:text-slate-200 font-medium'
+                      }`}
+                    >
+                      <span>{it.label}</span>
+                      {childCount > 0 && (
+                        <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400">
+                          ▾({childCount})
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+                {searchEnabledDraft && (
+                  <span className="text-slate-500 dark:text-slate-400">Search</span>
+                )}
+                {!storeHiddenDraft && (
+                  <span className="ml-auto px-2 py-0.5 rounded bg-blue-600/10 text-blue-700 dark:text-blue-400 font-medium text-[11px]">
+                    Store
+                  </span>
+                )}
+              </div>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {activeMenu.items.map((item, idx) => {
+                  const children = item.children || [];
+                  const hidden = isTargetHidden(item);
+                  return (
+                    <div key={item.id} className="px-5 py-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                              #{idx + 1}
+                            </span>
+                            <span className="text-sm font-medium text-slate-900 dark:text-white">
+                              {item.label}
+                            </span>
+                            {children.length > 0 && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800">
+                                {children.length} sub-item{children.length === 1 ? '' : 's'}
+                              </span>
+                            )}
+                            {hidden && (
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                Target hidden (omitted)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-mono text-slate-500 mt-0.5">
+                            {item.linkType} · {item.target}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            aria-label={`Move ${item.label} up`}
+                            title="Move left / up in menu order"
+                            onClick={() => void reorderMenuItem(idx, -1)}
+                            className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === activeMenu.items.length - 1}
+                            aria-label={`Move ${item.label} down`}
+                            title="Move right / down in menu order"
+                            onClick={() => void reorderMenuItem(idx, 1)}
+                            className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          {idx > 0 && children.length === 0 && (
+                            <button
+                              type="button"
+                              aria-label={`Make ${item.label} a sub-menu item`}
+                              title={`Nest under "${activeMenu.items[idx - 1].label}" as sub-menu`}
+                              onClick={() => void indentIntoPrevious(idx)}
+                              className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-blue-600 cursor-pointer"
+                            >
+                              <CornerDownRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Add sub-menu item under ${item.label}`}
+                            title={`Add a sub-menu link under ${item.label}`}
+                            onClick={() => {
+                              setParentItemId(item.id);
+                              setMenuLabel('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Sub-menu</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.label}`}
+                            onClick={async () => {
+                              await persistActiveMenuItems(
+                                activeMenu.items.filter((x) => x.id !== item.id),
+                                `Removed "${item.label}".`
+                              );
+                            }}
+                            className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Nested Sub-Menu Children */}
+                      {children.length > 0 && (
+                        <div className="pl-6 ml-2 border-l-2 border-slate-200 dark:border-slate-800 space-y-2">
+                          {children.map((child, cIdx) => {
+                            const childHidden = isTargetHidden(child);
+                            return (
+                              <div
+                                key={child.id}
+                                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <CornerDownRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-slate-800 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                                      <span>{child.label}</span>
+                                      {childHidden && (
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                                          Hidden
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] font-mono text-slate-500">
+                                      {child.linkType} · {child.target}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={cIdx === 0}
+                                    aria-label={`Move sub-item ${child.label} up`}
+                                    onClick={() => void reorderSubMenuItem(item.id, cIdx, -1)}
+                                    className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-500 disabled:opacity-35 cursor-pointer"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={cIdx === children.length - 1}
+                                    aria-label={`Move sub-item ${child.label} down`}
+                                    onClick={() => void reorderSubMenuItem(item.id, cIdx, 1)}
+                                    className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-500 disabled:opacity-35 cursor-pointer"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Promote ${child.label} to top-level`}
+                                    title="Move back to top-level menu"
+                                    onClick={() => void promoteSubItemToTop(item.id, child.id)}
+                                    className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-blue-600 cursor-pointer"
+                                  >
+                                    <CornerUpLeft className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove sub-item ${child.label}`}
+                                    onClick={() => void removeSubMenuItem(item.id, child.id)}
+                                    className="p-1 rounded border border-slate-200 dark:border-slate-700 text-red-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}

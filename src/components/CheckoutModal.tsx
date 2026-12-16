@@ -140,6 +140,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         .filter(Boolean)
         .join(', ');
 
+      const tokenGrant = await api.requestCheckoutToken().catch(() => null);
+
       const res = await api.submitStoreCheckout({
         items: cart.map((c) => ({
           productId: c.productId,
@@ -160,6 +162,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         gatewayId: activeGatewayId,
         paymentMethodDetail: maskPaymentDetail(paymentInput),
         source: 'admin-storefront',
+        txToken: tokenGrant?.txToken,
+        idempotencyKey: tokenGrant?.idempotencyKey,
       });
 
       setCompletedOrder(res.order);
@@ -782,6 +786,24 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           {completedOrder.customerVat ? ` · VAT ${completedOrder.customerVat}` : ''}
                         </div>
                       )}
+                    </div>
+                  )}
+                  {completedOrder.pqTransactionSeal && (
+                    <div className="sm:col-span-2 p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <div>
+                          <div className="font-semibold text-[11px]">
+                            Quantum-Resistant Transaction Seal ({completedOrder.pqTransactionSeal.algorithm})
+                          </div>
+                          <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                            Sig {completedOrder.pqTransactionSeal.signature.slice(0, 16)}… · Key {completedOrder.pqTransactionSeal.keyFingerprint.slice(0, 12)}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-600/15 text-emerald-800 dark:text-emerald-300">
+                        {completedOrder.pqTransactionSeal.gatewaySecretSealed ? 'Gateway Key Ephemerally Verified' : 'HMAC Signed'}
+                      </span>
                     </div>
                   )}
                 </div>
