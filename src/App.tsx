@@ -22,8 +22,9 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Activity,
+  FolderOpen,
 } from 'lucide-react';
-import { api, type AuthStatusResponse } from './api/client';
+import { api, type AuthStatusResponse, type CmsWorkspaceSummary } from './api/client';
 import type { CmsStateBundle, UserAccount, UserGroup } from './types/cms';
 import { AuthGate } from './components/AuthGate';
 import { ConnectionDiagnosticsPanel, SystemAuditLogView } from './components/SystemAuditLogView';
@@ -155,6 +156,9 @@ export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [authLoadError, setAuthLoadError] = useState<string | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
+  const [workspaces, setWorkspaces] = useState<CmsWorkspaceSummary[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('ws-default');
+  const [showWorkspacePickerOnAuth, setShowWorkspacePickerOnAuth] = useState(true);
   const [sessionUser, setSessionUser] = useState<UserAccount | null>(null);
   const [sessionGroup, setSessionGroup] = useState<UserGroup | null>(null);
   const [locked, setLocked] = useState(false);
@@ -202,8 +206,17 @@ export default function App() {
     let lastError: string | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const status = await api.getAuthStatus();
+        const [status, wsRes] = await Promise.all([
+          api.getAuthStatus(),
+          api.listWorkspaces().catch(() => null),
+        ]);
         setAuthStatus(status);
+        if (wsRes && Array.isArray(wsRes.workspaces)) {
+          setWorkspaces(wsRes.workspaces);
+          setActiveWorkspaceId(wsRes.activeWorkspaceId || status.activeWorkspace?.id || 'ws-default');
+        } else if (status.activeWorkspace) {
+          setActiveWorkspaceId(status.activeWorkspace.id);
+        }
         setLoadingAuth(false);
         return;
       } catch (err) {
@@ -295,7 +308,23 @@ export default function App() {
     setCmsState(state);
   };
 
-  const handleLogout = async () => {
+  const handleSelectWorkspace = async (workspaceId: string) => {
+    const res = await api.selectWorkspace(workspaceId);
+    setWorkspaces(res.workspaces);
+    setActiveWorkspaceId(res.activeWorkspaceId);
+    setAuthStatus(res.authStatus);
+    setShowWorkspacePickerOnAuth(false);
+  };
+
+  const handleCreateWorkspace = async (name: string, slug?: string) => {
+    const res = await api.createWorkspace(name, slug);
+    setWorkspaces(res.workspaces);
+    setActiveWorkspaceId(res.activeWorkspaceId);
+    setAuthStatus(res.authStatus);
+    setShowWorkspacePickerOnAuth(false);
+  };
+
+  const handleLogout = async (openWorkspaceChooser = false) => {
     try {
       await api.logout();
     } catch {
@@ -306,6 +335,8 @@ export default function App() {
     setSessionGroup(null);
     setCmsState(null);
     setLocked(false);
+    setShowWorkspacePickerOnAuth(openWorkspaceChooser);
+    void loadAuthStatus();
   };
 
   const handleNavigate = (nextSec: string, itemId?: string) => {
@@ -321,19 +352,76 @@ export default function App() {
     }
   };
 
-  const toggleDarkTheme = async () => {
+  const activeThemeObj = cmsState
+    ? cmsState.themes.find((t) => t.id === cmsState.cmsSettings.activeThemeId) || cmsState.themes[0]
+    : null;
+
+  const toggleDarkTheme = async (ev?: React.MouseEvent<HTMLButtonElement>) => {
     const nextTheme: 'light' | 'dark' = isDark ? 'light' : 'dark';
-    setLocalTheme(nextTheme);
+    const animType = activeThemeObj?.themeSwitchAnimation || 'circle-reveal';
+    const durationMs = Math.max(150, Math.min(1400, activeThemeObj?.themeSwitchDurationMs || 520));
+
+    const applySwitch = () => {
+      setLocalTheme(nextTheme);
+      document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+      if (cmsState) {
+        setCmsState((prev) =>
+          prev
+            ? {
+                ...prev,
+                cmsSettings: { ...prev.cmsSettings, controlPanelTheme: nextTheme },
+              }
+            : prev
+        );
+      }
+    };
+
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (!reduceMotion && animType !== 'none' && typeof document !== 'undefined') {
+      const root = document.documentElement;
+      const rect = ev?.currentTarget?.getBoundingClientRect();
+      const x = rect ? Math.round(rect.left + rect.width / 2) : Math.round(window.innerWidth * 0.85);
+      const y = rect ? Math.round(rect.top + rect.height / 2) : 28;
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+      root.style.setProperty('--vsl-theme-x', `${x}px`);
+      root.style.setProperty('--vsl-theme-y', `${y}px`);
+      root.style.setProperty('--vsl-theme-r', `${Math.ceil(endRadius)}px`);
+      root.style.setProperty('--vsl-theme-ms', `${durationMs}ms`);
+      root.setAttribute('data-vsl-theme-anim', animType);
+
+      const startVT = (document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } }).startViewTransition;
+      if (typeof startVT === 'function') {
+        try {
+          const vt = startVT.call(document, () => {
+            applySwitch();
+          });
+          vt.finished.finally(() => {
+            root.removeAttribute('data-vsl-theme-anim');
+          });
+        } catch {
+          applySwitch();
+          root.removeAttribute('data-vsl-theme-anim');
+        }
+      } else {
+        root.classList.add('vsl-theme-transitioning');
+        applySwitch();
+        window.setTimeout(() => {
+          root.classList.remove('vsl-theme-transitioning');
+          root.removeAttribute('data-vsl-theme-anim');
+        }, durationMs + 40);
+      }
+    } else {
+      applySwitch();
+    }
+
     if (!cmsState) return;
-    // Optimistically update CMS state immediately for crisp zero-latency theme swap
-    setCmsState((prev) =>
-      prev
-        ? {
-            ...prev,
-            cmsSettings: { ...prev.cmsSettings, controlPanelTheme: nextTheme },
-          }
-        : prev
-    );
     try {
       const res = await api.saveCollection('cmsSettings', {
         ...cmsState.cmsSettings,
@@ -379,8 +467,13 @@ export default function App() {
       <AuthGate
         mode={authStatus?.requiresSetup ? 'setup' : 'login'}
         status={authStatus}
+        workspaces={workspaces}
+        activeWorkspaceId={activeWorkspaceId}
+        initialShowWorkspacePicker={showWorkspacePickerOnAuth}
         isDark={isDark}
-        onToggleTheme={() => void toggleDarkTheme()}
+        onToggleTheme={(e) => void toggleDarkTheme(e)}
+        onSelectWorkspace={handleSelectWorkspace}
+        onCreateWorkspace={handleCreateWorkspace}
         onSetup={handleSetup}
         onLogin={handleLogin}
         onUnlock={handleUnlock}
@@ -393,13 +486,15 @@ export default function App() {
       <AuthGate
         mode="locked"
         status={authStatus}
+        workspaces={workspaces}
+        activeWorkspaceId={activeWorkspaceId}
         usernameHint={sessionUser.username}
         isDark={isDark}
-        onToggleTheme={() => void toggleDarkTheme()}
+        onToggleTheme={(e) => void toggleDarkTheme(e)}
         onSetup={handleSetup}
         onLogin={handleLogin}
         onUnlock={handleUnlock}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout(true)}
       />
     );
   }
@@ -486,13 +581,24 @@ export default function App() {
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0 pb-safe">
         <div className="px-2.5 py-1 text-xs">
           <div className="font-medium text-slate-900 dark:text-white truncate">{sessionUser.displayName}</div>
-          <div className="text-[11px] text-slate-500 truncate">{sessionGroup?.name || 'Admin'}</div>
+          <div className="text-[11px] text-slate-500 truncate">
+            {sessionGroup?.name || 'Admin'}
+            {authStatus?.activeWorkspace?.folderName ? ` · ${authStatus.activeWorkspace.folderName}` : ''}
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={() => void handleLogout(true)}
+          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <span>Switch / Create CMS</span>
+        </button>
         <PWAInstallButton compact />
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={toggleDarkTheme}
+            onClick={(e) => void toggleDarkTheme(e)}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
           >
@@ -501,7 +607,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => void handleLogout(false)}
             aria-label="Sign out"
             className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             title="Sign out"
@@ -581,7 +687,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => void toggleDarkTheme()}
+              onClick={(e) => void toggleDarkTheme(e)}
               aria-label={isDark ? 'Switch CMS to Light Mode' : 'Switch CMS to Dark Mode'}
               title={isDark ? 'Switch CMS to Light Mode' : 'Switch CMS to Dark Mode'}
               data-vsl-theme-toggle="true"

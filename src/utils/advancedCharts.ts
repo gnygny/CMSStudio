@@ -387,8 +387,16 @@ export const ADVANCED_CHART_PALETTE = [
   '#ec4899',
 ];
 
+import { isUiArcSvgChartType, renderUiArcChartSvg } from './uiArcCharts';
+
+export { isUiArcSvgChartType, renderUiArcChartSvg };
+
 export function isAdvancedChartType(type: ChartBlockType | string | undefined): boolean {
   return type === 'sankey' || type === 'chord' || type === 'worldmap';
+}
+
+export function isAnySvgChartType(type: ChartBlockType | string | undefined): boolean {
+  return isAdvancedChartType(type) || isUiArcSvgChartType(type);
 }
 
 export const DEFAULT_SANKEY_LINKS: SankeyLinkItem[] = [

@@ -20,8 +20,10 @@ import {
 import { buildGeometricClipPath } from './masks';
 import {
   isAdvancedChartType,
+  isUiArcSvgChartType,
   renderChordChartSvg,
   renderSankeyChartSvg,
+  renderUiArcChartSvg,
   renderWorldMapChartSvg,
 } from './advancedCharts';
 import {
@@ -71,6 +73,7 @@ import {
 } from './advancedBlocks';
 import {
   STOCK_TICKER_THEMES,
+  buildStockSparklineSvg,
   formatStockTickerPrice,
   normalizeStockTickerConfig,
 } from './stockTicker';
@@ -99,6 +102,20 @@ import {
   normalizeTabsBlock,
   renderPollIconSvg,
 } from './interactiveBlocks';
+import { buildAnimistaCssRule } from './animistaPresets';
+import {
+  renderAnnouncementBarStaticHtml,
+  renderBubbleAnimationStaticHtml,
+  renderCardStackStaticHtml,
+  renderCountdownBlockStaticHtml,
+  renderExpandableCardStaticHtml,
+  renderFloatingButtonsStaticHtml,
+  renderIconShowcaseStaticHtml,
+  renderImageCompareStaticHtml,
+  renderLottieBlockStaticHtml,
+  renderMetricCardStaticHtml,
+  renderSplitButtonStaticHtml,
+} from './uiArcBlocks';
 
 export { escapeHtml, sanitizeHtmlStrict, sanitizeMediaUrl, sanitizeUrl };
 
@@ -257,6 +274,35 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
       styles.push(`.${animName} { transform-box: fill-box; transform-origin: center; animation: ${animName} ${project.durationMs}ms ease-in-out infinite alternate; }`);
     }
 
+    let animistaClass = '';
+    if (layer.animista?.presetId) {
+      animistaClass = `${animName}-ani`;
+      const aniRule = buildAnimistaCssRule({
+        presetId: layer.animista.presetId,
+        durationMs: layer.animista.durationMs,
+        delayMs: layer.animista.delayMs,
+        easing: layer.animista.easing,
+        iterations:
+          layer.animista.iterationCount === 'infinite'
+            ? 'infinite'
+            : layer.animista.iterationCount === '2'
+              ? '2'
+              : '1',
+        direction:
+          layer.animista.direction === 'reverse'
+            ? 'reverse'
+            : layer.animista.direction === 'alternate'
+              ? 'alternate'
+              : 'normal',
+        selector: `.${animistaClass}`,
+      });
+      if (aniRule) {
+        styles.push(aniRule);
+      } else {
+        animistaClass = '';
+      }
+    }
+
     let drawClass = '';
     if (drawCfg) {
       drawClass = `${animName}-draw`;
@@ -323,7 +369,8 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
       const wrappedInner = usesMotionPath
         ? `<g transform="translate(${(-layer.width / 2).toFixed(1)}, ${(-layer.height / 2).toFixed(1)})">${innerEl}</g>`
         : innerEl;
-      shapes.push(`<g class="${animName}"${groupStyleAttr}>${wrappedInner}</g>`);
+      const gClasses = animistaClass ? `${animName} ${animistaClass}` : animName;
+      shapes.push(`<g class="${gClasses}"${groupStyleAttr}>${wrappedInner}</g>`);
     }
   });
 
@@ -355,6 +402,7 @@ export function renderChartBlockToStaticSvg(config: ChartBlockConfig): string {
   if (type === 'sankey') return renderSankeyChartSvg(config);
   if (type === 'chord') return renderChordChartSvg(config);
   if (type === 'worldmap') return renderWorldMapChartSvg(config);
+  if (isUiArcSvgChartType(type)) return renderUiArcChartSvg(config);
 
   const W = 680;
   const H = Math.max(220, Math.min(460, config.heightPx || 320));
@@ -912,7 +960,8 @@ export function renderBlocksToStaticHtml(
             sanitizedCfg.chartType !== 'pie' &&
             sanitizedCfg.chartType !== 'doughnut' &&
             sanitizedCfg.chartType !== 'polarArea' &&
-            !isAdvancedChartType(sanitizedCfg.chartType)
+            !isAdvancedChartType(sanitizedCfg.chartType) &&
+            !isUiArcSvgChartType(sanitizedCfg.chartType)
               ? `<div class="vsl-chart-legend">${sanitizedCfg.datasets
                   .map(
                     (ds) =>
@@ -1898,6 +1947,13 @@ export function renderBlocksToStaticHtml(
           const themeMeta =
             STOCK_TICKER_THEMES.find((t) => t.id === cfg.theme) || STOCK_TICKER_THEMES[0];
           const accent = sanitizeCssColor(cfg.accentColor || themeMeta.accentDefault, '#2563eb');
+          const isMetricTicker = cfg.displayStyle !== 'stock-tape';
+          const sepHtml =
+            cfg.separatorStyle === 'none'
+              ? ''
+              : cfg.separatorStyle === 'divider'
+                ? '<span class="vsl-st-sep is-divider" aria-hidden="true"></span>'
+                : '<span class="vsl-st-sep" aria-hidden="true">•</span>';
           const itemsHtml = cfg.assets
             .map((a) => {
               const isUp = a.changePct >= 0;
@@ -1915,17 +1971,21 @@ export function renderBlocksToStaticHtml(
                 cfg.showAssetName && a.name
                   ? `<span class="vsl-st-name">${escapeHtml(a.name)}</span>`
                   : '';
-              return `<span class="vsl-st-item"><strong class="vsl-st-sym">${escapeHtml(a.symbol)}</strong>${exHtml}${nameHtml}<span class="vsl-st-price">${escapeHtml(formatStockTickerPrice(a.price, a.currency))}</span>${chgHtml}</span>`;
+              const sparkHtml =
+                cfg.showSparkline !== false
+                  ? `<span class="vsl-st-spark" aria-hidden="true">${buildStockSparklineSvg(a.symbol, a.changePct)}</span>`
+                  : '';
+              return `<span class="vsl-st-item"><strong class="vsl-st-sym">${escapeHtml(a.symbol)}</strong>${exHtml}${nameHtml}<span class="vsl-st-price">${escapeHtml(formatStockTickerPrice(a.price, a.currency))}</span>${sparkHtml}${chgHtml}</span>`;
             })
-            .join('<span class="vsl-st-sep" aria-hidden="true">•</span>');
+            .join(sepHtml);
 
           const liveBadgeHtml = cfg.showLiveDot
-            ? `<span class="vsl-st-live"><i aria-hidden="true"></i>${escapeHtml(cfg.label || 'MARKET TAPE')}</span>`
+            ? `<span class="vsl-st-live"><i aria-hidden="true"></i>${escapeHtml(cfg.label || (isMetricTicker ? 'METRICS LIVE' : 'MARKET TAPE'))}</span>`
             : cfg.label
             ? `<span class="vsl-st-live is-static">${escapeHtml(cfg.label)}</span>`
             : '';
 
-          return `<section class="vsl-stock-ticker vsl-st-theme-${escapeHtml(themeMeta.id)} vsl-st-size-${escapeHtml(cfg.size)}${cfg.direction === 'right' ? ' is-reverse' : ''}${cfg.pauseOnHover ? ' is-pause-hover' : ''}" data-vsl-stock-ticker="true" aria-label="${escapeHtml(cfg.label || 'Stock Market Ticker')}"${scrollAttr} style="--vsl-st-accent:${accent};--vsl-st-dur:${cfg.speedSec}s">
+          return `<section class="vsl-stock-ticker vsl-st-theme-${escapeHtml(themeMeta.id)} vsl-st-size-${escapeHtml(cfg.size)}${isMetricTicker ? ' is-metric-ticker' : ''}${cfg.direction === 'right' ? ' is-reverse' : ''}${cfg.pauseOnHover ? ' is-pause-hover' : ''}" data-vsl-stock-ticker="true" data-display-style="${escapeHtml(cfg.displayStyle || 'metric-ticker')}" aria-label="${escapeHtml(cfg.label || 'Metric & Stock Ticker')}"${scrollAttr} style="--vsl-st-accent:${accent};--vsl-st-dur:${cfg.speedSec}s">
   ${liveBadgeHtml}
   <div class="vsl-st-viewport">
     <div class="vsl-st-track">
@@ -2134,6 +2194,73 @@ export function renderBlocksToStaticHtml(
   </div>
   <script type="application/json" class="vsl-dg-data">${payload}</script>
 </section>`;
+        }
+
+        case 'split_button':
+          return renderSplitButtonStaticHtml(d.splitButton);
+
+        case 'floating_buttons':
+          return renderFloatingButtonsStaticHtml(d.floatingButtons);
+
+        case 'expandable_card': {
+          const ec = d.expandableCard
+            ? {
+                ...d.expandableCard,
+                items: (d.expandableCard.items || []).map((it) => ({
+                  ...it,
+                  imageUrl: it.imageUrl ? mapUrl(it.imageUrl) : '',
+                })),
+              }
+            : undefined;
+          return renderExpandableCardStaticHtml(ec);
+        }
+
+        case 'bubble_animation':
+          return renderBubbleAnimationStaticHtml(d.bubbleAnimation);
+
+        case 'lottie':
+          return renderLottieBlockStaticHtml(d.lottieBlock);
+
+        case 'icon_showcase':
+          return renderIconShowcaseStaticHtml(d.iconShowcase);
+
+        case 'announcement_bar':
+          return renderAnnouncementBarStaticHtml(d.announcementBar);
+
+        case 'countdown':
+          return renderCountdownBlockStaticHtml(d.countdownBlock);
+
+        case 'metric_card':
+          return renderMetricCardStaticHtml(d.metricCard);
+
+        case 'image_compare': {
+          const ic = d.imageCompare
+            ? {
+                ...d.imageCompare,
+                beforeUrl: d.imageCompare.beforeUrl ? mapUrl(d.imageCompare.beforeUrl) : '',
+                afterUrl: d.imageCompare.afterUrl ? mapUrl(d.imageCompare.afterUrl) : '',
+              }
+            : undefined;
+          return renderImageCompareStaticHtml(ic);
+        }
+
+        case 'card_stack': {
+          const cs = d.cardStack
+            ? {
+                ...d.cardStack,
+                cards: (d.cardStack.cards || []).map((c) => ({
+                  ...c,
+                  imageUrl: c.imageUrl ? mapUrl(c.imageUrl) : '',
+                })),
+              }
+            : undefined;
+          const mappedPosts = (options.publishedPosts || []).map((p) => ({
+            ...p,
+            heroImage: p.heroImage ? mapUrl(p.heroImage) : '',
+          }));
+          return renderCardStackStaticHtml(cs, mappedPosts, {
+            linkBasePrefix: options.relativePrefix ?? '',
+          });
         }
 
         default:

@@ -1,0 +1,287 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { FlatFileCmsStore } from './storage';
+
+export interface WorkspaceRecord {
+  id: string;
+  name: string;
+  slug: string;
+  folderName: string;
+  isDefault: boolean;
+  createdAt: string;
+  lastOpenedAt: string;
+}
+
+export interface WorkspaceSummary extends WorkspaceRecord {
+  postCount: number;
+  pageCount: number;
+  mediaCount: number;
+  requiresSetup: boolean;
+  active: boolean;
+}
+
+interface WorkspaceRegistryFile {
+  version: 1;
+  activeWorkspaceId: string;
+  workspaces: WorkspaceRecord[];
+}
+
+const VALID_FOLDER_SLUG = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+
+export function sanitizeWorkspaceSlug(raw: string): string {
+  const cleaned = String(raw || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned;
+}
+
+export function isValidWorkspaceSlug(slug: string): boolean {
+  if (!slug || !VALID_FOLDER_SLUG.test(slug)) return false;
+  if (slug === '.' || slug === '..' || slug === 'registry' || slug.includes('..')) return false;
+  return true;
+}
+
+function safeResolveChild(baseDir: string, childName: string): string {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedChild = path.resolve(resolvedBase, childName);
+  if (resolvedChild !== resolvedBase && !resolvedChild.startsWith(resolvedBase + path.sep)) {
+    throw new Error('Workspace path escapes allowed root directory');
+  }
+  return resolvedChild;
+}
+
+export class WorkspaceManager {
+  private readonly defaultVaultDir: string;
+  private readonly workspacesRootDir: string;
+  private readonly registryPath: string;
+  private registry: WorkspaceRegistryFile;
+  private readonly stores = new Map<string, FlatFileCmsStore>();
+
+  constructor(defaultVaultDir: string, workspacesRootDir?: string) {
+    this.defaultVaultDir = path.resolve(defaultVaultDir);
+    if (workspacesRootDir) {
+      this.workspacesRootDir = path.resolve(workspacesRootDir);
+    } else {
+      const parentDir = path.dirname(this.defaultVaultDir);
+      const baseName = path.basename(this.defaultVaultDir);
+      const inTmp = this.defaultVaultDir.startsWith(path.resolve(os.tmpdir()));
+      this.workspacesRootDir = inTmp
+        ? path.join(parentDir, `${baseName}-workspaces`)
+        : path.join(parentDir, 'verselio-workspaces');
+    }
+    this.registryPath = path.join(this.workspacesRootDir, 'registry.json');
+    this.registry = this.loadOrInitRegistry();
+  }
+
+  public getWorkspacesRootDir(): string {
+    return this.workspacesRootDir;
+  }
+
+  private ensureRegistryDir(): void {
+    fs.mkdirSync(this.workspacesRootDir, { recursive: true, mode: 0o700 });
+  }
+
+  private loadOrInitRegistry(): WorkspaceRegistryFile {
+    const now = new Date().toISOString();
+    const defaultFolderName = path.basename(this.defaultVaultDir) || 'verselio-store';
+    const defaultRecord: WorkspaceRecord = {
+      id: 'ws-default',
+      name: 'Verselio Studio',
+      slug: 'default',
+      folderName: defaultFolderName,
+      isDefault: true,
+      createdAt: now,
+      lastOpenedAt: now,
+    };
+
+    if (fs.existsSync(this.registryPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.registryPath, 'utf8')) as WorkspaceRegistryFile;
+        if (parsed && Array.isArray(parsed.workspaces) && parsed.workspaces.length > 0) {
+          const sanitized = parsed.workspaces.filter(
+            (w) =>
+              w &&
+              typeof w.id === 'string' &&
+              typeof w.name === 'string' &&
+              typeof w.folderName === 'string' &&
+              (w.isDefault || isValidWorkspaceSlug(w.slug))
+          );
+          if (!sanitized.some((w) => w.isDefault || w.id === 'ws-default')) {
+            sanitized.unshift(defaultRecord);
+          }
+          const activeId = sanitized.some((w) => w.id === parsed.activeWorkspaceId)
+            ? parsed.activeWorkspaceId
+            : sanitized[0].id;
+          return {
+            version: 1,
+            activeWorkspaceId: activeId,
+            workspaces: sanitized,
+          };
+        }
+      } catch {
+        // Fall through to clean registry initialization
+      }
+    }
+
+    // Try reading existing siteName from default store if already present
+    try {
+      const defStore = this.getStoreForRecord(defaultRecord);
+      const existingName = defStore.getState().siteSettings?.siteName?.trim();
+      if (existingName) {
+        defaultRecord.name = existingName;
+      }
+    } catch {
+      // ignore if unreadable
+    }
+
+    const fresh: WorkspaceRegistryFile = {
+      version: 1,
+      activeWorkspaceId: defaultRecord.id,
+      workspaces: [defaultRecord],
+    };
+    this.persistRegistry(fresh);
+    return fresh;
+  }
+
+  private persistRegistry(reg: WorkspaceRegistryFile = this.registry): void {
+    this.ensureRegistryDir();
+    const tmpPath = `${this.registryPath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmpPath, JSON.stringify(reg, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, this.registryPath);
+  }
+
+  public resolveWorkspaceDir(record: WorkspaceRecord): string {
+    if (record.isDefault || record.id === 'ws-default') {
+      return this.defaultVaultDir;
+    }
+    if (!isValidWorkspaceSlug(record.slug)) {
+      throw new Error('Invalid workspace folder identifier');
+    }
+    return safeResolveChild(this.workspacesRootDir, record.slug);
+  }
+
+  private getStoreForRecord(record: WorkspaceRecord): FlatFileCmsStore {
+    const existing = this.stores.get(record.id);
+    if (existing) return existing;
+    const dir = this.resolveWorkspaceDir(record);
+    const created = new FlatFileCmsStore(dir);
+    this.stores.set(record.id, created);
+    return created;
+  }
+
+  public getActiveWorkspace(): WorkspaceRecord {
+    return (
+      this.registry.workspaces.find((w) => w.id === this.registry.activeWorkspaceId) ||
+      this.registry.workspaces[0]
+    );
+  }
+
+  public getActiveStore(): FlatFileCmsStore {
+    return this.getStoreForRecord(this.getActiveWorkspace());
+  }
+
+  public listWorkspaces(): { activeWorkspaceId: string; workspaces: WorkspaceSummary[] } {
+    const envPassConfigured = Boolean(process.env.VERSELIO_ADMIN_PASSWORD?.trim());
+    const activeId = this.registry.activeWorkspaceId;
+    const summaries: WorkspaceSummary[] = this.registry.workspaces.map((w) => {
+      try {
+        const st = this.getStoreForRecord(w);
+        const state = st.getState();
+        const authRec = st.getAuthRecord();
+        const displayName =
+          w.isDefault && state.siteSettings?.siteName?.trim()
+            ? state.siteSettings.siteName.trim()
+            : w.name;
+        return {
+          ...w,
+          name: displayName,
+          postCount: state.posts.length,
+          pageCount: state.pages.length,
+          mediaCount: state.media.length,
+          requiresSetup: !envPassConfigured && !authRec.claimed,
+          active: w.id === activeId,
+        };
+      } catch {
+        return {
+          ...w,
+          postCount: 0,
+          pageCount: 0,
+          mediaCount: 0,
+          requiresSetup: !envPassConfigured,
+          active: w.id === activeId,
+        };
+      }
+    });
+
+    return {
+      activeWorkspaceId: activeId,
+      workspaces: summaries,
+    };
+  }
+
+  public selectWorkspace(workspaceId: string): { workspace: WorkspaceRecord; store: FlatFileCmsStore } {
+    const cleanId = String(workspaceId || '').trim();
+    const target = this.registry.workspaces.find((w) => w.id === cleanId);
+    if (!target) {
+      throw new Error('Selected CMS workspace was not found.');
+    }
+    const store = this.getStoreForRecord(target);
+    target.lastOpenedAt = new Date().toISOString();
+    this.registry.activeWorkspaceId = target.id;
+    this.persistRegistry();
+    return { workspace: target, store };
+  }
+
+  public createWorkspace(
+    rawName: string,
+    rawSlug?: string
+  ): { workspace: WorkspaceRecord; store: FlatFileCmsStore } {
+    const name = String(rawName || '').trim().slice(0, 64);
+    if (name.length < 2) {
+      throw new Error('CMS name must be at least 2 characters.');
+    }
+
+    const baseSlug = sanitizeWorkspaceSlug(rawSlug?.trim() ? rawSlug : name);
+    if (!isValidWorkspaceSlug(baseSlug)) {
+      throw new Error('Folder name must use letters, numbers, hyphens, or underscores (no slashes or dots).');
+    }
+
+    let slug = baseSlug;
+    let suffix = 2;
+    const usedSlugs = new Set(this.registry.workspaces.map((w) => w.slug.toLowerCase()));
+    while (usedSlugs.has(slug.toLowerCase()) || fs.existsSync(safeResolveChild(this.workspacesRootDir, slug))) {
+      slug = `${baseSlug.slice(0, 42)}-${suffix++}`;
+    }
+
+    const now = new Date().toISOString();
+    const record: WorkspaceRecord = {
+      id: `ws-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+      name,
+      slug,
+      folderName: `verselio-workspaces/${slug}`,
+      isDefault: false,
+      createdAt: now,
+      lastOpenedAt: now,
+    };
+
+    const dir = this.resolveWorkspaceDir(record);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const store = new FlatFileCmsStore(dir);
+    store.updateState((s) => {
+      s.siteSettings.siteName = name;
+    });
+    this.stores.set(record.id, store);
+
+    this.registry.workspaces.push(record);
+    this.registry.activeWorkspaceId = record.id;
+    this.persistRegistry();
+
+    return { workspace: record, store };
+  }
+}

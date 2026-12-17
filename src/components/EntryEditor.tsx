@@ -117,6 +117,32 @@ import {
   createDefaultTabsBlock,
 } from '../utils/interactiveBlocks';
 import {
+  AnnouncementBarBlockEditor,
+  BubbleAnimationBlockEditor,
+  CardStackBlockEditor,
+  CountdownBlockEditor,
+  ExpandableCardBlockEditor,
+  FloatingButtonsBlockEditor,
+  IconShowcaseBlockEditor,
+  ImageCompareBlockEditor,
+  LottieBlockEditor,
+  MetricCardBlockEditor,
+  SplitButtonBlockEditor,
+} from './UiArcBlocksEditors';
+import {
+  createDefaultAnnouncementBarConfig,
+  createDefaultBubbleAnimationConfig,
+  createDefaultCardStackConfig,
+  createDefaultCountdownBlockConfig,
+  createDefaultExpandableCardConfig,
+  createDefaultFloatingButtonsConfig,
+  createDefaultIconShowcaseConfig,
+  createDefaultImageCompareConfig,
+  createDefaultLottieBlockConfig,
+  createDefaultMetricCardConfig,
+  createDefaultSplitButtonConfig,
+} from '../utils/uiArcBlocks';
+import {
   BackgroundBlockEditor,
   ChromaticImageControls,
   DisintegratingGalleryBlockEditor,
@@ -212,9 +238,19 @@ const BLOCK_OPTIONS: Array<{
   { type: 'tabs', label: 'Tabbed Sections', group: 'Layout & UI' },
   { type: 'poll', label: 'Interactive Poll', group: 'Layout & UI' },
   { type: 'cta_button', label: 'Action Button', group: 'Layout & UI' },
+  { type: 'split_button', label: 'Split Button', group: 'Layout & UI' },
+  { type: 'floating_buttons', label: 'Floating Buttons', group: 'Layout & UI' },
+  { type: 'expandable_card', label: 'Expandable Card', group: 'Layout & UI' },
+  { type: 'card_stack', label: 'Card Stack & Roller', group: 'Layout & UI' },
+  { type: 'bubble_animation', label: 'Bubble Animation', group: 'Layout & UI' },
+  { type: 'announcement_bar', label: 'Announcement Bar', group: 'Layout & UI' },
+  { type: 'countdown', label: 'Countdown Timer', group: 'Layout & UI' },
+  { type: 'icon_showcase', label: 'Icon Library', group: 'Layout & UI' },
   { type: 'share_buttons', label: 'Sharing Buttons', group: 'Layout & UI' },
   { type: 'qr_code', label: 'QR Code Studio', group: 'Layout & UI' },
   { type: 'image', label: 'Image', group: 'Media & Embeds' },
+  { type: 'image_compare', label: 'Image Compare', group: 'Media & Embeds' },
+  { type: 'lottie', label: 'Lottie Animation', group: 'Media & Embeds' },
   { type: 'gallery', label: 'Media Gallery', group: 'Media & Embeds' },
   { type: 'flex_gallery', label: 'Flex Gallery', group: 'Media & Embeds', pluginId: 'plg-flex-gallery' },
   { type: 'grid_mosaic', label: 'Grid Mosaic', group: 'Media & Embeds', pluginId: 'plg-grid-mosaic' },
@@ -226,8 +262,9 @@ const BLOCK_OPTIONS: Array<{
   { type: 'social_embed', label: 'Social Embed', group: 'Media & Embeds' },
   { type: 'animation', label: 'Animator Embed', group: 'Media & Embeds' },
   { type: 'custom_file', label: 'Custom File', group: 'Media & Embeds' },
+  { type: 'metric_card', label: 'Metric Card', group: 'Data & Finance' },
   { type: 'asset_ticker', label: 'Bank & Crypto Ticker', group: 'Data & Finance' },
-  { type: 'stock_ticker', label: 'Stock Ticker', group: 'Data & Finance' },
+  { type: 'stock_ticker', label: 'Metric & Stock Ticker', group: 'Data & Finance' },
   { type: 'charts', label: 'Charts & Maps', group: 'Data & Finance', pluginId: 'plg-charts' },
   { type: 'visual_timeline', label: 'Visual Timeline', group: 'Data & Finance' },
   { type: 'timeline', label: 'Timeline', group: 'Data & Finance', pluginId: 'plg-timeline' },
@@ -498,7 +535,44 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                       })),
                                                                     }),
                                                                 }
-                                                              : type === 'media'
+                                                              : type === 'split_button'
+                                                                ? { splitButton: createDefaultSplitButtonConfig() }
+                                                                : type === 'floating_buttons'
+                                                                  ? { floatingButtons: createDefaultFloatingButtonsConfig() }
+                                                                  : type === 'expandable_card'
+                                                                    ? (() => {
+                                                                        const ec = createDefaultExpandableCardConfig();
+                                                                        if (visualMedia[0]?.url && ec.items[0]) {
+                                                                          ec.items[0] = { ...ec.items[0], imageUrl: visualMedia[0].url };
+                                                                        }
+                                                                        return { expandableCard: ec };
+                                                                      })()
+                                                                    : type === 'bubble_animation'
+                                                                      ? { bubbleAnimation: createDefaultBubbleAnimationConfig() }
+                                                                      : type === 'lottie'
+                                                                        ? { lottieBlock: createDefaultLottieBlockConfig() }
+                                                                        : type === 'icon_showcase'
+                                                                          ? { iconShowcase: createDefaultIconShowcaseConfig() }
+                                                                          : type === 'announcement_bar'
+                                                                            ? { announcementBar: createDefaultAnnouncementBarConfig() }
+                                                                            : type === 'countdown'
+                                                                              ? { countdownBlock: createDefaultCountdownBlockConfig() }
+                                                                              : type === 'metric_card'
+                                                                                ? { metricCard: createDefaultMetricCardConfig() }
+                                                                                : type === 'image_compare'
+                                                                                  ? {
+                                                                                      imageCompare: {
+                                                                                        ...createDefaultImageCompareConfig(),
+                                                                                        beforeUrl: visualMedia[0]?.url || '',
+                                                                                        afterUrl:
+                                                                                          visualMedia[1]?.url ||
+                                                                                          visualMedia[0]?.url ||
+                                                                                          '',
+                                                                                      },
+                                                                                    }
+                                                                                  : type === 'card_stack'
+                                                                                    ? { cardStack: createDefaultCardStackConfig() }
+                                                                                    : type === 'media'
                                                         ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
                                                         : type === 'quote'
                                                           ? { text: '', author: '' }
@@ -1888,6 +1962,86 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             value={block.data.disintegratingGallery}
             media={state.media}
             onChange={(disintegratingGallery) => patchBlock({ disintegratingGallery })}
+          />
+        );
+      case 'split_button':
+        return (
+          <SplitButtonBlockEditor
+            value={block.data.splitButton}
+            onChange={(splitButton) => patchBlock({ splitButton })}
+          />
+        );
+      case 'floating_buttons':
+        return (
+          <FloatingButtonsBlockEditor
+            value={block.data.floatingButtons}
+            onChange={(floatingButtons) => patchBlock({ floatingButtons })}
+          />
+        );
+      case 'expandable_card':
+        return (
+          <ExpandableCardBlockEditor
+            value={block.data.expandableCard}
+            media={state.media}
+            onChange={(expandableCard) => patchBlock({ expandableCard })}
+          />
+        );
+      case 'bubble_animation':
+        return (
+          <BubbleAnimationBlockEditor
+            value={block.data.bubbleAnimation}
+            onChange={(bubbleAnimation) => patchBlock({ bubbleAnimation })}
+          />
+        );
+      case 'lottie':
+        return (
+          <LottieBlockEditor
+            value={block.data.lottieBlock}
+            onChange={(lottieBlock) => patchBlock({ lottieBlock })}
+          />
+        );
+      case 'icon_showcase':
+        return (
+          <IconShowcaseBlockEditor
+            value={block.data.iconShowcase}
+            onChange={(iconShowcase) => patchBlock({ iconShowcase })}
+          />
+        );
+      case 'announcement_bar':
+        return (
+          <AnnouncementBarBlockEditor
+            value={block.data.announcementBar}
+            onChange={(announcementBar) => patchBlock({ announcementBar })}
+          />
+        );
+      case 'countdown':
+        return (
+          <CountdownBlockEditor
+            value={block.data.countdownBlock}
+            onChange={(countdownBlock) => patchBlock({ countdownBlock })}
+          />
+        );
+      case 'metric_card':
+        return (
+          <MetricCardBlockEditor
+            value={block.data.metricCard}
+            onChange={(metricCard) => patchBlock({ metricCard })}
+          />
+        );
+      case 'image_compare':
+        return (
+          <ImageCompareBlockEditor
+            value={block.data.imageCompare}
+            media={state.media}
+            onChange={(imageCompare) => patchBlock({ imageCompare })}
+          />
+        );
+      case 'card_stack':
+        return (
+          <CardStackBlockEditor
+            value={block.data.cardStack}
+            media={state.media}
+            onChange={(cardStack) => patchBlock({ cardStack })}
           />
         );
       case 'custom_file':

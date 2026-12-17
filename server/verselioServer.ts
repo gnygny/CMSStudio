@@ -21,6 +21,7 @@ import {
   parseWordPressWxrXml,
 } from './exporter';
 import { FlatFileCmsStore } from './storage';
+import { WorkspaceManager } from './workspaces';
 import { SystemAuditLog } from './audit';
 import { getDemoAudioBuffer, type DemoAudioSpec } from './demoAudio';
 import type {
@@ -201,7 +202,18 @@ export async function startVerselioServer(
   }
 
   const vaultRootDir = options.dataDir ? path.resolve(options.dataDir) : resolveVaultDir();
-  const store = new FlatFileCmsStore(vaultRootDir);
+  const workspaceManager = new WorkspaceManager(vaultRootDir);
+  let store = workspaceManager.getActiveStore();
+  const previewStaticHandlers = new Map<string, ReturnType<typeof express.static>>();
+  const getPreviewStaticHandler = (dir: string) => {
+    const resolved = path.resolve(dir);
+    let handler = previewStaticHandlers.get(resolved);
+    if (!handler) {
+      handler = express.static(resolved, { etag: false, maxAge: 0 });
+      previewStaticHandlers.set(resolved, handler);
+    }
+    return handler;
+  };
   const bruteForce = new BruteForceGuard();
   const sessions = new Map<string, ActiveSession>();
   const auditLog = new SystemAuditLog(120);
@@ -784,12 +796,12 @@ export async function startVerselioServer(
     res.json(analyzeExportFeatures(store.getState()));
   });
 
-  // Auth status (safe public info: whether first-run admin vault claim is required)
-  app.get('/api/auth/status', (_req, res) => {
+  const buildAuthStatusPayload = () => {
     const envPassConfigured = Boolean(process.env.VERSELIO_ADMIN_PASSWORD?.trim());
     const authRec = store.getAuthRecord();
     const state = store.getState();
-    res.json({
+    const activeWorkspace = workspaceManager.getActiveWorkspace();
+    return {
       requiresSetup: !envPassConfigured && !authRec.claimed,
       envPasswordActive: envPassConfigured,
       pqAlgorithm: state.securitySettings.pqAlgorithm,
@@ -798,7 +810,89 @@ export async function startVerselioServer(
       requireComplexity: state.securitySettings.requireUpperLowerNumberSymbol,
       maxLoginAttempts: state.securitySettings.maxLoginAttempts,
       inactivityLockMinutes: state.securitySettings.inactivityLockMinutes,
-    });
+      activeWorkspace: {
+        id: activeWorkspace.id,
+        name:
+          activeWorkspace.isDefault && state.siteSettings?.siteName?.trim()
+            ? state.siteSettings.siteName.trim()
+            : activeWorkspace.name,
+        slug: activeWorkspace.slug,
+        folderName: activeWorkspace.folderName,
+        isDefault: activeWorkspace.isDefault,
+      },
+    };
+  };
+
+  // Multi-CMS Workspace Directory (list existing isolated CMS folders, switch active CMS, or create a new CMS folder)
+  app.get('/api/workspaces', (_req, res) => {
+    res.json(workspaceManager.listWorkspaces());
+  });
+
+  app.post('/api/workspaces/select', (req, res) => {
+    if (!publicLimiter.allow(`ws-select:${getClientIp(req)}`, 40, 60_000)) {
+      res.status(429).json({ error: 'Too many workspace switches. Please wait a moment.' });
+      return;
+    }
+    const workspaceId = String(req.body?.workspaceId || '').trim();
+    if (!workspaceId) {
+      res.status(400).json({ error: 'workspaceId is required.' });
+      return;
+    }
+    try {
+      const prevId = workspaceManager.getActiveWorkspace().id;
+      const { workspace, store: nextStore } = workspaceManager.selectWorkspace(workspaceId);
+      store = nextStore;
+      if (prevId !== workspace.id) {
+        sessions.clear();
+      }
+      auditLog.recordEvent({
+        category: 'vault',
+        severity: 'info',
+        actor: 'system',
+        action: 'workspace.selected',
+        detail: `Switched active CMS workspace to "${workspace.name}" (${workspace.folderName}).`,
+      });
+      res.json({
+        workspace,
+        authStatus: buildAuthStatusPayload(),
+        ...workspaceManager.listWorkspaces(),
+      });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Workspace not found.' });
+    }
+  });
+
+  app.post('/api/workspaces', (req, res) => {
+    if (!publicLimiter.allow(`ws-create:${getClientIp(req)}`, 20, 60_000)) {
+      res.status(429).json({ error: 'Too many workspace creations. Please wait a moment.' });
+      return;
+    }
+    const name = String(req.body?.name || '').trim();
+    const slug = typeof req.body?.slug === 'string' ? req.body.slug.trim() : undefined;
+    try {
+      const { workspace, store: nextStore } = workspaceManager.createWorkspace(name, slug);
+      store = nextStore;
+      sessions.clear();
+      auditLog.recordEvent({
+        category: 'vault',
+        severity: 'info',
+        actor: 'system',
+        action: 'workspace.created',
+        detail: `Created new isolated CMS workspace "${workspace.name}" in ${workspace.folderName}.`,
+      });
+      res.status(201).json({
+        workspace,
+        authStatus: buildAuthStatusPayload(),
+        ...workspaceManager.listWorkspaces(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not create CMS workspace.' });
+    }
+  });
+
+  // Auth status (safe public info: whether first-run admin vault claim is required)
+  app.get('/api/auth/status', (_req, res) => {
+    res.json(buildAuthStatusPayload());
   });
 
   // First-run atomic admin claim route (locks itself permanently once claimed or if env password is set)
@@ -2153,7 +2247,7 @@ export async function startVerselioServer(
       }
       next();
     },
-    express.static(store.dirs.publicBuild, { etag: false, maxAge: 0 })
+    (req, res, next) => getPreviewStaticHandler(store.dirs.publicBuild)(req, res, next)
   );
 
   // Ensure unmatched /api/* routes and API errors always return JSON (never HTML)

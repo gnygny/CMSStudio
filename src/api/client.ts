@@ -1,5 +1,30 @@
 import type { CmsStateBundle, PageEntry, PostEntry, StoreOrder, UserAccount, UserGroup } from '../types/cms';
 
+export interface CmsWorkspaceSummary {
+  id: string;
+  name: string;
+  slug: string;
+  folderName: string;
+  isDefault: boolean;
+  createdAt: string;
+  lastOpenedAt: string;
+  postCount: number;
+  pageCount: number;
+  mediaCount: number;
+  requiresSetup: boolean;
+  active: boolean;
+}
+
+export interface WorkspacesListResponse {
+  activeWorkspaceId: string;
+  workspaces: CmsWorkspaceSummary[];
+}
+
+export interface WorkspaceSwitchResponse extends WorkspacesListResponse {
+  workspace: CmsWorkspaceSummary;
+  authStatus: AuthStatusResponse;
+}
+
 export interface AuthStatusResponse {
   requiresSetup: boolean;
   envPasswordActive: boolean;
@@ -9,6 +34,13 @@ export interface AuthStatusResponse {
   requireComplexity: boolean;
   maxLoginAttempts: number;
   inactivityLockMinutes: number;
+  activeWorkspace?: {
+    id: string;
+    name: string;
+    slug: string;
+    folderName: string;
+    isDefault: boolean;
+  };
 }
 
 export interface AuthSessionResponse {
@@ -366,6 +398,24 @@ export class VerselioClient {
 
   public getAuthStatus(): Promise<AuthStatusResponse> {
     return this.request<AuthStatusResponse>('/api/auth/status');
+  }
+
+  public listWorkspaces(): Promise<WorkspacesListResponse> {
+    return this.request<WorkspacesListResponse>('/api/workspaces');
+  }
+
+  public selectWorkspace(workspaceId: string): Promise<WorkspaceSwitchResponse> {
+    return this.request<WorkspaceSwitchResponse>('/api/workspaces/select', {
+      method: 'POST',
+      body: JSON.stringify({ workspaceId }),
+    });
+  }
+
+  public createWorkspace(name: string, slug?: string): Promise<WorkspaceSwitchResponse> {
+    return this.request<WorkspaceSwitchResponse>('/api/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ name, ...(slug ? { slug } : {}) }),
+    });
   }
 
   public setupAdmin(username: string, password: string): Promise<AuthSessionResponse> {

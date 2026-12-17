@@ -58,6 +58,13 @@ import {
   samplePointOnPathPoints,
   sanitizeSvgPathData,
 } from '../utils/visualBlocks';
+import {
+  ANIMISTA_CATEGORIES,
+  ANIMISTA_PRESETS,
+  buildAnimistaCssRule,
+  getAnimistaPresetById,
+  type AnimistaCategory,
+} from '../utils/animistaPresets';
 
 interface AnimatorViewProps {
   state: CmsStateBundle;
@@ -114,7 +121,11 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
   const [speedMult, setSpeedMult] = useState(1);
   const [showCode, setShowCode] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
-  const [inspectorTab, setInspectorTab] = useState<'transform' | 'path' | 'raster' | 'keyframes'>('transform');
+  const [inspectorTab, setInspectorTab] = useState<
+    'transform' | 'path' | 'raster' | 'keyframes' | 'animista'
+  >('transform');
+  const [animistaCategory, setAnimistaCategory] = useState<AnimistaCategory>('Swirl Entrances');
+  const [animistaReplayKey, setAnimistaReplayKey] = useState(0);
   const [assetLibraryTab, setAssetLibraryTab] = useState<'shapes' | 'media'>('shapes');
 
   // Interactive Mouse Vector Path Pen Tool & Motion Path state
@@ -1648,20 +1659,21 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                   </div>
 
                   {/* Inspector Section Tabs */}
-                  <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-medium">
+                  <div className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-medium">
                     {(
                       [
                         { id: 'transform' as const, label: 'Style', Icon: Sliders },
                         { id: 'path' as const, label: 'Path', Icon: PenTool },
                         { id: 'raster' as const, label: 'Raster', Icon: Sparkles },
                         { id: 'keyframes' as const, label: 'Keys', Icon: ImageIcon },
+                        { id: 'animista' as const, label: 'Animista', Icon: Sparkles },
                       ] as const
                     ).map((tab) => (
                       <button
                         key={tab.id}
                         type="button"
                         onClick={() => setInspectorTab(tab.id)}
-                        className={`py-1.5 px-1.5 rounded-md text-center cursor-pointer transition-colors whitespace-nowrap ${
+                        className={`py-1.5 px-1 rounded-md text-center cursor-pointer transition-colors whitespace-nowrap ${
                           inspectorTab === tab.id
                             ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
                             : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
@@ -2279,6 +2291,209 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                     </div>
                   </div>
                 )}
+
+                {/* TAB 5: Animista CSS Motion Presets (Swirl-In-Bottom-Bck, Tilt, Roll, Slit, Puff, Text Focus) */}
+                {inspectorTab === 'animista' && (() => {
+                  const cfg = activeLayer.animista;
+                  const activePreset = getAnimistaPresetById(cfg?.presetId || 'swirl-in-bottom-bck') || ANIMISTA_PRESETS[0];
+                  const durMs = cfg?.durationMs ?? activePreset.defaultDurationMs;
+                  const delayMs = cfg?.delayMs ?? 0;
+                  const easing = cfg?.easing || activePreset.defaultEasing;
+                  const iterationCount = cfg?.iterationCount || '1';
+                  const direction = cfg?.direction || 'normal';
+                  const fillMode = cfg?.fillMode || 'both';
+                  const cssCode = buildAnimistaCssRule({
+                    presetId: activePreset.id,
+                    durationMs: durMs,
+                    delayMs,
+                    easing,
+                    iterations:
+                      iterationCount === 'infinite' ? 'infinite' : iterationCount === '2' ? '2' : '1',
+                    direction: direction === 'alternate-reverse' ? 'alternate' : direction,
+                    selector: '.vsl-animista-demo',
+                  });
+
+                  const applyAnimista = (
+                    patch: Partial<NonNullable<AnimLayer['animista']>>
+                  ) => {
+                    updateLayer(activeLayer.id, (l) => ({
+                      ...l,
+                      animista: {
+                        presetId: activePreset.id,
+                        durationMs: durMs,
+                        delayMs,
+                        easing,
+                        iterationCount,
+                        direction,
+                        fillMode,
+                        ...l.animista,
+                        ...patch,
+                      },
+                    }));
+                    setAnimistaReplayKey((k) => k + 1);
+                  };
+
+                  return (
+                    <div className="space-y-3 text-xs" data-testid="animator-animista-panel">
+                      <style>{cssCode}</style>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          Animista Presets ({ANIMISTA_PRESETS.length})
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAnimistaReplayKey((k) => k + 1)}
+                            className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium cursor-pointer"
+                          >
+                            Replay
+                          </button>
+                          {cfg && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateLayer(activeLayer.id, (l) => ({ ...l, animista: undefined }))
+                              }
+                              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 hover:text-red-500 cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Live Animista Stage Preview */}
+                      <div className="h-24 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950 flex items-center justify-center overflow-hidden">
+                        <div
+                          key={`${activePreset.id}-${animistaReplayKey}`}
+                          className="vsl-animista-demo px-4 py-2 rounded-lg text-xs font-bold text-white shadow-md"
+                          style={{
+                            background: activeLayer.fill || '#2563eb',
+                          }}
+                        >
+                          {activeLayer.name} · {activePreset.id}
+                        </div>
+                      </div>
+
+                      {/* Category Tabs */}
+                      <div className="flex flex-wrap gap-1">
+                        {ANIMISTA_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setAnimistaCategory(cat)}
+                            className={`px-2 py-1 rounded text-[10px] font-medium border cursor-pointer ${
+                              animistaCategory === cat
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Presets Grid */}
+                      <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+                        {ANIMISTA_PRESETS.filter((p) => p.category === animistaCategory).map((p) => {
+                          const selected = cfg?.presetId === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() =>
+                                applyAnimista({
+                                  presetId: p.id,
+                                  durationMs: p.defaultDurationMs,
+                                  easing: p.defaultEasing,
+                                })
+                              }
+                              className={`px-2 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+                              }`}
+                            >
+                              <div className="text-[11px] truncate">{p.name}</div>
+                              <div className="text-[9px] font-mono opacity-60 truncate">{p.id}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Timing & Easing Controls */}
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                        <label className="text-[11px] text-slate-500">
+                          Duration ({durMs}ms)
+                          <input
+                            type="range"
+                            min={150}
+                            max={3000}
+                            step={50}
+                            value={durMs}
+                            onChange={(e) => applyAnimista({ durationMs: Number(e.target.value) })}
+                            className="w-full mt-1 accent-blue-600"
+                          />
+                        </label>
+                        <label className="text-[11px] text-slate-500">
+                          Delay ({delayMs}ms)
+                          <input
+                            type="range"
+                            min={0}
+                            max={2000}
+                            step={50}
+                            value={delayMs}
+                            onChange={(e) => applyAnimista({ delayMs: Number(e.target.value) })}
+                            className="w-full mt-1 accent-blue-600"
+                          />
+                        </label>
+                        <label className="text-[11px] text-slate-500">
+                          Iterations
+                          <select
+                            value={iterationCount}
+                            onChange={(e) =>
+                              applyAnimista({
+                                iterationCount: e.target.value as '1' | '2' | '3' | 'infinite',
+                              })
+                            }
+                            className="mt-1 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-[11px]"
+                          >
+                            <option value="1">Once (1)</option>
+                            <option value="2">Twice (2)</option>
+                            <option value="3">Three times (3)</option>
+                            <option value="infinite">Loop (infinite)</option>
+                          </select>
+                        </label>
+                        <label className="text-[11px] text-slate-500">
+                          Direction
+                          <select
+                            value={direction}
+                            onChange={(e) =>
+                              applyAnimista({
+                                direction: e.target.value as
+                                  | 'normal'
+                                  | 'reverse'
+                                  | 'alternate'
+                                  | 'alternate-reverse',
+                              })
+                            }
+                            className="mt-1 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-[11px]"
+                          >
+                            <option value="normal">Normal</option>
+                            <option value="reverse">Reverse</option>
+                            <option value="alternate">Alternate</option>
+                            <option value="alternate-reverse">Alternate Reverse</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="p-2 rounded bg-slate-900 text-slate-200 font-mono text-[10px] overflow-x-auto whitespace-pre-wrap">
+                        {cssCode}
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             ) : (
               <div className="text-xs text-slate-500 py-8 text-center">

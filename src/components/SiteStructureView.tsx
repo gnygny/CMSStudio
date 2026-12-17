@@ -13,10 +13,13 @@ import {
   EyeOff,
   Type,
   FolderTree,
+  Sparkles,
+  Layers,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { AuthorItem, CmsStateBundle, MenuItemNode } from '../types/cms';
+import type { AuthorItem, CmsStateBundle, MegaMenuMorphConfig, MenuItemNode } from '../types/cms';
 import { slugify } from '../utils/blueprints';
+import { IconPicker, InlineIconSvg } from './IconPicker';
 
 interface SiteStructureViewProps {
   state: CmsStateBundle;
@@ -30,13 +33,24 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
   const [blogTitleDraft, setBlogTitleDraft] = useState(state.siteSettings.siteName || 'Verselio Studio');
   const [searchEnabledDraft, setSearchEnabledDraft] = useState(state.siteSettings.searchEnabled !== false);
   const [storeHiddenDraft, setStoreHiddenDraft] = useState(Boolean(state.siteSettings.storeHidden));
+  const [homepagePostDisplayDraft, setHomepagePostDisplayDraft] = useState<'grid' | 'card-stack-roller'>(
+    state.siteSettings.homepagePostDisplay === 'card-stack-roller' ? 'card-stack-roller' : 'grid'
+  );
   const [savingSiteBar, setSavingSiteBar] = useState(false);
 
   useEffect(() => {
     setBlogTitleDraft(state.siteSettings.siteName || 'Verselio Studio');
     setSearchEnabledDraft(state.siteSettings.searchEnabled !== false);
     setStoreHiddenDraft(Boolean(state.siteSettings.storeHidden));
-  }, [state.siteSettings.siteName, state.siteSettings.searchEnabled, state.siteSettings.storeHidden]);
+    setHomepagePostDisplayDraft(
+      state.siteSettings.homepagePostDisplay === 'card-stack-roller' ? 'card-stack-roller' : 'grid'
+    );
+  }, [
+    state.siteSettings.siteName,
+    state.siteSettings.searchEnabled,
+    state.siteSettings.storeHidden,
+    state.siteSettings.homepagePostDisplay,
+  ]);
 
   // Menu form
   const [selectedMenuId, setSelectedMenuId] = useState(state.menus[0]?.id || '');
@@ -44,6 +58,10 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
   const [menuTarget, setMenuTarget] = useState('/index');
   const [menuType, setMenuType] = useState<MenuItemNode['linkType']>('page');
   const [parentItemId, setParentItemId] = useState<string>('');
+  const [menuIcon, setMenuIcon] = useState<string>('');
+  const [menuDescription, setMenuDescription] = useState<string>('');
+  const [menuBadge, setMenuBadge] = useState<string>('');
+  const [morphPreviewParentId, setMorphPreviewParentId] = useState<string>('');
 
   // Author form
   const [authorName, setAuthorName] = useState('');
@@ -73,13 +91,27 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
         siteName: nextTitle,
         searchEnabled: searchEnabledDraft,
         storeHidden: storeHiddenDraft,
+        homepagePostDisplay: homepagePostDisplayDraft,
       });
       onStateChange(res.state);
       setBlogTitleDraft(nextTitle);
-      notify('Blog title & header features saved and preview rebuilt.');
+      notify('Blog title, homepage display & header features saved and preview rebuilt.');
     } finally {
       setSavingSiteBar(false);
     }
+  };
+
+  const persistActiveMenuPatch = async (
+    patch: Partial<{ subMenuStyle: 'dropdown' | 'mega-morph'; megaMenuConfig: MegaMenuMorphConfig }>,
+    message?: string
+  ) => {
+    if (!activeMenu) return;
+    const nextMenus = state.menus.map((m) =>
+      m.id === activeMenu.id ? { ...m, ...patch } : m
+    );
+    const res = await api.saveCollection('menus', nextMenus);
+    onStateChange(res.state);
+    if (message) notify(message);
   };
 
   const persistActiveMenuItems = async (nextItems: MenuItemNode[], message?: string) => {
@@ -132,6 +164,9 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
       target: menuTarget.trim() || (menuType === 'blog' ? '/index' : menuType === 'store' ? '/store' : '#'),
       openInNewTab: false,
       order: 0,
+      icon: menuIcon || undefined,
+      description: menuDescription.trim() || undefined,
+      badge: menuBadge.trim() || undefined,
     };
 
     if (parentItemId) {
@@ -151,6 +186,9 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
       );
     }
     setMenuLabel('');
+    setMenuIcon('');
+    setMenuDescription('');
+    setMenuBadge('');
     setMenuTarget(menuType === 'blog' ? '/index' : menuType === 'store' ? '/store' : '/');
   };
 
@@ -371,7 +409,7 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 items-center">
               <div>
                 <label htmlFor="structure-blog-title" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                   Blog Title
@@ -384,6 +422,23 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
                   placeholder="Verselio Studio"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
+              </div>
+
+              <div>
+                <label htmlFor="structure-homepage-display" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  Homepage Post Presentation
+                </label>
+                <select
+                  id="structure-homepage-display"
+                  value={homepagePostDisplayDraft}
+                  onChange={(e) =>
+                    setHomepagePostDisplayDraft(e.target.value as 'grid' | 'card-stack-roller')
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="grid">Standard Post Card Grid</option>
+                  <option value="card-stack-roller">Card Stack Roller (Mouse Wheel)</option>
+                </select>
               </div>
 
               <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 cursor-pointer">
@@ -415,6 +470,333 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
               </label>
             </div>
           </form>
+
+          {/* Mega-Menu Morph Presentation Customizer */}
+          {(() => {
+            const subStyle = activeMenu.subMenuStyle || 'mega-morph';
+            const srcMega = activeMenu.megaMenuConfig;
+            const mm: MegaMenuMorphConfig = {
+              enabled: srcMega?.enabled !== false,
+              panelWidthPx: srcMega?.panelWidthPx ?? 560,
+              columns: srcMega?.columns ?? 2,
+              surface: srcMega?.surface ?? 'glass',
+              borderRadiusPx: srcMega?.borderRadiusPx ?? 16,
+              morphDurationMs: srcMega?.morphDurationMs ?? 280,
+              accentColor: srcMega?.accentColor ?? '#2563eb',
+              showIcons: srcMega?.showIcons !== false,
+              showDescriptions: srcMega?.showDescriptions !== false,
+              featuredEnabled: Boolean(srcMega?.featuredEnabled),
+              featuredTitle: srcMega?.featuredTitle || 'Explore Verselio Studio',
+              featuredDescription:
+                srcMega?.featuredDescription ||
+                'Fast static publishing with zero third-party trackers.',
+              featuredCtaLabel: srcMega?.featuredCtaLabel || 'Read latest →',
+              featuredCtaUrl: srcMega?.featuredCtaUrl || '/index',
+            };
+            const updateMM = (p: Partial<MegaMenuMorphConfig>) =>
+              void persistActiveMenuPatch(
+                { subMenuStyle: 'mega-morph', megaMenuConfig: { ...mm, ...p } },
+                'Mega-Menu Morph settings saved.'
+              );
+            const parentsWithKids = activeMenu.items.filter((it) => (it.children || []).length > 0);
+            const activePreviewParent =
+              parentsWithKids.find((it) => it.id === morphPreviewParentId) || parentsWithKids[0];
+
+            return (
+              <div
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
+                data-testid="mega-menu-morph-panel"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-blue-600" />
+                      <span>Sub-Menu Presentation: Mega-Menu Morph</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Smoothly morphing mega-menu stage with customizable columns, icons, descriptions, glass/solid/dark surface, and optional featured card
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void persistActiveMenuPatch(
+                          { subMenuStyle: 'mega-morph', megaMenuConfig: { ...mm, enabled: true } },
+                          'Switched to Mega-Menu Morph presentation.'
+                        )
+                      }
+                      className={`px-3 py-1 rounded-md font-medium cursor-pointer ${
+                        subStyle === 'mega-morph'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Mega-Menu Morph
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void persistActiveMenuPatch(
+                          { subMenuStyle: 'dropdown', megaMenuConfig: { ...mm, enabled: false } },
+                          'Switched to Classic Dropdown sub-menus.'
+                        )
+                      }
+                      className={`px-3 py-1 rounded-md font-medium cursor-pointer ${
+                        subStyle === 'dropdown'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Classic Dropdown
+                    </button>
+                  </div>
+                </div>
+
+                {subStyle === 'mega-morph' && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                      <label className="text-slate-600 dark:text-slate-400">
+                        Surface
+                        <select
+                          value={mm.surface}
+                          onChange={(e) =>
+                            updateMM({ surface: e.target.value as MegaMenuMorphConfig['surface'] })
+                          }
+                          className="mt-1 w-full px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="glass">Frosted Glass</option>
+                          <option value="solid">Solid Card</option>
+                          <option value="dark">Obsidian Dark</option>
+                          <option value="tinted">Accent Tinted</option>
+                        </select>
+                      </label>
+                      <label className="text-slate-600 dark:text-slate-400">
+                        Columns
+                        <select
+                          value={mm.columns}
+                          onChange={(e) => updateMM({ columns: Number(e.target.value) as 1 | 2 | 3 })}
+                          className="mt-1 w-full px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value={1}>1 Column</option>
+                          <option value={2}>2 Columns</option>
+                          <option value={3}>3 Columns</option>
+                        </select>
+                      </label>
+                      <label className="text-slate-600 dark:text-slate-400">
+                        Width ({mm.panelWidthPx}px)
+                        <input
+                          type="range"
+                          min={420}
+                          max={780}
+                          step={20}
+                          value={mm.panelWidthPx}
+                          onChange={(e) => updateMM({ panelWidthPx: Number(e.target.value) })}
+                          className="mt-2.5 w-full accent-blue-600"
+                        />
+                      </label>
+                      <label className="text-slate-600 dark:text-slate-400">
+                        Radius ({mm.borderRadiusPx}px)
+                        <input
+                          type="range"
+                          min={6}
+                          max={28}
+                          value={mm.borderRadiusPx}
+                          onChange={(e) => updateMM({ borderRadiusPx: Number(e.target.value) })}
+                          className="mt-2.5 w-full accent-blue-600"
+                        />
+                      </label>
+                      <label className="text-slate-600 dark:text-slate-400">
+                        Morph ({mm.morphDurationMs}ms)
+                        <input
+                          type="range"
+                          min={140}
+                          max={520}
+                          step={20}
+                          value={mm.morphDurationMs}
+                          onChange={(e) => updateMM({ morphDurationMs: Number(e.target.value) })}
+                          className="mt-2.5 w-full accent-blue-600"
+                        />
+                      </label>
+                      <label className="text-slate-600 dark:text-slate-400">
+                        Accent
+                        <input
+                          type="color"
+                          value={mm.accentColor}
+                          onChange={(e) => updateMM({ accentColor: e.target.value })}
+                          className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={mm.showIcons}
+                          onChange={(e) => updateMM({ showIcons: e.target.checked })}
+                        />
+                        Show item icons
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={mm.showDescriptions}
+                          onChange={(e) => updateMM({ showDescriptions: e.target.checked })}
+                        />
+                        Show item descriptions
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={mm.featuredEnabled}
+                          onChange={(e) => updateMM({ featuredEnabled: e.target.checked })}
+                        />
+                        Include Featured Promo Card
+                      </label>
+                    </div>
+
+                    {mm.featuredEnabled && (
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-xs">
+                        <input
+                          value={mm.featuredTitle || ''}
+                          onChange={(e) => updateMM({ featuredTitle: e.target.value })}
+                          placeholder="Promo title"
+                          className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                        <input
+                          value={mm.featuredDescription || ''}
+                          onChange={(e) => updateMM({ featuredDescription: e.target.value })}
+                          placeholder="Promo subtitle"
+                          className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                        <input
+                          value={mm.featuredCtaLabel || ''}
+                          onChange={(e) => updateMM({ featuredCtaLabel: e.target.value })}
+                          placeholder="CTA label"
+                          className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                        <input
+                          value={mm.featuredCtaUrl || ''}
+                          onChange={(e) => updateMM({ featuredCtaUrl: e.target.value })}
+                          placeholder="/index"
+                          className="px-2.5 py-1.5 rounded font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                    )}
+
+                    {/* Interactive Live Mega-Menu Morph Preview */}
+                    <div className="p-4 rounded-xl bg-slate-100/80 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1">
+                          <Layers className="w-3 h-3" /> Live Morph Preview:
+                        </span>
+                        {parentsWithKids.length === 0 ? (
+                          <span className="text-slate-500">
+                            Add a sub-menu item to any top-level link below to preview the Mega-Menu Morph panel.
+                          </span>
+                        ) : (
+                          parentsWithKids.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onMouseEnter={() => setMorphPreviewParentId(p.id)}
+                              onClick={() => setMorphPreviewParentId(p.id)}
+                              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                                activePreviewParent?.id === p.id
+                                  ? 'text-white'
+                                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                              }`}
+                              style={
+                                activePreviewParent?.id === p.id
+                                  ? { backgroundColor: mm.accentColor }
+                                  : undefined
+                              }
+                            >
+                              {p.label} ▾
+                            </button>
+                          ))
+                        )}
+                      </div>
+
+                      {activePreviewParent && (
+                        <div
+                          className="p-4 border transition-all"
+                          style={{
+                            maxWidth: `${mm.panelWidthPx}px`,
+                            borderRadius: `${mm.borderRadiusPx}px`,
+                            transitionDuration: `${mm.morphDurationMs}ms`,
+                            background:
+                              mm.surface === 'dark'
+                                ? '#0f172a'
+                                : mm.surface === 'tinted'
+                                  ? `${mm.accentColor}12`
+                                  : mm.surface === 'glass'
+                                    ? 'rgba(255,255,255,0.88)'
+                                    : '#ffffff',
+                            color: mm.surface === 'dark' ? '#f8fafc' : '#0f172a',
+                            borderColor:
+                              mm.surface === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)',
+                          }}
+                        >
+                          <div
+                            className="grid gap-2.5"
+                            style={{
+                              gridTemplateColumns: `repeat(${mm.columns}, minmax(0, 1fr))`,
+                            }}
+                          >
+                            {(activePreviewParent.children || []).map((child) => (
+                              <div
+                                key={child.id}
+                                className="flex items-start gap-2.5 p-2.5 rounded-lg border border-current/10"
+                              >
+                                {mm.showIcons && (
+                                  <span
+                                    className="w-7 h-7 rounded-md flex items-center justify-center shrink-0"
+                                    style={{
+                                      backgroundColor: `${mm.accentColor}1a`,
+                                      color: mm.accentColor,
+                                    }}
+                                  >
+                                    <InlineIconSvg
+                                      iconId={child.icon || 'arrow-right'}
+                                      size={14}
+                                      color={mm.accentColor}
+                                    />
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold flex items-center gap-1.5">
+                                    <span>{child.label}</span>
+                                    {child.badge && (
+                                      <span
+                                        className="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase"
+                                        style={{
+                                          backgroundColor: `${mm.accentColor}20`,
+                                          color: mm.accentColor,
+                                        }}
+                                      >
+                                        {child.badge}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {mm.showDescriptions && (
+                                    <div className="text-[11px] opacity-65 mt-0.5 truncate">
+                                      {child.description || child.target}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Add Menu / Sub-Menu Item Form */}
@@ -570,6 +952,40 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
                   className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Description (Mega-Menu)
+                  </label>
+                  <input
+                    type="text"
+                    value={menuDescription}
+                    onChange={(e) => setMenuDescription(e.target.value)}
+                    placeholder="Short subtitle..."
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Badge (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={menuBadge}
+                    onChange={(e) => setMenuBadge(e.target.value)}
+                    placeholder="New / Pro"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <IconPicker
+                label="Icon (Optional)"
+                value={menuIcon}
+                onChange={setMenuIcon}
+                compact
+              />
 
               <button
                 type="submit"

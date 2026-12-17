@@ -5341,9 +5341,12 @@ test('Top Menu reordering (Blog & Pages freely movable) and nested Sub-Menus ren
     assert.ok(idxFirst < idxJournal && idxJournal < idxLast, 'Top menu must preserve exact custom ordering (Page before Blog before Custom)');
     assert.ok(navHtml.includes('href="#contact"'), 'Hash anchor menu item must preserve #contact href');
 
-    // Sub-menu structure rendered, visible child present, hidden child filtered out
+    // Sub-menu structure rendered (Mega-Menu Morph by default or classic .vsl-nav-submenu), visible child present, hidden child filtered out
     assert.ok(navHtml.includes('vsl-nav-group'), 'Parent menu item with children must render .vsl-nav-group');
-    assert.ok(navHtml.includes('vsl-nav-submenu'), 'Sub-menu dropdown must render .vsl-nav-submenu');
+    assert.ok(
+      navHtml.includes('vsl-mega-stage') || navHtml.includes('vsl-nav-submenu'),
+      'Sub-menu presentation must render Mega-Menu Morph stage or classic dropdown'
+    );
     assert.ok(navHtml.includes('Nested Visible Page'), 'Visible sub-menu child must render');
     assert.ok(navHtml.includes('External Docs'), 'Custom sub-menu child must render');
     assert.ok(!navHtml.includes('Nested Hidden Page'), 'Hidden page in sub-menu must NOT render');
@@ -5353,12 +5356,304 @@ test('Top Menu reordering (Blog & Pages freely movable) and nested Sub-Menus ren
     const occurrences = navHtml.split(`${pages[1].slug}.html`).length - 1;
     assert.equal(occurrences, 1, 'Page included inside a sub-menu must not be duplicated at top level');
 
-    // Stylesheet includes sub-menu dropdown CSS
-    assert.ok(styleCss.includes('.vsl-nav-submenu'), 'Exported stylesheet must include sub-menu CSS');
+    // Stylesheet includes sub-menu CSS
+    assert.ok(
+      styleCss.includes('.vsl-mega-stage') || styleCss.includes('.vsl-nav-submenu'),
+      'Exported stylesheet must include sub-menu CSS'
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Multi-CMS WorkspaceManager creates isolated CMS folders, switches workspaces, and blocks path traversal', async () => {
+  const { WorkspaceManager, sanitizeWorkspaceSlug } = await import('./workspaces');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-workspaces-'));
+  try {
+    const defaultDir = path.join(tmpRoot, 'default-vault');
+    const wsRoot = path.join(tmpRoot, 'verselio-workspaces');
+    const mgr = new WorkspaceManager(defaultDir, wsRoot);
+    const initial = mgr.listWorkspaces();
+    assert.ok(initial.workspaces.length >= 1, 'Default CMS workspace must be initialized');
+
+    assert.equal(sanitizeWorkspaceSlug('../../etc/passwd'), 'etc-passwd');
+    assert.throws(() => mgr.selectWorkspace('../escape'), /not found|invalid/i);
+
+    const created = mgr.createWorkspace('Nordic Architecture Press', 'nordic-press');
+    assert.equal(created.workspace.name, 'Nordic Architecture Press');
+    assert.ok(fs.existsSync(path.join(wsRoot, created.workspace.slug)), 'Created CMS must have its own dedicated folder on disk');
+
+    const defaultSel = mgr.selectWorkspace(initial.workspaces[0].id);
+    defaultSel.store.updateState((s) => {
+      s.siteSettings.siteName = 'Site Alpha';
+    });
+    created.store.updateState((s) => {
+      s.siteSettings.siteName = 'Site Beta';
+    });
+
+    assert.equal(defaultSel.store.getState().siteSettings.siteName, 'Site Alpha');
+    assert.equal(created.store.getState().siteSettings.siteName, 'Site Beta');
+    assert.notEqual(
+      defaultSel.workspace.folderName,
+      created.workspace.folderName,
+      'Each CMS workspace must persist into an isolated folder'
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('All 11 new UIArc/motion/media blocks render safe static HTML and tree-shake cleanly in export analyzer', async () => {
+  const {
+    createDefaultAnnouncementBarConfig,
+    createDefaultBubbleAnimationConfig,
+    createDefaultCardStackConfig,
+    createDefaultCountdownBlockConfig,
+    createDefaultExpandableCardConfig,
+    createDefaultFloatingButtonsConfig,
+    createDefaultIconShowcaseConfig,
+    createDefaultImageCompareConfig,
+    createDefaultLottieBlockConfig,
+    createDefaultMetricCardConfig,
+    createDefaultSplitButtonConfig,
+  } = await import('../src/utils/uiArcBlocks');
+  const { buildUiArcStaticCss, buildUiArcStaticJs } = await import('../src/utils/uiArcExportAssets');
+  const { analyzeExportFeatures } = await import('../src/utils/exportAnalyzer');
+  const { ICON_CATALOG } = await import('../src/utils/iconLibrary');
+
+  assert.ok(ICON_CATALOG.length >= 60, 'Icon library must expose at least 60 crisp SVG icons');
+
+  // Verify strict tree-shaking when all flags are false
+  const emptyFlags = {
+    splitButton: false,
+    floatingButtons: false,
+    expandableCard: false,
+    bubbleAnimation: false,
+    lottie: false,
+    iconShowcase: false,
+    announcementBar: false,
+    countdown: false,
+    metricCard: false,
+    imageCompare: false,
+    cardStack: false,
+    megaMenuMorph: false,
+    themeSwitchAnimation: 'none' as const,
+    themeSwitchDurationMs: 520,
+  };
+  assert.equal(buildUiArcStaticCss(emptyFlags).trim(), '', 'Unused UIArc blocks must emit zero CSS');
+  assert.equal(buildUiArcStaticJs(emptyFlags).trim(), '', 'Unused UIArc blocks must emit zero JS');
+
+  const html = renderBlocksToStaticHtml([
+    { id: 'b1', type: 'split_button', data: { splitButton: createDefaultSplitButtonConfig() } },
+    { id: 'b2', type: 'floating_buttons', data: { floatingButtons: createDefaultFloatingButtonsConfig() } },
+    { id: 'b3', type: 'expandable_card', data: { expandableCard: createDefaultExpandableCardConfig() } },
+    { id: 'b4', type: 'bubble_animation', data: { bubbleAnimation: createDefaultBubbleAnimationConfig() } },
+    { id: 'b5', type: 'lottie', data: { lottieBlock: createDefaultLottieBlockConfig() } },
+    { id: 'b6', type: 'icon_showcase', data: { iconShowcase: createDefaultIconShowcaseConfig() } },
+    { id: 'b7', type: 'announcement_bar', data: { announcementBar: createDefaultAnnouncementBarConfig() } },
+    { id: 'b8', type: 'countdown', data: { countdownBlock: createDefaultCountdownBlockConfig() } },
+    { id: 'b9', type: 'metric_card', data: { metricCard: createDefaultMetricCardConfig() } },
+    {
+      id: 'b10',
+      type: 'image_compare',
+      data: {
+        imageCompare: {
+          ...createDefaultImageCompareConfig(),
+          beforeUrl: 'assets/media/before.jpg',
+          afterUrl: 'assets/media/after.jpg',
+        },
+      },
+    },
+    { id: 'b11', type: 'card_stack', data: { cardStack: createDefaultCardStackConfig() } },
+  ]);
+
+  assert.ok(html.includes('data-vsl-split-btn="true"'), 'Split-button must render');
+  assert.ok(html.includes('data-vsl-fab-group="true"'), 'Floating-buttons group must render');
+  assert.ok(html.includes('data-vsl-expandable-cards='), 'Expandable card must render');
+  assert.ok(html.includes('data-vsl-bubbles="true"'), 'Bubble animation must render');
+  assert.ok(html.includes('data-vsl-lottie="true"'), 'Lottie player must render');
+  assert.ok(html.includes('vsl-ics-wrap'), 'Icon showcase block must render');
+  assert.ok(html.includes('data-vsl-announcement="true"'), 'Announcement bar must render');
+  assert.ok(html.includes('data-vsl-countdown="true"'), 'Countdown block must render');
+  assert.ok(html.includes('data-vsl-metric-cards="true"'), 'Metric card block must render');
+  assert.ok(html.includes('data-vsl-image-compare="true"'), 'Image compare slider must render');
+  assert.ok(html.includes('data-vsl-card-stack="true"'), 'Card stack block must render');
+
+  // Verify exportAnalyzer flags & bundle inclusion
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-uiarc-manifest-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    cms.updateState((s) => {
+      s.posts[0].status = 'published';
+      s.posts[0].hidden = false;
+      s.posts[0].editorMode = 'blocks';
+      s.posts[0].blocks.push(
+        { id: 'mb1', type: 'split_button', data: { splitButton: createDefaultSplitButtonConfig() } },
+        { id: 'mb2', type: 'card_stack', data: { cardStack: createDefaultCardStackConfig() } }
+      );
+    });
+    const manifest = analyzeExportFeatures(cms.getState());
+    assert.equal(manifest.hasSplitButton, true);
+    assert.equal(manifest.hasCardStack, true);
+    assert.equal(manifest.hasLottie, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('14 UIArc Charts, Metric Ticker sparklines, Animista swirl-in-bottom-bck, and Media Usage Meter compute accurately', async () => {
+  const { renderChartBlockToStaticSvg } = await import('../src/utils/content');
+  const { buildAnimistaCssRule } = await import('../src/utils/animistaPresets');
+  const { computeMediaStorageBreakdown } = await import('../src/utils/mediaUsage');
+  const { createDefaultStockTickerConfig } = await import('../src/utils/stockTicker');
+
+  const uiArcChartTypes = [
+    'streamgraph',
+    'brush',
+    'waffle',
+    'slope',
+    'sparkline',
+    'activity_heatmap',
+    'ridgeline',
+    'treemap',
+    'split_bar',
+    'sunburst',
+    'funnel',
+    'line',
+    'bar',
+    'pie',
+  ] as const;
+
+  for (const chartType of uiArcChartTypes) {
+    const svg = renderChartBlockToStaticSvg({
+      chartType,
+      title: `UIArc ${chartType}`,
+      labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May'],
+      datasets: [
+        { id: 's1', label: 'Primary', data: [42, 58, 51, 74, 88], color: '#2563eb' },
+        { id: 's2', label: 'Secondary', data: [28, 35, 44, 49, 63], color: '#10b981' },
+      ],
+      showGrid: true,
+      legendPosition: 'top',
+      smoothTension: 0.35,
+      heightPx: 320,
+    });
+    assert.ok(svg.includes('<svg') && svg.includes('</svg>'), `Chart type "${chartType}" must render valid SVG`);
+  }
+
+  // Metric Ticker mode emits sparkline SVG & metric-ticker class
+  const metricTickerHtml = renderBlocksToStaticHtml([
+    { id: 'st-1', type: 'stock_ticker', data: { stockTicker: createDefaultStockTickerConfig() } },
+  ]);
+  assert.ok(metricTickerHtml.includes('is-metric-ticker'), 'Stock ticker must support Metric Ticker display mode');
+  assert.ok(metricTickerHtml.includes('vsl-st-spark'), 'Metric Ticker must render inline sparklines');
+
+  // Animista swirl-in-bottom-bck preset CSS
+  const aniCss = buildAnimistaCssRule({ presetId: 'swirl-in-bottom-bck', durationMs: 650 });
+  assert.ok(aniCss.includes('vsl-ani-swirl-in-bottom-bck'), 'Animista CSS must emit keyframe name');
+  assert.ok(aniCss.includes('rotate(540deg)'), 'swirl-in-bottom-bck must rotate 540deg from back');
+
+  // Media Usage Meter breakdown math
+  const now = new Date().toISOString();
+  const breakdown = computeMediaStorageBreakdown([
+    {
+      id: 'm1', title: 'Photo', filename: 'a.jpg', url: '/a.jpg', alt: '', caption: '',
+      mimeType: 'image/jpeg', kind: 'image', sizeBytes: 500_000, compressedBytes: 500_000,
+      category: 'Photos', tags: [], uploadedAt: now,
+    },
+    {
+      id: 'm2', title: 'Track', filename: 'b.mp3', url: '/b.mp3', alt: '', caption: '',
+      mimeType: 'audio/mpeg', kind: 'audio', sizeBytes: 300_000, compressedBytes: 300_000,
+      category: 'Audio', tags: [], uploadedAt: now,
+    },
+    {
+      id: 'm3', title: 'Clip', filename: 'c.mp4', url: '/c.mp4', alt: '', caption: '',
+      mimeType: 'video/mp4', kind: 'video', sizeBytes: 200_000, compressedBytes: 200_000,
+      category: 'Video', tags: [], uploadedAt: now,
+    },
+  ]);
+  assert.equal(breakdown.totalBytes, 1_000_000);
+  assert.equal(breakdown.totalFiles, 3);
+  const imgSeg = breakdown.segments.find((s) => s.id === 'image');
+  const audSeg = breakdown.segments.find((s) => s.id === 'audio');
+  const vidSeg = breakdown.segments.find((s) => s.id === 'video');
+  assert.equal(imgSeg?.bytes, 500_000);
+  assert.equal(audSeg?.bytes, 300_000);
+  assert.equal(vidSeg?.bytes, 200_000);
+  assert.equal(Math.round(imgSeg?.sharePct || 0), 50);
+});
+
+test('Static export bundles Theme Switch Animation, Mega-Menu Morph, and Homepage Card Stack Roller', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-uiarc-site-'));
+  try {
+    const cms = new FlatFileCmsStore(tmpDir);
+    cms.updateState((s) => {
+      const theme = s.themes.find((t) => t.id === s.cmsSettings.activeThemeId) || s.themes[0];
+      theme.themeSwitchAnimation = 'diagonal-sweep';
+      theme.themeSwitchDurationMs = 640;
+      s.siteSettings.homepagePostDisplay = 'card-stack-roller';
+      const headerMenu = s.menus.find((m) => m.position === 'header') || s.menus[0];
+      headerMenu.subMenuStyle = 'mega-morph';
+      headerMenu.megaMenuConfig = {
+        enabled: true,
+        surface: 'glass',
+        columns: 2,
+        panelWidthPx: 540,
+        borderRadiusPx: 16,
+        morphDurationMs: 240,
+        accentColor: '#2563eb',
+        showIcons: true,
+        showDescriptions: true,
+        featuredEnabled: true,
+        featuredTitle: 'New Monograph',
+        featuredDescription: 'Read our annual design report.',
+        featuredCtaLabel: 'Read Now',
+        featuredCtaUrl: 'index.html',
+      };
+      headerMenu.items = [
+        {
+          id: 'm-parent',
+          label: 'Explore',
+          linkType: 'blog',
+          target: '/index',
+          openInNewTab: false,
+          order: 0,
+          children: [
+            {
+              id: 'm-child-1',
+              label: 'Journal',
+              linkType: 'blog',
+              target: '/index',
+              openInNewTab: false,
+              order: 0,
+              icon: 'sparkles',
+              description: 'Latest design notes',
+              badge: 'New',
+            },
+          ],
+        },
+      ];
+    });
+
+    const { zipBuffer } = await buildStaticSiteZip(cms.getState());
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const indexHtml = (await zip.file('index.html')?.async('string')) || '';
+    const styleCss = (await zip.file('assets/style.css')?.async('string')) || '';
+    const siteFxJs = (await zip.file('assets/site-fx.js')?.async('string')) || '';
+
+    assert.ok(indexHtml.includes('data-vsl-mega-nav="true"'), 'Header must render Mega-Menu Morph navigation');
+    assert.ok(indexHtml.includes('vsl-mega-feat'), 'Mega-Menu Morph must render featured spotlight card');
+    assert.ok(indexHtml.includes('data-vsl-card-stack="true"'), 'Homepage must render Card Stack Roller when selected');
+    assert.ok(indexHtml.includes('data-wheel="1"'), 'Homepage Card Stack Roller must enable mouse-wheel rolling');
+    assert.ok(styleCss.includes('vslThemeDiagonalSweep'), 'Stylesheet must include customizable theme switch keyframes');
+    assert.ok(styleCss.includes('.vsl-mega-stage'), 'Stylesheet must include Mega-Menu Morph CSS');
+    assert.ok(siteFxJs.includes('diagonal-sweep'), 'Runtime JS must include configured theme switch animation');
+    assert.ok(siteFxJs.includes('data-vsl-card-stack'), 'Runtime JS must include Card Stack mouse-wheel controller');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

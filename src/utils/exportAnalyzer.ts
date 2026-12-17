@@ -50,6 +50,18 @@ export interface ExportFeatureManifest {
   hasTopToPagePlugin: boolean;
   hasTickerPlugin: boolean;
   hasPostCardsFlip: boolean;
+  hasSplitButton: boolean;
+  hasFloatingButtons: boolean;
+  hasExpandableCard: boolean;
+  hasBubbleAnimation: boolean;
+  hasLottie: boolean;
+  hasIconShowcase: boolean;
+  hasAnnouncementBar: boolean;
+  hasCountdown: boolean;
+  hasMetricCard: boolean;
+  hasImageCompare: boolean;
+  hasCardStack: boolean;
+  hasMegaMenuMorph: boolean;
   modules: ExportModuleReport[];
   includedModulesCount: number;
   strippedModulesCount: number;
@@ -170,6 +182,26 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
 
   const cardAnim = activeTheme?.postCardDesign?.animation || '';
   const hasPostCardsFlip = cardAnim === 'flip-flop-x' || cardAnim === 'flip-flop-y';
+
+  const hasSplitButton = blockSet.has('split_button');
+  const hasFloatingButtons = blockSet.has('floating_buttons');
+  const hasExpandableCard = blockSet.has('expandable_card');
+  const hasBubbleAnimation = blockSet.has('bubble_animation');
+  const hasLottie = blockSet.has('lottie');
+  const hasIconShowcase = blockSet.has('icon_showcase');
+  const hasAnnouncementBar = blockSet.has('announcement_bar');
+  const hasCountdown = blockSet.has('countdown');
+  const hasMetricCard = blockSet.has('metric_card');
+  const hasImageCompare = blockSet.has('image_compare');
+  const hasCardStack =
+    blockSet.has('card_stack') ||
+    state.siteSettings?.homepagePostDisplay === 'card-stack-roller';
+  const hasMegaMenuMorph = (state.menus || []).some(
+    (m) =>
+      m.position === 'header' &&
+      m.subMenuStyle !== 'dropdown' &&
+      (m.items || []).some((it) => Array.isArray(it.children) && it.children.length > 0)
+  );
 
   const modules: ExportModuleReport[] = [
     {
@@ -442,6 +474,118 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedCssBytes: 1320,
       estimatedJsBytes: 4100,
     },
+    {
+      id: 'mod-split-button',
+      label: 'Split Action Button & Dropdown Menu',
+      kind: 'block',
+      included: hasSplitButton,
+      reason: hasSplitButton ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1180,
+      estimatedJsBytes: 740,
+    },
+    {
+      id: 'mod-floating-buttons',
+      label: 'Floating Action Button Dock',
+      kind: 'block',
+      included: hasFloatingButtons,
+      reason: hasFloatingButtons ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1340,
+      estimatedJsBytes: 620,
+    },
+    {
+      id: 'mod-expandable-card',
+      label: 'Expandable Detail Card',
+      kind: 'block',
+      included: hasExpandableCard,
+      reason: hasExpandableCard ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1480,
+      estimatedJsBytes: 860,
+    },
+    {
+      id: 'mod-bubble-animation',
+      label: 'Interactive Floating Bubble Stage',
+      kind: 'block',
+      included: hasBubbleAnimation,
+      reason: hasBubbleAnimation ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1750,
+      estimatedJsBytes: 0,
+    },
+    {
+      id: 'mod-lottie',
+      label: 'Lottie / dotLottie Motion Player',
+      kind: 'block',
+      included: hasLottie,
+      reason: hasLottie ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 820,
+      estimatedJsBytes: 2450,
+    },
+    {
+      id: 'mod-icon-showcase',
+      label: 'Customizable SVG Icon Showcase',
+      kind: 'block',
+      included: hasIconShowcase,
+      reason: hasIconShowcase ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 980,
+      estimatedJsBytes: 0,
+    },
+    {
+      id: 'mod-announcement-bar',
+      label: 'Dismissible Announcement Bar',
+      kind: 'block',
+      included: hasAnnouncementBar,
+      reason: hasAnnouncementBar ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1120,
+      estimatedJsBytes: 540,
+    },
+    {
+      id: 'mod-countdown',
+      label: 'Live Countdown Timer Block',
+      kind: 'block',
+      included: hasCountdown,
+      reason: hasCountdown ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1360,
+      estimatedJsBytes: 1180,
+    },
+    {
+      id: 'mod-metric-card',
+      label: 'KPI Metric Card & Sparkline',
+      kind: 'block',
+      included: hasMetricCard,
+      reason: hasMetricCard ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1290,
+      estimatedJsBytes: 0,
+    },
+    {
+      id: 'mod-image-compare',
+      label: 'Before / After Image Compare Slider',
+      kind: 'block',
+      included: hasImageCompare,
+      reason: hasImageCompare ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1240,
+      estimatedJsBytes: 1120,
+    },
+    {
+      id: 'mod-card-stack',
+      label: 'Interactive Card Stack & Roller Post Deck',
+      kind: 'block',
+      included: hasCardStack,
+      reason: hasCardStack
+        ? 'Used in published content or Homepage Card Stack Roller'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 2150,
+      estimatedJsBytes: 2350,
+    },
+    {
+      id: 'mod-mega-menu-morph',
+      label: 'Mega-Menu Morph Navigation Engine',
+      kind: 'feature',
+      included: hasMegaMenuMorph,
+      reason: hasMegaMenuMorph
+        ? 'Active on header sub-menu navigation'
+        : 'No header sub-menus use Mega-Menu Morph — omitted',
+      estimatedCssBytes: 2180,
+      estimatedJsBytes: 1640,
+    },
   ];
 
   let estimatedSavedBytes = 0;
@@ -504,6 +648,18 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasTopToPagePlugin,
     hasTickerPlugin,
     hasPostCardsFlip,
+    hasSplitButton,
+    hasFloatingButtons,
+    hasExpandableCard,
+    hasBubbleAnimation,
+    hasLottie,
+    hasIconShowcase,
+    hasAnnouncementBar,
+    hasCountdown,
+    hasMetricCard,
+    hasImageCompare,
+    hasCardStack,
+    hasMegaMenuMorph,
     modules,
     includedModulesCount,
     strippedModulesCount,

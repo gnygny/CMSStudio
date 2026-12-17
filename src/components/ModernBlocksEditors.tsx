@@ -46,6 +46,7 @@ import {
   renderCtaIconSvg,
   resolveSocialEmbed,
 } from '../utils/advancedBlocks';
+import { IconPicker } from './IconPicker';
 
 /* ── 1. HR Separator Block Editor ─────────────────────────────────────── */
 export const HrSeparatorBlockEditor: React.FC<{
@@ -614,11 +615,11 @@ export const CtaButtonBlockEditor: React.FC<{
         </label>
       </div>
 
-      {/* Curated 24-Icon Picker + Position */}
+      {/* Full 66-Icon Library Picker + Position */}
       <div className="p-3 rounded-lg bg-[var(--canvas)] border border-[var(--border)] space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-            Button Icon ({CTA_ICON_OPTIONS.find((i) => i.id === cfg.icon)?.label || 'None'})
+            Button Icon ({CTA_ICON_OPTIONS.find((i) => i.id === cfg.icon)?.label || cfg.icon || 'None'})
           </span>
           <div className="inline-flex items-center gap-1 text-[11px]">
             <span className="text-[var(--muted)] mr-1">Position:</span>
@@ -638,34 +639,12 @@ export const CtaButtonBlockEditor: React.FC<{
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5">
-          {CTA_ICON_OPTIONS.map((opt) => {
-            const active = cfg.icon === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                title={opt.label}
-                aria-label={opt.label}
-                onClick={() => patch({ icon: opt.id })}
-                className={`h-8 rounded-md border flex items-center justify-center transition-colors ${
-                  active
-                    ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                    : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)] hover:border-[var(--accent)]'
-                }`}
-              >
-                {opt.id === 'none' ? (
-                  <span className="text-[10px] font-mono">Off</span>
-                ) : (
-                  <span
-                    className="inline-flex"
-                    dangerouslySetInnerHTML={{ __html: renderCtaIconSvg(opt.id, 15) }}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <IconPicker
+          value={cfg.icon === 'none' ? '' : String(cfg.icon)}
+          onChange={(iconId) => patch({ icon: (iconId || 'none') as CtaButtonConfig['icon'] })}
+          allowNone
+          compact
+        />
       </div>
 
       {/* Live Preview (Click to test Ripple Effect) */}

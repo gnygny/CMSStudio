@@ -20,6 +20,7 @@ import type {
   SocialEmbedPlatform,
 } from '../types/cms';
 import { isPrivateOrReservedHost, sanitizeCssColor, sanitizeUrl } from './security';
+import { getIconEntry, renderIconSvg } from './iconLibrary';
 
 const VALID_HR_STYLES = new Set<HrSeparatorStyle>([
   'solid',
@@ -324,8 +325,14 @@ const VALID_CTA_ICONS = new Set<string>(CTA_ICON_OPTIONS.map((i) => i.id));
 export function renderCtaIconSvg(icon: CtaButtonConfig['icon'], sizePx = 16): string {
   if (!icon || icon === 'none') return '';
   const opt = CTA_ICON_OPTIONS.find((item) => item.id === icon);
-  if (!opt || !opt.svgPath) return '';
-  return `<svg width="${sizePx}" height="${sizePx}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${opt.svgPath}</svg>`;
+  if (opt && opt.svgPath) {
+    return `<svg width="${sizePx}" height="${sizePx}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${opt.svgPath}</svg>`;
+  }
+  const libIcon = getIconEntry(String(icon));
+  if (libIcon) {
+    return renderIconSvg(libIcon.id, { size: sizePx });
+  }
+  return '';
 }
 
 export function createDefaultCtaButton(): CtaButtonConfig {
@@ -376,7 +383,10 @@ export function normalizeCtaButton(raw?: Partial<CtaButtonConfig>): CtaButtonCon
     animation: VALID_CTA_ANIMS.has(r.animation as CtaButtonAnimation) ? (r.animation as CtaButtonAnimation) : base.animation,
     size: validSizes.has(String(r.size)) ? (r.size as CtaButtonConfig['size']) : base.size,
     align: validAligns.has(String(r.align)) ? (r.align as CtaButtonConfig['align']) : base.align,
-    icon: VALID_CTA_ICONS.has(String(r.icon)) ? (r.icon as CtaButtonConfig['icon']) : base.icon,
+    icon:
+      VALID_CTA_ICONS.has(String(r.icon)) || Boolean(getIconEntry(String(r.icon || '')))
+        ? (r.icon as CtaButtonConfig['icon'])
+        : base.icon,
     iconPosition: r.iconPosition === 'left' ? 'left' : 'right',
     rainbowEffect: Boolean(r.rainbowEffect),
     rippleEffect: Boolean(r.rippleEffect),

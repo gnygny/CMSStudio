@@ -28,25 +28,38 @@ import {
   WORLD_MAP_STYLE_PRESETS,
   getWorldCountryOptions,
   isAdvancedChartType,
+  isUiArcSvgChartType,
   renderChordChartSvg,
   renderSankeyChartSvg,
+  renderUiArcChartSvg,
   renderWorldMapChartSvg,
 } from '../utils/advancedCharts';
 
-const CHART_TYPE_OPTIONS: Array<{ id: ChartBlockType; label: string }> = [
-  { id: 'area', label: 'Area' },
-  { id: 'bar', label: 'Bar' },
-  { id: 'bubble', label: 'Bubble' },
-  { id: 'doughnut', label: 'Doughnut' },
-  { id: 'pie', label: 'Pie' },
-  { id: 'line', label: 'Line' },
-  { id: 'mixed', label: 'Mixed (Bar + Line)' },
-  { id: 'polarArea', label: 'Polar Area' },
-  { id: 'radar', label: 'Radar' },
-  { id: 'scatter', label: 'Scatter' },
-  { id: 'sankey', label: 'Sankey' },
-  { id: 'chord', label: 'Chord' },
-  { id: 'worldmap', label: 'World Map' },
+const CHART_TYPE_OPTIONS: Array<{ id: ChartBlockType; label: string; group: 'core' | 'uiarc' | 'geo' }> = [
+  { id: 'bar', label: 'Bar', group: 'core' },
+  { id: 'line', label: 'Line', group: 'core' },
+  { id: 'area', label: 'Area', group: 'core' },
+  { id: 'doughnut', label: 'Donut', group: 'core' },
+  { id: 'pie', label: 'Pie', group: 'core' },
+  { id: 'mixed', label: 'Mixed', group: 'core' },
+  { id: 'radar', label: 'Radar', group: 'core' },
+  { id: 'polarArea', label: 'Polar', group: 'core' },
+  { id: 'scatter', label: 'Scatter', group: 'core' },
+  { id: 'bubble', label: 'Bubble', group: 'core' },
+  { id: 'streamgraph', label: 'Streamgraph', group: 'uiarc' },
+  { id: 'brush', label: 'Brush', group: 'uiarc' },
+  { id: 'waffle', label: 'Waffle', group: 'uiarc' },
+  { id: 'slope', label: 'Slope', group: 'uiarc' },
+  { id: 'sparkline', label: 'Sparkline', group: 'uiarc' },
+  { id: 'activity_heatmap', label: 'Activity Heatmap', group: 'uiarc' },
+  { id: 'ridgeline', label: 'Ridgeline', group: 'uiarc' },
+  { id: 'treemap', label: 'Treemap', group: 'uiarc' },
+  { id: 'split_bar', label: 'Split Bar', group: 'uiarc' },
+  { id: 'sunburst', label: 'Sunburst', group: 'uiarc' },
+  { id: 'funnel', label: 'Funnel', group: 'uiarc' },
+  { id: 'sankey', label: 'Sankey', group: 'geo' },
+  { id: 'chord', label: 'Chord', group: 'geo' },
+  { id: 'worldmap', label: 'World Map', group: 'geo' },
 ];
 
 const PALETTE = ['#2563eb', '#0ea5e9', '#10b981', '#f59e0b', '#e11d48', '#8b5cf6'];
@@ -126,28 +139,31 @@ export const ChartBlockEditor: React.FC<ChartBlockEditorProps> = ({ config, onCh
   const [countrySearch, setCountrySearch] = useState('');
 
   const isAdvanced = isAdvancedChartType(config.chartType);
+  const isUiArcSvg = isUiArcSvgChartType(config.chartType);
+  const usesSvgCanvas = isAdvanced || isUiArcSvg;
 
   const advancedSvgMarkup = useMemo(() => {
     if (config.chartType === 'sankey') return renderSankeyChartSvg(config);
     if (config.chartType === 'chord') return renderChordChartSvg(config);
     if (config.chartType === 'worldmap') return renderWorldMapChartSvg(config);
+    if (isUiArcSvg) return renderUiArcChartSvg(config);
     return '';
-  }, [config]);
+  }, [config, isUiArcSvg]);
 
   // Mount pure SVG safely via DOMParser (image/svg+xml) without raw HTML injection
   useEffect(() => {
     const host = svgHostRef.current;
-    if (!host || !isAdvanced || !advancedSvgMarkup) return;
+    if (!host || !usesSvgCanvas || !advancedSvgMarkup) return;
     const parser = new DOMParser();
     const doc = parser.parseFromString(advancedSvgMarkup, 'image/svg+xml');
     const svgEl = doc.documentElement;
     if (svgEl && svgEl.nodeName.toLowerCase() === 'svg') {
       host.replaceChildren(document.importNode(svgEl, true));
     }
-  }, [isAdvanced, advancedSvgMarkup]);
+  }, [usesSvgCanvas, advancedSvgMarkup]);
 
   useEffect(() => {
-    if (isAdvanced) {
+    if (usesSvgCanvas) {
       if (chartInstanceRef.current) {
         chartInstanceRef.current.destroy();
         chartInstanceRef.current = null;
@@ -268,7 +284,7 @@ export const ChartBlockEditor: React.FC<ChartBlockEditorProps> = ({ config, onCh
         chartInstanceRef.current = null;
       }
     };
-  }, [config, isAdvanced]);
+  }, [config, usesSvgCanvas]);
 
   const handleChartTypeSwitch = (nextType: ChartBlockType) => {
     const patch: Partial<ChartBlockConfig> = { chartType: nextType };
@@ -402,8 +418,8 @@ export const ChartBlockEditor: React.FC<ChartBlockEditorProps> = ({ config, onCh
         </div>
       </div>
 
-      {/* Live Preview Canvas (Chart.js) OR Pure SVG Container (Sankey / Chord / World Map) */}
-      {isAdvanced ? (
+      {/* Live Preview Canvas (Chart.js) OR Pure SVG Container (UIArc / Sankey / Chord / World Map) */}
+      {usesSvgCanvas ? (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 text-slate-900 dark:text-slate-100">
           {config.title && (
             <div className="text-xs font-semibold text-slate-900 dark:text-white mb-0.5">

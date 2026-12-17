@@ -431,6 +431,92 @@ input[type="range"].verselio-range {
   100% { filter: grayscale(0%) contrast(1); }
 }
 
+/* Customizable Dark/Light Theme Switch Animations */
+:root {
+  --vsl-theme-ms: 520ms;
+  --vsl-theme-x: 85vw;
+  --vsl-theme-y: 28px;
+  --vsl-theme-r: 160vmax;
+}
+
+html.vsl-theme-transitioning,
+html.vsl-theme-transitioning * {
+  transition: background-color var(--vsl-theme-ms) ease, color var(--vsl-theme-ms) ease, border-color var(--vsl-theme-ms) ease !important;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--vsl-theme-ms);
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  mix-blend-mode: normal;
+}
+
+html[data-vsl-theme-anim="circle-reveal"]::view-transition-old(root),
+html[data-vsl-theme-anim="curtain-wipe"]::view-transition-old(root),
+html[data-vsl-theme-anim="diagonal-sweep"]::view-transition-old(root),
+html[data-vsl-theme-anim="iris-zoom"]::view-transition-old(root) {
+  animation: none;
+  z-index: 1;
+}
+
+html[data-vsl-theme-anim="circle-reveal"]::view-transition-new(root) {
+  z-index: 9999;
+  animation-name: vslThemeCircleReveal;
+}
+
+html[data-vsl-theme-anim="curtain-wipe"]::view-transition-new(root) {
+  z-index: 9999;
+  animation-name: vslThemeCurtainWipe;
+}
+
+html[data-vsl-theme-anim="diagonal-sweep"]::view-transition-new(root) {
+  z-index: 9999;
+  animation-name: vslThemeDiagonalSweep;
+}
+
+html[data-vsl-theme-anim="iris-zoom"]::view-transition-new(root) {
+  z-index: 9999;
+  animation-name: vslThemeIrisZoom;
+}
+
+html[data-vsl-theme-anim="blur-morph"]::view-transition-old(root) {
+  animation-name: vslThemeBlurOut;
+}
+
+html[data-vsl-theme-anim="blur-morph"]::view-transition-new(root) {
+  animation-name: vslThemeBlurIn;
+}
+
+@keyframes vslThemeCircleReveal {
+  from { clip-path: circle(0px at var(--vsl-theme-x) var(--vsl-theme-y)); }
+  to { clip-path: circle(var(--vsl-theme-r) at var(--vsl-theme-x) var(--vsl-theme-y)); }
+}
+
+@keyframes vslThemeCurtainWipe {
+  from { clip-path: inset(0 0 100% 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes vslThemeDiagonalSweep {
+  from { clip-path: polygon(0 0, 0 0, 0 0); }
+  to { clip-path: polygon(0 0, 220% 0, 0 220%); }
+}
+
+@keyframes vslThemeIrisZoom {
+  from { clip-path: circle(0% at 50% 50%); transform: scale(0.985); }
+  to { clip-path: circle(120% at 50% 50%); transform: scale(1); }
+}
+
+@keyframes vslThemeBlurOut {
+  from { opacity: 1; filter: blur(0px); }
+  to { opacity: 0; filter: blur(6px); }
+}
+
+@keyframes vslThemeBlurIn {
+  from { opacity: 0; filter: blur(6px); }
+  to { opacity: 1; filter: blur(0px); }
+}
+
 /* Smooth reduced-motion respect */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

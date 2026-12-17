@@ -37,7 +37,18 @@ export type ContentBlockType =
   | 'background'
   | 'lamp_effect'
   | 'pin_3d'
-  | 'disintegrating_gallery';
+  | 'disintegrating_gallery'
+  | 'split_button'
+  | 'floating_buttons'
+  | 'expandable_card'
+  | 'bubble_animation'
+  | 'lottie'
+  | 'icon_showcase'
+  | 'announcement_bar'
+  | 'countdown'
+  | 'metric_card'
+  | 'image_compare'
+  | 'card_stack';
 
 export interface FlexGallerySlide {
   id: string;
@@ -100,7 +111,18 @@ export type ChartBlockType =
   | 'scatter'
   | 'sankey'
   | 'chord'
-  | 'worldmap';
+  | 'worldmap'
+  | 'streamgraph'
+  | 'brush'
+  | 'waffle'
+  | 'slope'
+  | 'sparkline'
+  | 'activity_heatmap'
+  | 'ridgeline'
+  | 'treemap'
+  | 'split_bar'
+  | 'sunburst'
+  | 'funnel';
 
 export interface SankeyLinkItem {
   id?: string;
@@ -195,6 +217,22 @@ export interface ChartBlockConfig {
   worldMapShowStats?: boolean;
   worldMapScaleColors?: [string, string];
   worldMapUnit?: string;
+  // Enhanced UIArc chart customization options
+  chartVariant?: 'default' | 'grouped' | 'stacked' | 'horizontal' | 'diverging';
+  barRadiusPx?: number;
+  showValues?: boolean;
+  centerLabel?: string;
+  waffleColumns?: number;
+  brushStartPct?: number;
+  brushEndPct?: number;
+  heatmapWeeks?: number;
+  sunburstItems?: Array<{ id?: string; parent: string; label: string; value: number; color?: string }>;
+  treemapItems?: Array<{ id?: string; group: string; label: string; value: number; color?: string }>;
+  funnelStages?: Array<{ id?: string; label: string; value: number; color?: string }>;
+  slopeItems?: Array<{ id?: string; label: string; startValue: number; endValue: number; color?: string }>;
+  slopeStartLabel?: string;
+  slopeEndLabel?: string;
+  heatmapValues?: Array<{ date: string; value: number }>;
 }
 
 export interface GallerySlideItem {
@@ -304,9 +342,286 @@ export interface ContentBlock {
     pin3d?: Pin3dConfig;
     // Aceternity-inspired Disintegrating Gallery block
     disintegratingGallery?: DisintegratingGalleryConfig;
+    // UIArc & Interactive Modern Blocks
+    splitButton?: SplitButtonConfig;
+    floatingButtons?: FloatingButtonsConfig;
+    expandableCard?: ExpandableCardConfig;
+    bubbleAnimation?: BubbleAnimationConfig;
+    lottieBlock?: LottieBlockConfig;
+    iconShowcase?: IconShowcaseConfig;
+    announcementBar?: AnnouncementBarConfig;
+    countdownBlock?: CountdownBlockConfig;
+    metricCard?: MetricCardConfig;
+    imageCompare?: ImageCompareConfig;
+    cardStack?: CardStackConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
+}
+
+// ============================================================================
+// UIArc & Interactive Modern Block Types
+// ============================================================================
+
+export interface SplitButtonOption {
+  id: string;
+  label: string;
+  description?: string;
+  url: string;
+  openInNewTab?: boolean;
+  icon?: string;
+}
+
+export interface SplitButtonConfig {
+  primaryLabel: string;
+  primaryUrl: string;
+  primaryOpenInNewTab: boolean;
+  primaryIcon: string;
+  variant: 'solid' | 'outline' | 'soft' | 'glass';
+  size: 'sm' | 'md' | 'lg';
+  radius: 'sm' | 'md' | 'lg' | 'full';
+  bgColor: string;
+  textColor: string;
+  accentColor: string;
+  align: 'left' | 'center' | 'right';
+  options: SplitButtonOption[];
+}
+
+export interface FloatingButtonAction {
+  id: string;
+  label: string;
+  url: string;
+  openInNewTab?: boolean;
+  icon: string;
+  color?: string;
+}
+
+export interface FloatingButtonsConfig {
+  triggerLabel: string;
+  triggerIcon: string;
+  position: 'bottom-right' | 'bottom-left' | 'inline-center' | 'inline-right';
+  direction: 'up' | 'left' | 'right' | 'arc';
+  style: 'solid' | 'glass' | 'pill' | 'outline';
+  accentColor: string;
+  textColor: string;
+  defaultOpen: boolean;
+  showTooltips: boolean;
+  actions: FloatingButtonAction[];
+}
+
+export interface ExpandableCardItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge?: string;
+  icon?: string;
+  imageUrl?: string;
+  summary: string;
+  expandedContent: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  accentColor?: string;
+}
+
+export interface ExpandableCardConfig {
+  heading?: string;
+  layout: 'single' | 'grid-2' | 'grid-3';
+  expandMode: 'inline' | 'modal';
+  surface: 'clean' | 'tinted' | 'dark' | 'glass';
+  accentColor: string;
+  radiusPx: number;
+  items: ExpandableCardItem[];
+}
+
+export interface BubblePlanItem {
+  id: string;
+  name: string;
+  price: string;
+  cadence: string;
+  description: string;
+  features: string[];
+  badge?: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  highlighted?: boolean;
+  icon?: string;
+}
+
+export interface BubbleAnimationConfig {
+  heading: string;
+  subtitle: string;
+  bubbleCount: number; // 6 - 36
+  minSizePx: number; // 10 - 40
+  maxSizePx: number; // 30 - 110
+  speed: number; // 0.3 - 3
+  opacity: number; // 0.15 - 0.9
+  blurPx: number; // 0 - 18
+  interactiveRepel: boolean;
+  bgColor: string;
+  textColor: string;
+  bubbleColors: string[];
+  showPricingCards: boolean;
+  plans: BubblePlanItem[];
+}
+
+export type LottiePresetId =
+  | 'custom'
+  | 'orbit-pulse'
+  | 'success-check'
+  | 'wave-bars'
+  | 'spark-loader'
+  | 'morph-cube'
+  | 'signal-radar';
+
+export interface LottieBlockConfig {
+  sourceMode: 'preset' | 'url' | 'json';
+  presetId: LottiePresetId;
+  srcUrl: string;
+  lottieJson?: string;
+  title?: string;
+  caption?: string;
+  autoplay: boolean;
+  loop: boolean;
+  boomerang: boolean;
+  speed: number; // 0.25 - 3
+  trigger: 'always' | 'hover' | 'click' | 'scroll';
+  showControls: boolean;
+  widthPx: number;
+  heightPx: number;
+  bgColor: string;
+  accentColor: string;
+  align: 'left' | 'center' | 'right';
+}
+
+export interface IconShowcaseItem {
+  id: string;
+  icon: string;
+  label: string;
+  caption?: string;
+  url?: string;
+  color?: string;
+}
+
+export interface IconShowcaseConfig {
+  heading?: string;
+  layout: 'single' | 'row' | 'grid-3' | 'grid-4';
+  sizePx: number; // 18 - 72
+  strokeWidth: number; // 1.25 - 2.75
+  shape: 'none' | 'circle' | 'rounded' | 'square' | 'diamond';
+  surface: 'soft' | 'solid' | 'outline' | 'glass';
+  hoverAnimation: 'none' | 'lift' | 'pulse' | 'spin' | 'bounce';
+  accentColor: string;
+  align: 'left' | 'center' | 'right';
+  items: IconShowcaseItem[];
+}
+
+export interface AnnouncementBarConfig {
+  badge: string;
+  icon: string;
+  messages: string[];
+  ctaLabel?: string;
+  ctaUrl?: string;
+  ctaOpenInNewTab?: boolean;
+  dismissible: boolean;
+  sticky: boolean;
+  rotateIntervalSec: number; // 0 = no rotation
+  theme: 'gradient' | 'dark' | 'accent' | 'glass' | 'minimal';
+  bgColor: string;
+  bgGradientTo: string;
+  textColor: string;
+  radiusPx: number;
+}
+
+export interface CountdownBlockConfig {
+  heading: string;
+  subtitle?: string;
+  targetIso: string;
+  style: 'flip-cards' | 'minimal-digits' | 'circular-rings' | 'segmented-bar' | 'glass-deck';
+  showDays: boolean;
+  showHours: boolean;
+  showMinutes: boolean;
+  showSeconds: boolean;
+  completedMessage: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  accentColor: string;
+  bgColor: string;
+  textColor: string;
+  icon?: string;
+}
+
+export interface MetricCardItem {
+  id: string;
+  label: string;
+  value: string;
+  prefix?: string;
+  suffix?: string;
+  delta: string;
+  trend: 'up' | 'down' | 'neutral';
+  periodLabel: string;
+  icon: string;
+  sparkline?: number[];
+  progressPct?: number;
+  accentColor?: string;
+}
+
+export interface MetricCardConfig {
+  heading?: string;
+  columns: 1 | 2 | 3 | 4;
+  theme: 'minimal' | 'bordered' | 'dark' | 'glass' | 'accent-top' | 'split';
+  animateCountUp: boolean;
+  showSparkline: boolean;
+  showProgress: boolean;
+  accentColor: string;
+  items: MetricCardItem[];
+}
+
+export interface ImageCompareConfig {
+  beforeUrl: string;
+  beforeAlt: string;
+  beforeLabel: string;
+  afterUrl: string;
+  afterAlt: string;
+  afterLabel: string;
+  orientation: 'horizontal' | 'vertical';
+  initialPositionPct: number; // 5 - 95
+  interaction: 'drag' | 'hover';
+  handleStyle: 'circle-arrows' | 'pill' | 'minimal-line';
+  aspectRatio: '16/9' | '4/3' | '3/2' | '1/1';
+  accentColor: string;
+  showLabels: boolean;
+  caption?: string;
+}
+
+export interface CardStackItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  excerpt: string;
+  imageUrl?: string;
+  badge?: string;
+  icon?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  accentColor?: string;
+}
+
+export interface CardStackConfig {
+  heading?: string;
+  sourceMode: 'custom' | 'posts';
+  postLimit: number;
+  categoryFilter?: string;
+  wheelScrollEnabled: boolean;
+  dragEnabled: boolean;
+  autoPlayMs: number; // 0 = off
+  stackDepth: 3 | 4 | 5;
+  cardHeightPx: number; // 280 - 540
+  showPictures: boolean;
+  showArrows: boolean;
+  showCounter: boolean;
+  accentColor: string;
+  surface: 'editorial' | 'dark' | 'glass' | 'minimal';
+  cards: CardStackItem[];
 }
 
 export type PixelImageGridPreset = '4x6' | '6x4' | '6x6' | '8x3' | '8x8';
@@ -545,7 +860,8 @@ export type CtaButtonIcon =
   | 'gift'
   | 'check-circle'
   | 'file-text'
-  | 'phone';
+  | 'phone'
+  | (string & {});
 
 export interface CtaButtonConfig {
   label: string;
@@ -790,6 +1106,10 @@ export interface StockTickerConfig {
   showExchange: boolean;
   showDeltaValue: boolean;
   showLiveDot: boolean;
+  displayStyle?: 'stock-tape' | 'metric-ticker';
+  showSparkline?: boolean;
+  separatorStyle?: 'dot' | 'divider' | 'pill' | 'none';
+  metricCategoryLabel?: string;
   assets: StockTickerAssetItem[];
 }
 
@@ -1293,13 +1613,35 @@ export interface MenuItemNode {
   target: string;
   openInNewTab: boolean;
   order: number;
+  description?: string;
+  icon?: string;
+  badge?: string;
   children?: MenuItemNode[];
+}
+
+export interface MegaMenuMorphConfig {
+  enabled: boolean;
+  panelWidthPx: number; // 360 - 760
+  columns: 1 | 2 | 3;
+  surface: 'glass' | 'solid' | 'dark' | 'tinted';
+  borderRadiusPx: number; // 6 - 24
+  accentColor: string;
+  morphDurationMs: number; // 140 - 480
+  showDescriptions: boolean;
+  showIcons: boolean;
+  featuredEnabled?: boolean;
+  featuredTitle?: string;
+  featuredDescription?: string;
+  featuredCtaLabel?: string;
+  featuredCtaUrl?: string;
 }
 
 export interface MenuCollection {
   id: string;
   name: string;
   position: 'header' | 'footer' | 'sidebar';
+  subMenuStyle?: 'dropdown' | 'mega-morph';
+  megaMenuConfig?: MegaMenuMorphConfig;
   items: MenuItemNode[];
 }
 
@@ -1661,6 +2003,15 @@ export interface PostCardTemplate {
 
 export type GeneratedSiteColorMode = 'light' | 'dark' | 'system';
 
+export type ThemeSwitchAnimation =
+  | 'none'
+  | 'crossfade'
+  | 'circle-reveal'
+  | 'curtain-wipe'
+  | 'diagonal-sweep'
+  | 'blur-morph'
+  | 'iris-zoom';
+
 export interface ThemeConfig {
   id: string;
   name: string;
@@ -1672,6 +2023,8 @@ export interface ThemeConfig {
   inkColor: string;
   colorModeDefault?: GeneratedSiteColorMode;
   allowThemeToggle?: boolean;
+  themeSwitchAnimation?: ThemeSwitchAnimation;
+  themeSwitchDurationMs?: number;
   darkCanvasColor?: string;
   darkSurfaceColor?: string;
   darkInkColor?: string;
@@ -1745,6 +2098,15 @@ export interface AnimLayer {
   blendMode?: 'normal' | 'multiply' | 'screen' | 'overlay';
   drawPath?: AnimDrawPathConfig;
   rasterEffects?: AnimRasterEffects;
+  animista?: {
+    presetId: string;
+    durationMs: number;
+    delayMs: number;
+    easing: string;
+    iterationCount: '1' | '2' | '3' | 'infinite';
+    direction: 'normal' | 'reverse' | 'alternate' | 'alternate-reverse';
+    fillMode: 'both' | 'forwards' | 'backwards' | 'none';
+  };
   keyframes: AnimKeyframe[];
 }
 
@@ -1923,6 +2285,7 @@ export interface SiteSettings {
   zeroLocalStorageEnforced: boolean;
   storeHidden?: boolean;
   searchEnabled?: boolean;
+  homepagePostDisplay?: 'grid' | 'card-stack-roller';
   showTagsAtPostEnd?: boolean;
   showTagsAtPageEnd?: boolean;
   postNavigationEnabled?: boolean;

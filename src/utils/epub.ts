@@ -167,6 +167,17 @@ export const ALL_EPUB_BLOCK_TYPES: ContentBlockType[] = [
   'lamp_effect',
   'pin_3d',
   'disintegrating_gallery',
+  'split_button',
+  'floating_buttons',
+  'expandable_card',
+  'bubble_animation',
+  'lottie',
+  'icon_showcase',
+  'announcement_bar',
+  'countdown',
+  'metric_card',
+  'image_compare',
+  'card_stack',
 ];
 
 export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
@@ -197,7 +208,7 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   layout_grid: 'Rows & Columns Grids',
   resizable_box: 'Resizable Containers',
   asset_ticker: 'Bank & Crypto Tickers',
-  stock_ticker: 'Stock Tickers',
+  stock_ticker: 'Metric & Stock Tickers',
   flickity_slider: 'Flickity Sliders',
   infinite_scroll: 'Infinite Scroll Feeds',
   tabs: 'Tabbed Sections',
@@ -206,6 +217,17 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   lamp_effect: 'Lamp Effect Banners',
   pin_3d: '3D Pin Cards',
   disintegrating_gallery: 'Disintegrating Galleries',
+  split_button: 'Split Buttons',
+  floating_buttons: 'Floating Button Groups',
+  expandable_card: 'Expandable Cards',
+  bubble_animation: 'Floating Bubble Sections',
+  lottie: 'Lottie Animations',
+  icon_showcase: 'Icon Showcases',
+  announcement_bar: 'Announcement Bars',
+  countdown: 'Countdowns',
+  metric_card: 'Metric Cards',
+  image_compare: 'Image Comparisons',
+  card_stack: 'Card Stacks',
 };
 
 export function createDefaultEpubOptions(

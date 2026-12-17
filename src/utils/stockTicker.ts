@@ -246,6 +246,9 @@ export function createDefaultStockTickerConfig(): StockTickerConfig {
     speedSec: 28,
     pauseOnHover: true,
     size: 'normal',
+    displayStyle: 'metric-ticker',
+    showSparkline: true,
+    separatorStyle: 'divider',
     showAssetName: false,
     showExchange: true,
     showDeltaValue: true,
@@ -293,6 +296,12 @@ export function normalizeStockTickerConfig(raw?: Partial<StockTickerConfig>): St
     speedSec: Math.max(10, Math.min(90, Math.round(Number(r.speedSec) || base.speedSec))),
     pauseOnHover: r.pauseOnHover !== false,
     size: r.size === 'compact' || r.size === 'large' ? r.size : 'normal',
+    displayStyle: r.displayStyle === 'stock-tape' ? 'stock-tape' : 'metric-ticker',
+    showSparkline: r.showSparkline !== false,
+    separatorStyle:
+      r.separatorStyle === 'dot' || r.separatorStyle === 'pill' || r.separatorStyle === 'none'
+        ? r.separatorStyle
+        : 'divider',
     showAssetName: Boolean(r.showAssetName),
     showExchange: r.showExchange !== false,
     showDeltaValue: r.showDeltaValue !== false,
@@ -309,3 +318,22 @@ export function formatStockTickerPrice(price: number, currency = 'USD'): string 
   }
   return `${sym}${n.toFixed(n < 2 ? 4 : 2)}`;
 }
+
+/** Deterministic compact SVG sparkline for the Metric Ticker display style */
+export function buildStockSparklineSvg(symbol: string, changePct: number): string {
+  const seed = Array.from(symbol || 'STK').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17);
+  const up = changePct >= 0;
+  const color = up ? '#10b981' : '#f43f5e';
+  const pts: string[] = [];
+  const count = 8;
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const wave = Math.sin(seed * 0.13 + i * 1.15) * 4.2;
+    const trend = up ? (1 - t) * 11 : t * 11;
+    const y = Math.max(2, Math.min(18, 4 + trend + wave));
+    const x = (t * 44).toFixed(1);
+    pts.push(`${x},${y.toFixed(1)}`);
+  }
+  return `<svg width="44" height="20" viewBox="0 0 44 20" fill="none" aria-hidden="true" style="display:inline-block;vertical-align:middle"><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+

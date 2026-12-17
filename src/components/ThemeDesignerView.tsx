@@ -509,6 +509,78 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
               <span>Show Light / Dark Switcher button in generated website header</span>
             </label>
 
+            {/* Customizable Light ↔ Dark Switch Animation */}
+            <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  Dark ↔ Light Switch Animation
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextMode = previewColorScheme === 'dark' ? 'light' : 'dark';
+                    const anim = draft.themeSwitchAnimation || 'circle-reveal';
+                    const dur = draft.themeSwitchDurationMs || 520;
+                    const root = document.documentElement;
+                    root.setAttribute('data-vsl-theme-anim', anim);
+                    root.style.setProperty('--vsl-theme-switch-ms', `${dur}ms`);
+                    const docWithVT = document as Document & {
+                      startViewTransition?: (cb: () => void) => unknown;
+                    };
+                    if (anim !== 'none' && typeof docWithVT.startViewTransition === 'function') {
+                      docWithVT.startViewTransition(() => setPreviewColorScheme(nextMode));
+                    } else {
+                      setPreviewColorScheme(nextMode);
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-[11px] font-medium hover:bg-blue-100 dark:hover:bg-blue-950/70 cursor-pointer"
+                >
+                  Test Switch
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Transition Effect
+                  <select
+                    aria-label="Dark light switch animation"
+                    value={draft.themeSwitchAnimation || 'circle-reveal'}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        themeSwitchAnimation: e.target.value as ThemeConfig['themeSwitchAnimation'],
+                      }))
+                    }
+                    className="mt-1 w-full px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="circle-reveal">Circle Reveal</option>
+                    <option value="curtain-wipe">Curtain Wipe</option>
+                    <option value="diagonal-sweep">Diagonal Sweep</option>
+                    <option value="iris-zoom">Iris Zoom</option>
+                    <option value="blur-morph">Blur Morph</option>
+                    <option value="crossfade">Smooth Crossfade</option>
+                    <option value="none">Instant (No Animation)</option>
+                  </select>
+                </label>
+                <label className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Duration ({draft.themeSwitchDurationMs || 520}ms)
+                  <input
+                    type="range"
+                    min={200}
+                    max={1200}
+                    step={40}
+                    value={draft.themeSwitchDurationMs || 520}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        themeSwitchDurationMs: Number(e.target.value),
+                      }))
+                    }
+                    className="mt-2.5 w-full accent-blue-600"
+                  />
+                </label>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-3 pt-1">
               <label className="text-xs text-slate-600 dark:text-slate-400">
                 Dark Accent

@@ -215,6 +215,44 @@ export const StockTickerBlockEditor: React.FC<StockTickerBlockEditorProps> = ({ 
       </div>
 
       <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-lg bg-[var(--canvas)] border border-[var(--border)] text-xs text-[var(--ink)]">
+        <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[var(--border)]">
+          <span className="text-[11px] text-[var(--muted)]">Display:</span>
+          <select
+            value={cfg.displayStyle || 'metric-ticker'}
+            onChange={(e) =>
+              patch({ displayStyle: e.target.value as 'stock-tape' | 'metric-ticker' })
+            }
+            aria-label="Ticker display style"
+            className="px-2 py-1 rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] text-xs"
+          >
+            <option value="metric-ticker">Metric Ticker (KPI + Sparkline)</option>
+            <option value="stock-tape">Classic Stock Tape</option>
+          </select>
+        </div>
+        <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[var(--border)]">
+          <span className="text-[11px] text-[var(--muted)]">Separator:</span>
+          <select
+            value={cfg.separatorStyle || 'divider'}
+            onChange={(e) =>
+              patch({ separatorStyle: e.target.value as 'divider' | 'dot' | 'pill' | 'none' })
+            }
+            aria-label="Ticker separator style"
+            className="px-2 py-1 rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] text-xs"
+          >
+            <option value="divider">Hairline Divider</option>
+            <option value="pill">Metric Chips</option>
+            <option value="dot">Minimal Dot</option>
+            <option value="none">No Separator</option>
+          </select>
+        </div>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cfg.showSparkline !== false}
+            onChange={(e) => patch({ showSparkline: e.target.checked })}
+          />
+          Mini Sparkline
+        </label>
         <label className="inline-flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
@@ -253,7 +291,7 @@ export const StockTickerBlockEditor: React.FC<StockTickerBlockEditorProps> = ({ 
             checked={cfg.showLiveDot}
             onChange={(e) => patch({ showLiveDot: e.target.checked })}
           />
-          Live status dot
+          Live indicator
         </label>
       </div>
 
@@ -408,41 +446,102 @@ export const StockTickerBlockEditor: React.FC<StockTickerBlockEditorProps> = ({ 
             >
               {cfg.showLiveDot && (
                 <span
-                  className="w-2 h-2 rounded-full animate-pulse"
+                  className="w-2 h-2 rounded-full"
                   style={{ backgroundColor: cfg.accentColor }}
                 />
               )}
               <span>{cfg.label}</span>
             </div>
           )}
-          <div className="flex items-center gap-6 px-4 py-2.5 overflow-x-auto no-scrollbar">
-            {cfg.assets.map((a) => {
+          <div className="flex items-center gap-4 px-4 py-2.5 overflow-x-auto no-scrollbar">
+            {cfg.assets.map((a, idx) => {
               const isUp = a.changePct >= 0;
+              const isMetric = cfg.displayStyle !== 'stock-tape';
+              const isCardSep = cfg.separatorStyle === 'pill';
+              const isDividerSep = !cfg.separatorStyle || cfg.separatorStyle === 'divider';
+              const deltaColor =
+                activeTheme.surface === 'light'
+                  ? isUp
+                    ? '#059669'
+                    : '#e11d48'
+                  : isUp
+                    ? '#34d399'
+                    : '#fb7185';
+              const sparkPts = Array.from({ length: 7 }, (_, i) => {
+                const seed = a.symbol.charCodeAt(0) + i * 17;
+                const y = Math.max(2, Math.min(16, (isUp ? 14 - i * 1.6 : 4 + i * 1.6) + Math.sin(seed) * 2.5));
+                return `${(i * 6.5).toFixed(1)},${y.toFixed(1)}`;
+              }).join(' ');
               return (
-                <div key={a.id} className="inline-flex items-center gap-2 shrink-0 font-mono text-xs tabular-nums">
-                  <span className="font-extrabold tracking-tight">{a.symbol}</span>
-                  {cfg.showExchange && (
-                    <span className="text-[10px] opacity-60">{a.exchange}</span>
+                <div
+                  key={a.id}
+                  className={`inline-flex items-center gap-2 shrink-0 font-mono text-xs tabular-nums ${
+                    isCardSep
+                      ? 'px-2.5 py-1 rounded-lg border border-current/15 bg-current/[0.04]'
+                      : isDividerSep && idx > 0
+                        ? 'pl-4 border-l border-current/15'
+                        : ''
+                  }`}
+                >
+                  {isMetric ? (
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex flex-col leading-tight">
+                        <span className="flex items-center gap-1">
+                          <span className="font-extrabold tracking-tight">{a.symbol}</span>
+                          {cfg.showExchange && (
+                            <span className="text-[9px] opacity-60 uppercase">{a.exchange}</span>
+                          )}
+                        </span>
+                        {cfg.showAssetName && (
+                          <span className="font-sans text-[10px] opacity-70">{a.name}</span>
+                        )}
+                      </div>
+                      {cfg.showSparkline !== false && (
+                        <svg width="40" height="18" viewBox="0 0 40 18" fill="none" aria-hidden="true">
+                          <polyline
+                            points={sparkPts}
+                            fill="none"
+                            stroke={deltaColor}
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                      <span className="font-bold">{formatStockTickerPrice(a.price, a.currency)}</span>
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold"
+                        style={{
+                          color: deltaColor,
+                          backgroundColor: isUp ? 'rgba(16,185,129,0.14)' : 'rgba(244,63,94,0.14)',
+                        }}
+                      >
+                        {isUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        {isUp ? '+' : ''}
+                        {a.changePct.toFixed(2)}%
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="font-extrabold tracking-tight">{a.symbol}</span>
+                      {cfg.showExchange && (
+                        <span className="text-[10px] opacity-60">{a.exchange}</span>
+                      )}
+                      {cfg.showAssetName && (
+                        <span className="font-sans text-[11px] opacity-75">{a.name}</span>
+                      )}
+                      <span className="font-bold">{formatStockTickerPrice(a.price, a.currency)}</span>
+                      <span
+                        className="inline-flex items-center gap-0.5 text-[11px] font-bold"
+                        style={{ color: deltaColor }}
+                      >
+                        {isUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        {cfg.showDeltaValue ? `${isUp ? '+' : ''}${a.change.toFixed(2)} ` : ''}
+                        ({isUp ? '+' : ''}
+                        {a.changePct.toFixed(2)}%)
+                      </span>
+                    </>
                   )}
-                  {cfg.showAssetName && (
-                    <span className="font-sans text-[11px] opacity-75">{a.name}</span>
-                  )}
-                  <span className="font-bold">{formatStockTickerPrice(a.price, a.currency)}</span>
-                  <span
-                    className={`inline-flex items-center gap-0.5 text-[11px] font-bold ${
-                      isUp ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                    style={
-                      activeTheme.surface === 'light'
-                        ? { color: isUp ? '#059669' : '#e11d48' }
-                        : undefined
-                    }
-                  >
-                    {isUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                    {cfg.showDeltaValue ? `${isUp ? '+' : ''}${a.change.toFixed(2)} ` : ''}
-                    ({isUp ? '+' : ''}
-                    {a.changePct.toFixed(2)}%)
-                  </span>
                 </div>
               );
             })}

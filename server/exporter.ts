@@ -59,6 +59,37 @@ import {
   buildModernBlocksRuntimeJs,
   buildModernBlocksStaticCss,
 } from '../src/utils/modernBlocksExportAssets';
+import {
+  buildUiArcStaticCss,
+  buildUiArcStaticJs,
+  type UiArcExportFeatureFlags,
+} from '../src/utils/uiArcExportAssets';
+import { renderIconSvg } from '../src/utils/iconLibrary';
+import { renderCardStackStaticHtml } from '../src/utils/uiArcBlocks';
+
+function resolveUiArcExportFlags(
+  state: CmsStateBundle,
+  manifest: ReturnType<typeof analyzeExportFeatures>
+): UiArcExportFeatureFlags {
+  const theme =
+    state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
+  return {
+    splitButton: manifest.hasSplitButton,
+    floatingButtons: manifest.hasFloatingButtons,
+    expandableCard: manifest.hasExpandableCard,
+    bubbleAnimation: manifest.hasBubbleAnimation,
+    lottie: manifest.hasLottie,
+    iconShowcase: manifest.hasIconShowcase,
+    announcementBar: manifest.hasAnnouncementBar,
+    countdown: manifest.hasCountdown,
+    metricCard: manifest.hasMetricCard,
+    imageCompare: manifest.hasImageCompare,
+    cardStack: manifest.hasCardStack,
+    megaMenuMorph: manifest.hasMegaMenuMorph,
+    themeSwitchAnimation: theme?.themeSwitchAnimation || 'circle-reveal',
+    themeSwitchDurationMs: theme?.themeSwitchDurationMs || 520,
+  };
+}
 
 function safeInlineJson(data: unknown): string {
   return JSON.stringify(data)
@@ -959,6 +990,8 @@ ${scrollCss}
 ${postCardCss}
 ${buildSitePluginsCss(state.plugins)}
 ${buildModernBlocksStaticCss(manifest)}
+${manifest.hasStockTicker ? `.vsl-stock-ticker.is-metric-ticker .vsl-st-item{padding:4px 12px;border-radius:10px;background:rgba(148,163,184,.11);border:1px solid rgba(148,163,184,.2);gap:8px}.vsl-st-spark{display:inline-flex;align-items:center;vertical-align:middle}.vsl-st-sep.is-divider{display:inline-block;width:1px;height:18px;background:currentColor;opacity:.22;margin:0 8px}` : ''}
+${buildUiArcStaticCss(resolveUiArcExportFlags(state, manifest))}
 @media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-mp-shell.is-wide .vsl-mp-layout{grid-template-columns:1fr}.vsl-mp-shell.is-wide .vsl-mp-queue{border-left:0;padding-left:0;margin-top:14px;padding-top:14px;border-top:1px solid var(--mp-border)}.vsl-mp-glass{padding:16px 16px 34px}.vsl-mp-vol-slider{width:54px}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
   return `/*vsl-tree-shaken:v6*/\n${optimizeCss(rawCss)}`;
@@ -1040,8 +1073,10 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     if (scrollJobs.length) runScrollJobs();
   }, { passive: true });
 
-  // 0. Generated Website Light & Dark Theme Switcher
+  // 0. Generated Website Light & Dark Theme Switcher (with Customizable Switch Animation)
   var themeToggleBtns = document.querySelectorAll('[data-vsl-site-theme-toggle]');
+  var themeSwitchAnim = ${JSON.stringify(theme?.themeSwitchAnimation || 'circle-reveal')};
+  var themeSwitchMs = ${Math.max(150, Math.min(1400, Math.round(Number(theme?.themeSwitchDurationMs) || 520)))};
   function syncThemeToggleUI(mode){
     each(themeToggleBtns, function(btn){
       var isDark = mode === 'dark';
@@ -1052,8 +1087,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
       if (lbl) lbl.textContent = isDark ? 'Light' : 'Dark';
     });
   }
-  function applySiteTheme(mode, persist){
-    var safeMode = mode === 'dark' ? 'dark' : 'light';
+  function commitSiteTheme(safeMode, persist){
     document.documentElement.setAttribute('data-theme', safeMode);
     document.documentElement.style.colorScheme = safeMode;
     if (persist) {
@@ -1061,13 +1095,41 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     }
     syncThemeToggleUI(safeMode);
   }
+  function applySiteTheme(mode, persist, originEl){
+    var safeMode = mode === 'dark' ? 'dark' : 'light';
+    if (!persist || reduce || themeSwitchAnim === 'none') {
+      commitSiteTheme(safeMode, persist);
+      return;
+    }
+    var root = document.documentElement;
+    if (originEl && originEl.getBoundingClientRect) {
+      var rect = originEl.getBoundingClientRect();
+      var x = Math.round(rect.left + rect.width / 2);
+      var y = Math.round(rect.top + rect.height / 2);
+      var maxR = Math.ceil(Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)));
+      root.style.setProperty('--vsl-theme-x', x + 'px');
+      root.style.setProperty('--vsl-theme-y', y + 'px');
+      root.style.setProperty('--vsl-theme-r', maxR + 'px');
+    }
+    root.style.setProperty('--vsl-theme-ms', themeSwitchMs + 'ms');
+    root.setAttribute('data-vsl-theme-anim', themeSwitchAnim);
+    if (typeof document.startViewTransition === 'function') {
+      try {
+        document.startViewTransition(function(){ commitSiteTheme(safeMode, true); });
+        return;
+      } catch (_vtErr) {}
+    }
+    root.classList.add('vsl-theme-transitioning');
+    commitSiteTheme(safeMode, true);
+    setTimeout(function(){ root.classList.remove('vsl-theme-transitioning'); }, themeSwitchMs + 60);
+  }
   if (themeToggleBtns.length) {
     var initTheme = document.documentElement.getAttribute('data-theme') || 'light';
     syncThemeToggleUI(initTheme);
     each(themeToggleBtns, function(btn){
       btn.addEventListener('click', function(){
         var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-        applySiteTheme(cur === 'dark' ? 'light' : 'dark', true);
+        applySiteTheme(cur === 'dark' ? 'light' : 'dark', true, btn);
       });
     });
   }
@@ -3175,6 +3237,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     syncWideMode();
   });` : ''}
   ${buildModernBlocksRuntimeJs(manifest)}
+  ${buildUiArcStaticJs(resolveUiArcExportFlags(state, manifest))}
 })();`;
   return `/*vsl-tree-shaken:v6*/\n${optimizeJs(runtimeJs)}`;
 }
@@ -3412,17 +3475,24 @@ function buildHtmlDocument(
     return { href: `${depthPrefix}${rel}`, dedupeKey: rel };
   };
 
+  interface ResolvedNavChild {
+    label: string;
+    href: string;
+    icon?: string;
+    description?: string;
+    badge?: string;
+  }
   interface ResolvedNavEntry {
     label: string;
     href: string;
-    children: Array<{ label: string; href: string }>;
+    children: ResolvedNavChild[];
   }
   const navEntries: ResolvedNavEntry[] = [];
   const sortedMenuItems = [...(headerMenu?.items || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
   for (const item of sortedMenuItems) {
     const resolved = resolveMenuHref(item);
-    const resolvedChildren: Array<{ label: string; href: string }> = [];
+    const resolvedChildren: ResolvedNavChild[] = [];
     const sortedChildren = [...(item.children || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     for (const child of sortedChildren) {
       const childResolved = resolveMenuHref(child);
@@ -3430,7 +3500,13 @@ function buildHtmlDocument(
       if (childResolved.dedupeKey && childResolved.dedupeKey !== '#') {
         seenNavHrefs.add(childResolved.dedupeKey);
       }
-      resolvedChildren.push({ label: child.label, href: childResolved.href });
+      resolvedChildren.push({
+        label: child.label,
+        href: childResolved.href,
+        icon: child.icon,
+        description: child.description,
+        badge: child.badge,
+      });
     }
 
     if (!resolved) {
@@ -3458,10 +3534,50 @@ function buildHtmlDocument(
     }
   }
 
+  const useMegaMenuMorph =
+    headerMenu?.subMenuStyle !== 'dropdown' && navEntries.some((entry) => entry.children.length > 0);
+  const megaCfg = headerMenu?.megaMenuConfig;
+  const megaSurface =
+    megaCfg?.surface && ['solid', 'glass', 'dark', 'tinted'].includes(megaCfg.surface)
+      ? megaCfg.surface
+      : 'glass';
+  const megaCols = Math.max(1, Math.min(4, Math.round(Number(megaCfg?.columns) || 2)));
+  const megaWidth = Math.max(320, Math.min(820, Math.round(Number(megaCfg?.panelWidthPx) || 520)));
+  const megaRadius = Math.max(4, Math.min(28, Math.round(Number(megaCfg?.borderRadiusPx) || 14)));
+  const megaMs = Math.max(100, Math.min(600, Math.round(Number(megaCfg?.morphDurationMs) || 220)));
+  const megaAccent = sanitizeCssColor(megaCfg?.accentColor || theme?.accentColor, '#2563eb');
+  const megaShowIcons = megaCfg?.showIcons !== false;
+  const megaShowDescriptions = megaCfg?.showDescriptions !== false;
+
+  const megaPanesHtml: string[] = [];
   const navLinks = navEntries
-    .map((entry) => {
+    .map((entry, idx) => {
       if (entry.children.length === 0) {
         return `<a href="${escapeHtml(entry.href)}">${escapeHtml(entry.label)}</a>`;
+      }
+      if (useMegaMenuMorph) {
+        const paneId = `mega-${idx}`;
+        const linksHtml = entry.children
+          .map((c) => {
+            const icoHtml = megaShowIcons
+              ? `<span class="vsl-mega-ico">${renderIconSvg(c.icon || 'arrow-right', { size: 16 })}</span>`
+              : '';
+            const badgeHtml = c.badge ? `<span class="vsl-mega-badge">${escapeHtml(c.badge)}</span>` : '';
+            const descHtml =
+              megaShowDescriptions && c.description
+                ? `<span class="vsl-mega-desc">${escapeHtml(c.description)}</span>`
+                : '';
+            return `<a class="vsl-mega-link" role="menuitem" href="${escapeHtml(c.href)}">${icoHtml}<span><span class="vsl-mega-lbl">${escapeHtml(c.label)}${badgeHtml}</span>${descHtml}</span></a>`;
+          })
+          .join('');
+        const featHref = megaCfg?.featuredCtaUrl ? sanitizeUrl(megaCfg.featuredCtaUrl) : '';
+        const featHtml = megaCfg?.featuredEnabled
+          ? `<div class="vsl-mega-feat"><div><div class="vsl-mega-feat-title">${escapeHtml(megaCfg.featuredTitle || 'Featured Highlight')}</div><div class="vsl-mega-feat-desc">${escapeHtml(megaCfg.featuredDescription || 'Explore curated stories, guides, and releases.')}</div></div>${featHref ? `<a class="vsl-mega-feat-cta" href="${escapeHtml(featHref)}">${escapeHtml(megaCfg.featuredCtaLabel || 'Explore →')}</a>` : ''}</div>`
+          : '';
+        megaPanesHtml.push(
+          `<div class="vsl-mega-pane${featHtml ? ' has-featured' : ''}" data-vsl-mega-pane="${paneId}" role="menu"><div class="vsl-mega-grid">${linksHtml}</div>${featHtml}</div>`
+        );
+        return `<span class="vsl-nav-group"><a class="vsl-nav-parent" href="${escapeHtml(entry.href)}" data-vsl-mega-trigger="${paneId}" aria-expanded="false">${escapeHtml(entry.label)} ▾</a></span>`;
       }
       const subLinks = entry.children
         .map((c) => `<a role="menuitem" href="${escapeHtml(c.href)}">${escapeHtml(c.label)}</a>`)
@@ -3469,6 +3585,10 @@ function buildHtmlDocument(
       return `<div class="vsl-nav-group"><a class="vsl-nav-parent" href="${escapeHtml(entry.href)}">${escapeHtml(entry.label)}</a><button type="button" class="vsl-nav-caret" data-vsl-submenu-toggle="true" aria-expanded="false" aria-label="Toggle ${escapeHtml(entry.label)} submenu">▾</button><div class="vsl-nav-submenu" role="menu">${subLinks}</div></div>`;
     })
     .join('');
+  const megaStageHtml =
+    useMegaMenuMorph && megaPanesHtml.length > 0
+      ? `<div class="vsl-mega-stage vsl-mega-surf-${escapeHtml(megaSurface)}" style="--vsl-mega-w:${megaWidth}px;--vsl-mega-r:${megaRadius}px;--vsl-mega-ms:${megaMs}ms;--vsl-mega-cols:${megaCols};--vsl-mega-accent:${escapeHtml(megaAccent)}">${megaPanesHtml.join('')}</div>`
+      : '';
 
   const footerCols = state.globals.footerColumns
     .map((col) => {
@@ -3551,7 +3671,7 @@ function buildHtmlDocument(
   <header class="site-header">
     <div class="container row">
       <a class="brand" href="${depthPrefix}index.html">${escapeHtml(state.siteSettings.siteName)}</a>
-      <nav aria-label="Primary navigation">${navLinks}${searchEnabled ? `<a href="${depthPrefix}search.html">Search</a>` : ''}</nav>
+      <nav${useMegaMenuMorph ? ' class="vsl-mega-nav" data-vsl-mega-nav="true"' : ''} aria-label="Primary navigation">${navLinks}${searchEnabled ? `<a href="${depthPrefix}search.html">Search</a>` : ''}${megaStageHtml}</nav>
       <div class="site-actions">
         ${searchEnabled ? `<div class="vsl-search-box">
           <input type="search" class="search-input" placeholder="Search site... (/)" aria-label="Search website" data-vsl-search-input="true" autocomplete="off" />
@@ -4057,13 +4177,37 @@ export async function buildStaticSiteZip(
       ? `${siteNameTrimmed} — ${state.siteSettings.tagline}`
       : rawHomeMetaTitle;
 
+  const useCardStackHome = state.siteSettings.homepagePostDisplay === 'card-stack-roller';
+  const homePostsMarkup = useCardStackHome
+    ? renderCardStackStaticHtml(
+        {
+          sourceMode: 'posts',
+          surface: 'editorial',
+          showPictures: true,
+          wheelScrollEnabled: true,
+          dragEnabled: true,
+          showArrows: true,
+          showCounter: true,
+          postLimit: 12,
+        },
+        publishedPosts.map((p) => ({
+          ...p,
+          heroImage: p.heroImage ? mapAssetUrl(p.heroImage, '') : '',
+        })),
+        {
+          linkBasePrefix: '',
+          enablePostLinks: cardCfg.enableCardLink !== false,
+        }
+      )
+    : `<div class="vsl-posts-grid">${postCards}</div>`;
+
   addText(
     'index.html',
     buildHtmlDocument(
       state,
       homeTitle,
       homePage?.seo.metaDescription || state.siteSettings.seoDefaultDescription,
-      `${heroHtml}${homePageSectionHtml}<section><h2>Latest Publications</h2><div class="vsl-posts-grid">${postCards}</div></section>`,
+      `${heroHtml}${homePageSectionHtml}<section><h2>Latest Publications</h2>${homePostsMarkup}</section>`,
       '',
       { ...docOpts, pageContext: { kind: 'homepage', slug: 'index' } }
     )

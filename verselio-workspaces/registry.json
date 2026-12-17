@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "activeWorkspaceId": "ws-default",
+  "workspaces": [
+    {
+      "id": "ws-default",
+      "name": "Verselio Studio",
+      "slug": "default",
+      "folderName": "verselio-store",
+      "isDefault": true,
+      "createdAt": "2026-12-17T13:43:42.469Z",
+      "lastOpenedAt": "2026-12-17T14:11:44.257Z"
+    }
+  ]
+}

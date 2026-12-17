@@ -27,6 +27,7 @@ import { buildImageFilterCss, hasActiveImageEffects } from '../utils/effects';
 import { buildGeometricClipPath } from '../utils/masks';
 import { ImageEffectsModal } from './ImageEffectsModal';
 import { CoreLightboxGallery, PlyrMediaPlayer, type LightboxSlide } from './PlyrMediaPlayer';
+import { computeMediaStorageBreakdown, formatByteSize } from '../utils/mediaUsage';
 
 interface MediaViewProps {
   state: CmsStateBundle;
@@ -443,6 +444,100 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
           </label>
         </div>
       </div>
+
+      {/* Storage Usage Meter (UIArc segmented breakdown by media type) */}
+      {(() => {
+        const usage = computeMediaStorageBreakdown(state.media);
+        return (
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3"
+            data-testid="media-usage-meter"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Media Storage Usage
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Click any category below to filter your library by media type
+                </div>
+              </div>
+              <div className="text-right tabular-nums">
+                <span className="text-sm font-bold text-slate-900 dark:text-white">
+                  {formatByteSize(usage.totalBytes)}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {' '}
+                  / {formatByteSize(usage.quotaBytes)} ({usage.usedQuotaPct.toFixed(1)}% ·{' '}
+                  {usage.totalFiles} {usage.totalFiles === 1 ? 'file' : 'files'})
+                </span>
+              </div>
+            </div>
+
+            {/* Segmented Bar */}
+            <div
+              className="h-3 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex gap-0.5 p-0.5"
+              role="meter"
+              aria-label="Media storage usage breakdown"
+              aria-valuemin={0}
+              aria-valuemax={usage.quotaBytes}
+              aria-valuenow={usage.totalBytes}
+            >
+              {usage.segments.map((seg) =>
+                seg.bytes > 0 ? (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    title={`${seg.label}: ${formatByteSize(seg.bytes)} (${seg.count} files, ${seg.sharePct.toFixed(1)}%)`}
+                    onClick={() => {
+                      setKindFilter(seg.filterKind);
+                      setCatFilter('all');
+                    }}
+                    className="h-full rounded-full transition-all hover:opacity-85 cursor-pointer"
+                    style={{
+                      width: `${Math.max(2, seg.sharePct * (Math.max(usage.usedQuotaPct, 12) / 100))}%`,
+                      backgroundColor: seg.color,
+                    }}
+                  />
+                ) : null
+              )}
+            </div>
+
+            {/* Category Breakdown Legend */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {usage.segments.map((seg) => (
+                <button
+                  key={seg.id}
+                  type="button"
+                  onClick={() => {
+                    setKindFilter(seg.filterKind);
+                    setCatFilter('all');
+                  }}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-blue-400 dark:hover:border-blue-600 transition-colors text-left cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: seg.color }}
+                      />
+                      <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        {seg.label}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      {seg.count} {seg.count === 1 ? 'file' : 'files'} · {seg.sharePct.toFixed(0)}%
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-300 shrink-0 tabular-nums">
+                    {formatByteSize(seg.bytes)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Feedback Banner */}
       {feedback && (

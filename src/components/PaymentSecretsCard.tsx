@@ -51,7 +51,10 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
       setStripeInput('');
       setPaypalInput('');
       setShopifyInput('');
-      flash('Payment gateway secrets encrypted and saved in server vault.');
+      setShowStripe(false);
+      setShowPaypal(false);
+      setShowShopify(false);
+      flash('Payment gateway secrets encrypted with ML-KEM-768 + AES-256-GCM and hidden in server vault.');
     } catch (err) {
       setError((err as Error).message || 'Could not save payment secrets.');
     } finally {
@@ -103,7 +106,7 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
             Payment Gateway Secret Keys (Quantum-Resistant Vault)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Each Stripe, PayPal, and Shopify credential is sealed individually with FIPS 203 ML-KEM-768 + AES-256-GCM and decrypted ephemerally only during an active payment transaction.
+            Hidden by default and sealed individually with FIPS 203 ML-KEM-768 + AES-256-GCM upon save. Keys are decrypted ephemerally only during an active payment transaction.
           </p>
         </div>
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] font-mono text-emerald-800 dark:text-emerald-300 shrink-0">
@@ -150,7 +153,7 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
               }`}
             >
               {status?.stripeConfigured
-                ? `${status.stripePqSealed ? 'PQ-Sealed · ' : ''}${sourceLabel(status.stripeSource)} · ${status.stripeHint}`
+                ? `•••••••• ${status.stripeHint || ''} · ${sourceLabel(status.stripeSource)}`
                 : 'Not Configured'}
             </span>
           </div>
@@ -210,7 +213,7 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
               }`}
             >
               {status?.paypalConfigured
-                ? `${status.paypalPqSealed ? 'PQ-Sealed · ' : ''}${sourceLabel(status.paypalSource)} · ${status.paypalHint}`
+                ? `•••••••• ${status.paypalHint || ''} · ${sourceLabel(status.paypalSource)}`
                 : 'Not Configured'}
             </span>
           </div>
@@ -270,7 +273,7 @@ export const PaymentSecretsCard: React.FC<PaymentSecretsCardProps> = ({ onSaved 
               }`}
             >
               {status?.shopifyConfigured
-                ? `${status.shopifyPqSealed ? 'PQ-Sealed · ' : ''}${sourceLabel(status.shopifySource)} · ${status.shopifyHint}`
+                ? `•••••••• ${status.shopifyHint || ''} · ${sourceLabel(status.shopifySource)}`
                 : 'Not Configured (Cart Permalink works without token)'}
             </span>
           </div>
