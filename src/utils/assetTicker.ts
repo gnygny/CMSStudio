@@ -163,11 +163,12 @@ export const ASSET_TICKER_DESIGNS: AssetTickerDesignMeta[] = [
 ];
 
 export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
-  // Crypto Assets (MIC: XCRY — Digital Asset Spot Venues)
+  // Crypto Tokens (24/7 Digital Asset Networks — no ISO Bank MIC)
   {
     id: 'ast-btc',
     symbol: 'BTC',
-    mic: 'XCRY',
+    coingeckoId: 'bitcoin',
+    mic: '',
     exchangeLabel: 'Crypto Spot',
     name: 'Bitcoin',
     category: 'crypto',
@@ -185,7 +186,8 @@ export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
   {
     id: 'ast-eth',
     symbol: 'ETH',
-    mic: 'XCRY',
+    coingeckoId: 'ethereum',
+    mic: '',
     exchangeLabel: 'Crypto Spot',
     name: 'Ethereum',
     category: 'crypto',
@@ -203,7 +205,8 @@ export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
   {
     id: 'ast-sol',
     symbol: 'SOL',
-    mic: 'XCRY',
+    coingeckoId: 'solana',
+    mic: '',
     exchangeLabel: 'Crypto Spot',
     name: 'Solana',
     category: 'crypto',
@@ -221,7 +224,8 @@ export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
   {
     id: 'ast-xrp',
     symbol: 'XRP',
-    mic: 'XCRY',
+    coingeckoId: 'ripple',
+    mic: '',
     exchangeLabel: 'Crypto Spot',
     name: 'XRP Ledger',
     category: 'crypto',
@@ -237,9 +241,29 @@ export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
     sparkline: [2.32, 2.35, 2.38, 2.41, 2.44, 2.46, 2.48],
   },
   {
+    id: 'ast-xpr',
+    symbol: 'XPR',
+    coingeckoId: 'proton',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'XPR Network (Proton)',
+    category: 'crypto',
+    issuer: 'XPR Network',
+    priceUsd: 0.0042,
+    change24hPct: 3.85,
+    marketCapUsd: 114000000,
+    volume24hUsd: 8900000,
+    athUsd: 0.1003,
+    circulatingSupply: 27140000000,
+    supplyUnit: 'XPR',
+    marketRegime: 'bull',
+    sparkline: [0.00385, 0.00394, 0.00402, 0.00398, 0.00411, 0.00416, 0.0042],
+  },
+  {
     id: 'ast-link',
     symbol: 'LINK',
-    mic: 'XCRY',
+    coingeckoId: 'chainlink',
+    mic: '',
     exchangeLabel: 'Crypto Spot',
     name: 'Chainlink',
     category: 'crypto',
@@ -257,7 +281,8 @@ export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
   {
     id: 'ast-ada',
     symbol: 'ADA',
-    mic: 'XCRY',
+    coingeckoId: 'cardano',
+    mic: '',
     exchangeLabel: 'Crypto Spot',
     name: 'Cardano',
     category: 'crypto',
@@ -271,6 +296,253 @@ export const ASSET_INSTRUMENT_CATALOG: AssetTickerItem[] = [
     supplyUnit: 'ADA',
     marketRegime: 'bull',
     sparkline: [0.89, 0.9, 0.91, 0.92, 0.91, 0.93, 0.94],
+  },
+  {
+    id: 'ast-bnb',
+    symbol: 'BNB',
+    coingeckoId: 'binancecoin',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'BNB Smart Chain',
+    category: 'crypto',
+    issuer: 'BNB Chain',
+    priceUsd: 688.4,
+    change24hPct: 1.64,
+    marketCapUsd: 99800000000,
+    volume24hUsd: 2180000000,
+    athUsd: 793.35,
+    circulatingSupply: 145000000,
+    supplyUnit: 'BNB',
+    marketRegime: 'bull',
+    sparkline: [671, 675, 679, 677, 682, 685, 688.4],
+  },
+  {
+    id: 'ast-doge',
+    symbol: 'DOGE',
+    coingeckoId: 'dogecoin',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Dogecoin',
+    category: 'crypto',
+    issuer: 'Dogecoin Network',
+    priceUsd: 0.342,
+    change24hPct: 2.75,
+    marketCapUsd: 50400000000,
+    volume24hUsd: 3150000000,
+    athUsd: 0.7316,
+    circulatingSupply: 147300000000,
+    supplyUnit: 'DOGE',
+    marketRegime: 'bull',
+    sparkline: [0.326, 0.329, 0.333, 0.331, 0.336, 0.339, 0.342],
+  },
+  {
+    id: 'ast-avax',
+    symbol: 'AVAX',
+    coingeckoId: 'avalanche-2',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Avalanche',
+    category: 'crypto',
+    issuer: 'Avalanche C-Chain',
+    priceUsd: 38.9,
+    change24hPct: 1.42,
+    marketCapUsd: 15900000000,
+    volume24hUsd: 690000000,
+    athUsd: 144.96,
+    circulatingSupply: 409000000,
+    supplyUnit: 'AVAX',
+    marketRegime: 'bull',
+    sparkline: [37.4, 37.9, 38.1, 38.0, 38.4, 38.7, 38.9],
+  },
+  {
+    id: 'ast-dot',
+    symbol: 'DOT',
+    coingeckoId: 'polkadot',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Polkadot',
+    category: 'crypto',
+    issuer: 'Polkadot Relay',
+    priceUsd: 7.42,
+    change24hPct: -0.84,
+    marketCapUsd: 11200000000,
+    volume24hUsd: 390000000,
+    athUsd: 54.98,
+    circulatingSupply: 1510000000,
+    supplyUnit: 'DOT',
+    marketRegime: 'bear',
+    sparkline: [7.62, 7.58, 7.55, 7.5, 7.48, 7.45, 7.42],
+  },
+  {
+    id: 'ast-sui',
+    symbol: 'SUI',
+    coingeckoId: 'sui',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Sui Network',
+    category: 'crypto',
+    issuer: 'Mysten / Sui',
+    priceUsd: 4.38,
+    change24hPct: 5.12,
+    marketCapUsd: 13100000000,
+    volume24hUsd: 1480000000,
+    athUsd: 5.35,
+    circulatingSupply: 3000000000,
+    supplyUnit: 'SUI',
+    marketRegime: 'bull',
+    sparkline: [4.04, 4.11, 4.18, 4.22, 4.29, 4.33, 4.38],
+  },
+  {
+    id: 'ast-xlm',
+    symbol: 'XLM',
+    coingeckoId: 'stellar',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Stellar Lumens',
+    category: 'crypto',
+    issuer: 'Stellar Network',
+    priceUsd: 0.426,
+    change24hPct: 2.34,
+    marketCapUsd: 12900000000,
+    volume24hUsd: 740000000,
+    athUsd: 0.8756,
+    circulatingSupply: 30280000000,
+    supplyUnit: 'XLM',
+    marketRegime: 'bull',
+    sparkline: [0.405, 0.411, 0.415, 0.414, 0.419, 0.422, 0.426],
+  },
+  {
+    id: 'ast-hbar',
+    symbol: 'HBAR',
+    coingeckoId: 'hedera-hashgraph',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Hedera',
+    category: 'crypto',
+    issuer: 'Hedera Hashgraph',
+    priceUsd: 0.298,
+    change24hPct: 3.18,
+    marketCapUsd: 11400000000,
+    volume24hUsd: 680000000,
+    athUsd: 0.5692,
+    circulatingSupply: 38260000000,
+    supplyUnit: 'HBAR',
+    marketRegime: 'bull',
+    sparkline: [0.281, 0.285, 0.288, 0.291, 0.293, 0.295, 0.298],
+  },
+  {
+    id: 'ast-ltc',
+    symbol: 'LTC',
+    coingeckoId: 'litecoin',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Litecoin',
+    category: 'crypto',
+    issuer: 'Litecoin Network',
+    priceUsd: 112.4,
+    change24hPct: 1.12,
+    marketCapUsd: 8480000000,
+    volume24hUsd: 810000000,
+    athUsd: 410.26,
+    circulatingSupply: 75400000,
+    supplyUnit: 'LTC',
+    marketRegime: 'bull',
+    sparkline: [109.2, 110.1, 110.4, 111.0, 111.5, 112.0, 112.4],
+  },
+  {
+    id: 'ast-ton',
+    symbol: 'TON',
+    coingeckoId: 'the-open-network',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Toncoin',
+    category: 'crypto',
+    issuer: 'The Open Network',
+    priceUsd: 5.54,
+    change24hPct: 0.96,
+    marketCapUsd: 13900000000,
+    volume24hUsd: 310000000,
+    athUsd: 8.25,
+    circulatingSupply: 2510000000,
+    supplyUnit: 'TON',
+    marketRegime: 'bull',
+    sparkline: [5.41, 5.44, 5.46, 5.48, 5.5, 5.52, 5.54],
+  },
+  {
+    id: 'ast-uni',
+    symbol: 'UNI',
+    coingeckoId: 'uniswap',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Uniswap',
+    category: 'crypto',
+    issuer: 'Uniswap Protocol',
+    priceUsd: 13.85,
+    change24hPct: 2.05,
+    marketCapUsd: 8310000000,
+    volume24hUsd: 420000000,
+    athUsd: 44.92,
+    circulatingSupply: 600000000,
+    supplyUnit: 'UNI',
+    marketRegime: 'bull',
+    sparkline: [13.2, 13.35, 13.48, 13.52, 13.64, 13.75, 13.85],
+  },
+  {
+    id: 'ast-aave',
+    symbol: 'AAVE',
+    coingeckoId: 'aave',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Aave',
+    category: 'crypto',
+    issuer: 'Aave Protocol',
+    priceUsd: 318.5,
+    change24hPct: 3.45,
+    marketCapUsd: 4780000000,
+    volume24hUsd: 590000000,
+    athUsd: 661.69,
+    circulatingSupply: 15010000,
+    supplyUnit: 'AAVE',
+    marketRegime: 'bull',
+    sparkline: [302, 306, 309, 311, 314, 316, 318.5],
+  },
+  {
+    id: 'ast-near',
+    symbol: 'NEAR',
+    coingeckoId: 'near',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'NEAR Protocol',
+    category: 'crypto',
+    issuer: 'NEAR Foundation',
+    priceUsd: 5.28,
+    change24hPct: 1.74,
+    marketCapUsd: 6220000000,
+    volume24hUsd: 460000000,
+    athUsd: 20.44,
+    circulatingSupply: 1178000000,
+    supplyUnit: 'NEAR',
+    marketRegime: 'bull',
+    sparkline: [5.08, 5.12, 5.15, 5.18, 5.21, 5.25, 5.28],
+  },
+  {
+    id: 'ast-arb',
+    symbol: 'ARB',
+    coingeckoId: 'arbitrum',
+    mic: '',
+    exchangeLabel: 'Crypto Spot',
+    name: 'Arbitrum',
+    category: 'crypto',
+    issuer: 'Arbitrum One',
+    priceUsd: 0.784,
+    change24hPct: 1.28,
+    marketCapUsd: 3290000000,
+    volume24hUsd: 380000000,
+    athUsd: 2.39,
+    circulatingSupply: 4200000000,
+    supplyUnit: 'ARB',
+    marketRegime: 'bull',
+    sparkline: [0.761, 0.765, 0.769, 0.772, 0.776, 0.78, 0.784],
   },
   // Bank-Issued & Regulated Stablecoins (MIC: XSTB)
   {
@@ -647,9 +919,16 @@ export const ASSET_TICKER_GROUPS: AssetTickerGroupPack[] = [
   {
     id: 'grp-crypto-majors',
     label: 'Crypto Majors',
-    mics: ['XCRY'],
-    description: 'BTC, ETH, SOL, XRP, LINK, ADA spot benchmarks.',
-    assetIds: ['ast-btc', 'ast-eth', 'ast-sol', 'ast-xrp', 'ast-link', 'ast-ada'],
+    mics: ['CRYPTO'],
+    description: 'BTC, ETH, SOL, XRP, XPR, LINK, ADA, BNB spot benchmarks.',
+    assetIds: ['ast-btc', 'ast-eth', 'ast-sol', 'ast-xrp', 'ast-xpr', 'ast-link', 'ast-ada', 'ast-bnb'],
+  },
+  {
+    id: 'grp-crypto-payments-l1',
+    label: 'Crypto Payments & Layer-1s',
+    mics: ['CRYPTO'],
+    description: 'XPR (XPR Network), XRP, XLM, HBAR, SUI, AVAX, DOT, NEAR.',
+    assetIds: ['ast-xpr', 'ast-xrp', 'ast-xlm', 'ast-hbar', 'ast-sui', 'ast-avax', 'ast-dot', 'ast-near'],
   },
   {
     id: 'grp-bank-stablecoins',
@@ -682,12 +961,13 @@ export const ASSET_TICKER_GROUPS: AssetTickerGroupPack[] = [
   {
     id: 'grp-global-tokenized',
     label: 'Institutional Tokenization Leaders',
-    mics: ['XNYS', 'XPAR', 'XSTB', 'XCRY'],
+    mics: ['XNYS', 'XPAR', 'XSTB', 'CRYPTO'],
     description: 'Cross-market basket of Kinexys (JPM), GS DAP, SG-FORGE (EURCV), USDC, BTC & ETH.',
     assetIds: ['ast-btc', 'ast-eth', 'ast-usdc', 'ast-eurcv', 'ast-jpm', 'ast-gs'],
   },
 ];
 
+// ISO 10383 Market Identifier Codes for Bank Equities & Regulated Stablecoins (Crypto tokens do not use Bank MICs)
 export const MIC_DIRECTORY: Array<{ mic: string; venue: string; region: string }> = [
   { mic: 'XNYS', venue: 'New York Stock Exchange', region: 'US' },
   { mic: 'XNAS', venue: 'NASDAQ Global Select', region: 'US' },
@@ -697,21 +977,81 @@ export const MIC_DIRECTORY: Array<{ mic: string; venue: string; region: string }
   { mic: 'XETR', venue: 'Deutsche Borse XETRA', region: 'DE' },
   { mic: 'XTKS', venue: 'Tokyo Stock Exchange', region: 'JP' },
   { mic: 'XSES', venue: 'Singapore Exchange (SGX)', region: 'SG' },
-  { mic: 'XCRY', venue: 'Global Crypto Spot Venues', region: '24/7' },
   { mic: 'XSTB', venue: 'Regulated Stablecoin Reserves', region: '24/7' },
 ];
+
+export function resolveCatalogCoinGeckoId(symbol: string): string {
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) return '';
+  const match = ASSET_INSTRUMENT_CATALOG.find(
+    (item) => item.symbol.toUpperCase() === sym && item.category !== 'bank-equity'
+  );
+  if (match?.coingeckoId) return match.coingeckoId;
+  const fallback: Record<string, string> = {
+    BTC: 'bitcoin',
+    ETH: 'ethereum',
+    SOL: 'solana',
+    XRP: 'ripple',
+    XPR: 'proton',
+    LINK: 'chainlink',
+    ADA: 'cardano',
+    BNB: 'binancecoin',
+    DOGE: 'dogecoin',
+    AVAX: 'avalanche-2',
+    DOT: 'polkadot',
+    SUI: 'sui',
+    XLM: 'stellar',
+    HBAR: 'hedera-hashgraph',
+    LTC: 'litecoin',
+    TON: 'the-open-network',
+    UNI: 'uniswap',
+    AAVE: 'aave',
+    NEAR: 'near',
+    ARB: 'arbitrum',
+    USDC: 'usd-coin',
+    PYUSD: 'paypal-usd',
+    EURC: 'euro-coin',
+    USDT: 'tether',
+  };
+  return fallback[sym] || '';
+}
 
 export function searchInstrumentCatalog(
   query: string,
   category: AssetTickerCategory | 'all' = 'all'
 ): AssetTickerItem[] {
   const q = String(query || '').trim().toLowerCase();
-  return ASSET_INSTRUMENT_CATALOG.filter((item) => {
-    if (category !== 'all' && item.category !== category) return false;
-    if (!q) return true;
-    const hay = `${item.symbol} ${item.mic || ''} ${item.exchangeLabel || ''} ${item.name} ${item.issuer || ''}`.toLowerCase();
-    return hay.includes(q);
-  });
+  const candidates = ASSET_INSTRUMENT_CATALOG.filter(
+    (item) => category === 'all' || item.category === category
+  );
+  if (!q) return candidates;
+
+  const scored: Array<{ item: AssetTickerItem; score: number }> = [];
+  for (const item of candidates) {
+    const sym = item.symbol.toLowerCase();
+    const mic = item.category === 'crypto' ? '' : (item.mic || '').toLowerCase();
+    const cg = (item.coingeckoId || '').toLowerCase();
+    const name = item.name.toLowerCase();
+    const issuer = (item.issuer || '').toLowerCase();
+    const exch = (item.exchangeLabel || '').toLowerCase();
+
+    let score = 0;
+    if (sym === q) score = 100;
+    else if (sym.startsWith(q)) score = 80;
+    else if (mic && mic === q) score = 75;
+    else if (cg && cg === q) score = 70;
+    else if (sym.includes(q)) score = 55;
+    else if (mic && mic.startsWith(q)) score = 50;
+    else if (name.includes(q) || issuer.includes(q) || exch.includes(q) || (cg && cg.includes(q))) {
+      score = 25;
+    }
+
+    if (score > 0) {
+      scored.push({ item, score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || a.item.symbol.localeCompare(b.item.symbol));
+  return scored.map((s) => s.item);
 }
 
 export interface AssetHistorySeries {
@@ -740,7 +1080,8 @@ export function getAssetHistorySeries(
   period: AssetHistoryPeriod = '1M'
 ): AssetHistorySeries {
   const validPeriod: AssetHistoryPeriod = VALID_PERIODS.has(period) ? period : '1M';
-  const endPrice = Math.max(0.0001, Number(asset.priceUsd) || 1);
+  const endPrice = Math.max(1e-8, Number(asset.priceUsd) || 1);
+  const priceDecimals = endPrice < 0.01 ? 6 : endPrice < 10 ? 4 : 2;
 
   const periodSpec: Record<
     AssetHistoryPeriod,
@@ -795,9 +1136,9 @@ export function getAssetHistorySeries(
 
   let values: number[];
   if (Array.isArray(custom) && custom.length >= 2) {
-    values = custom.map((n) => Math.max(0.0001, Number(n) || endPrice));
+    values = custom.map((n) => Math.max(1e-8, Number(n) || endPrice));
   } else {
-    const seed = hashSeed(`${asset.symbol}:${asset.mic || ''}:${validPeriod}`);
+    const seed = hashSeed(`${asset.symbol}:${asset.category}:${asset.coingeckoId || asset.mic || ''}:${validPeriod}`);
     const baseDaily = Number(asset.change24hPct) || 0;
     const isStable = asset.category === 'bank-stablecoin';
     const rawPct = isStable
@@ -808,7 +1149,7 @@ export function getAssetHistorySeries(
     values = [];
     for (let i = 0; i < count; i++) {
       if (i === count - 1) {
-        values.push(endPrice);
+        values.push(Number(endPrice.toFixed(priceDecimals)));
         continue;
       }
       const t = i / (count - 1);
@@ -816,8 +1157,8 @@ export function getAssetHistorySeries(
       const wave1 = Math.sin(t * Math.PI * (2 + (seed % 3)) + (seed % 7)) * spec.volatility * 0.45;
       const wave2 = Math.cos(t * Math.PI * 5 + (seed % 11)) * spec.volatility * 0.22;
       const envelope = Math.sin(t * Math.PI); // 0 at ends so start & end stay anchored
-      const val = Math.max(0.0001, linear * (1 + (wave1 + wave2) * envelope));
-      values.push(Number(val.toFixed(endPrice < 10 ? 4 : 2)));
+      const val = Math.max(1e-8, linear * (1 + (wave1 + wave2) * envelope));
+      values.push(Number(val.toFixed(priceDecimals)));
     }
   }
 
@@ -1041,12 +1382,32 @@ export function normalizeAssetTickerConfig(raw?: Partial<AssetTickerConfig>): As
           const cat: AssetTickerCategory = VALID_CATS.has(item?.category as AssetTickerCategory)
             ? (item.category as AssetTickerCategory)
             : 'crypto';
-          const fallbackMic = cat === 'crypto' ? 'XCRY' : cat === 'bank-stablecoin' ? 'XSTB' : 'XNYS';
+          const symbol = String(item?.symbol || 'AST').toUpperCase().slice(0, 14);
+          const rawMic = String(item?.mic || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+          // Crypto tokens are NOT Bank ISO 10383 MIC securities — strip legacy fake 'XCRY' MIC
+          const normalizedMic =
+            cat === 'crypto'
+              ? rawMic === 'XCRY'
+                ? ''
+                : rawMic
+              : rawMic || (cat === 'bank-stablecoin' ? 'XSTB' : 'XNYS');
+          const resolvedCg =
+            cat === 'bank-equity'
+              ? undefined
+              : typeof item?.coingeckoId === 'string' && item.coingeckoId.trim()
+                ? item.coingeckoId.trim().toLowerCase().slice(0, 64)
+                : resolveCatalogCoinGeckoId(symbol) || undefined;
           return {
             id: String(item?.id || `ast-${idx + 1}`),
-            symbol: String(item?.symbol || 'AST').toUpperCase().slice(0, 14),
-            mic: String(item?.mic || fallbackMic).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || fallbackMic,
-            exchangeLabel: typeof item?.exchangeLabel === 'string' ? item.exchangeLabel.slice(0, 36) : '',
+            symbol,
+            coingeckoId: resolvedCg,
+            mic: normalizedMic,
+            exchangeLabel:
+              typeof item?.exchangeLabel === 'string' && item.exchangeLabel.trim()
+                ? item.exchangeLabel.slice(0, 36)
+                : cat === 'crypto'
+                  ? 'Crypto Spot'
+                  : '',
             name: String(item?.name || 'Asset').slice(0, 64),
             category: cat,
             issuer: typeof item?.issuer === 'string' ? item.issuer.slice(0, 64) : '',
@@ -1056,7 +1417,7 @@ export function normalizeAssetTickerConfig(raw?: Partial<AssetTickerConfig>): As
             volume24hUsd: Math.max(0, Number(item?.volume24hUsd) || 0),
             athUsd: Math.max(0, Number(item?.athUsd) || 0),
             circulatingSupply: Math.max(0, Number(item?.circulatingSupply) || 0),
-            supplyUnit: String(item?.supplyUnit || item?.symbol || 'UNIT').slice(0, 12),
+            supplyUnit: String(item?.supplyUnit || symbol || 'UNIT').slice(0, 12),
             marketRegime:
               item?.marketRegime === 'bull' || item?.marketRegime === 'bear' || item?.marketRegime === 'neutral'
                 ? item.marketRegime
@@ -1125,8 +1486,10 @@ export function resolveDisplayedAssets(cfg: AssetTickerConfig): AssetTickerItem[
 export function formatAssetPriceUsd(price: number): string {
   if (!Number.isFinite(price)) return '$0.00';
   if (price >= 1000) return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  if (price >= 1) return `$${price.toFixed(price < 10 ? 4 : 2)}`;
-  return `$${price.toFixed(4)}`;
+  if (price >= 10) return `$${price.toFixed(2)}`;
+  if (price >= 0.01) return `$${price.toFixed(4)}`;
+  if (price > 0) return `$${price.toFixed(6)}`;
+  return '$0.00';
 }
 
 export function formatCompactUsd(amount: number): string {

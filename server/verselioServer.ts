@@ -24,6 +24,7 @@ import { FlatFileCmsStore } from './storage';
 import { WorkspaceManager } from './workspaces';
 import { SystemAuditLog } from './audit';
 import { getDemoAudioBuffer, type DemoAudioSpec } from './demoAudio';
+import { isValidLottieJsonObject, SAMPLE_LOTTIE_ORBIT_JSON } from '../src/utils/lottieRenderer';
 import type {
   AnimationProject,
   AuthorItem,
@@ -337,6 +338,13 @@ export async function startVerselioServer(
     res.send(DEMO_VIDEO_MP4);
   });
 
+  app.get('/api/media/demo-lottie', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(JSON.stringify(SAMPLE_LOTTIE_ORBIT_JSON));
+  });
+
   app.get('/api/media/file/:filename', (req, res) => {
     try {
       const filePath = store.resolveMediaFile(req.params.filename);
@@ -348,10 +356,15 @@ export async function startVerselioServer(
       const safeInlineMedia = new Set([
         '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg',
         '.mp4', '.webm', '.ogg', '.mp3', '.wav', '.m4a', '.flac',
+        '.json', '.lottie',
       ]);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-      if (!safeInlineMedia.has(ext)) {
+      if (ext === '.json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      } else if (ext === '.lottie') {
+        res.setHeader('Content-Type', 'application/octet-stream');
+      } else if (!safeInlineMedia.has(ext)) {
         const cleanDownload = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_');
         res.setHeader('Content-Disposition', `attachment; filename="${cleanDownload}"`);
       }
@@ -823,6 +836,40 @@ export async function startVerselioServer(
     };
   };
 
+  const hasActiveUnlockedSession = (): boolean => {
+    const state = store.getState();
+    const lockMs = Math.max(1, state.securitySettings.inactivityLockMinutes) * 60 * 1000;
+    const now = Date.now();
+    for (const [tok, sess] of sessions.entries()) {
+      if (now - sess.lastActivityAt > lockMs) {
+        sess.locked = true;
+      }
+      if (!sess.locked) {
+        return true;
+      }
+      // Clean up very stale locked sessions (> 24h)
+      if (now - sess.lastActivityAt > 24 * 60 * 60 * 1000) {
+        sessions.delete(tok);
+      }
+    }
+    return false;
+  };
+
+  const hasValidAdminSession = (req: Request): boolean => {
+    const token = getBearerToken(req);
+    if (!token) return false;
+    const session = sessions.get(token);
+    if (!session || session.locked) return false;
+    const state = store.getState();
+    const lockMs = Math.max(1, state.securitySettings.inactivityLockMinutes) * 60 * 1000;
+    if (Date.now() - session.lastActivityAt > lockMs) {
+      session.locked = true;
+      return false;
+    }
+    session.lastActivityAt = Date.now();
+    return true;
+  };
+
   // Multi-CMS Workspace Directory (list existing isolated CMS folders, switch active CMS, or create a new CMS folder)
   app.get('/api/workspaces', (_req, res) => {
     res.json(workspaceManager.listWorkspaces());
@@ -831,6 +878,10 @@ export async function startVerselioServer(
   app.post('/api/workspaces/select', (req, res) => {
     if (!publicLimiter.allow(`ws-select:${getClientIp(req)}`, 40, 60_000)) {
       res.status(429).json({ error: 'Too many workspace switches. Please wait a moment.' });
+      return;
+    }
+    if (hasActiveUnlockedSession() && !hasValidAdminSession(req)) {
+      res.status(401).json({ error: 'Authentication required to switch CMS workspace while an admin session is active.' });
       return;
     }
     const workspaceId = String(req.body?.workspaceId || '').trim();
@@ -865,6 +916,10 @@ export async function startVerselioServer(
   app.post('/api/workspaces', (req, res) => {
     if (!publicLimiter.allow(`ws-create:${getClientIp(req)}`, 20, 60_000)) {
       res.status(429).json({ error: 'Too many workspace creations. Please wait a moment.' });
+      return;
+    }
+    if (hasActiveUnlockedSession() && !hasValidAdminSession(req)) {
+      res.status(401).json({ error: 'Authentication required to create a new CMS workspace while an admin session is active.' });
       return;
     }
     const name = String(req.body?.name || '').trim();
@@ -1266,6 +1321,18 @@ export async function startVerselioServer(
     res.json(store.getState());
   });
 
+  app.post('/api/analytics/reset', requireAuth(), (_req, res) => {
+    const nextState = store.resetAnalytics();
+    auditLog.recordEvent({
+      category: 'system',
+      severity: 'info',
+      actor: 'admin',
+      action: 'analytics.reset',
+      detail: 'Reset Static Delivery Analytics counters to zero',
+    });
+    res.json({ ok: true, state: nextState });
+  });
+
   const makeRevisionId = () => `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const cloneBlocksSafe = <T,>(blocks: T): T => {
     try {
@@ -1274,22 +1341,38 @@ export async function startVerselioServer(
       return blocks;
     }
   };
-  const rebuildStaticSiteSafe = async (stateSnapshot: CmsStateBundle, reason: string) => {
-    try {
-      const built = await buildStaticSiteZip(stateSnapshot, store.dirs.publicBuild, store.vaultVersion);
-      return { ok: true as const, summary: built.summary };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[Verselio] Static site rebuild failed (${reason}):`, err);
-      auditLog.recordEvent({
-        category: 'system',
-        severity: 'error',
-        actor: 'exporter',
-        action: 'static_build.failed',
-        detail: `${reason}: ${msg}`,
-      });
-      return { ok: false as const, error: msg };
-    }
+  let staticBuildQueue: Promise<unknown> = Promise.resolve();
+  const rebuildStaticSiteSafe = (stateSnapshot: CmsStateBundle, reason: string) => {
+    const targetDir = store.dirs.publicBuild;
+    const targetVaultVersion = store.vaultVersion;
+    const run = async () => {
+      try {
+        const built = await buildStaticSiteZip(stateSnapshot, targetDir, targetVaultVersion);
+        return {
+          ok: true as const,
+          files: built.files,
+          zipBuffer: built.zipBuffer,
+          summary: built.summary,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[Verselio] Static site rebuild failed (${reason}):`, err);
+        auditLog.recordEvent({
+          category: 'system',
+          severity: 'error',
+          actor: 'exporter',
+          action: 'static_build.failed',
+          detail: `${reason}: ${msg}`,
+        });
+        return { ok: false as const, error: msg };
+      }
+    };
+    const next = staticBuildQueue.then(run, run);
+    staticBuildQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
   };
 
   // POSTS CRUD + Revisions + Alias tracking
@@ -1520,7 +1603,7 @@ export async function startVerselioServer(
       res.status(404).json({ error: 'Post not found' });
       return;
     }
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    void rebuildStaticSiteSafe(nextState, 'post.rate');
     const resolved = result as { ratingAvg: number; ratingCount: number; userVote: number };
     res.json({
       ok: true,
@@ -1561,7 +1644,7 @@ export async function startVerselioServer(
       res.status(404).json({ error: 'Post not found' });
       return;
     }
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    void rebuildStaticSiteSafe(nextState, 'post.like');
     const resolved = result as { likesCount: number; liked: boolean };
     res.json({
       ok: true,
@@ -1784,17 +1867,40 @@ export async function startVerselioServer(
       res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid file upload' });
       return;
     }
+    const lowerName = String(filename).toLowerCase();
+    let detectedKind = kind || 'image';
+    if (lowerName.endsWith('.lottie')) {
+      detectedKind = 'lottie';
+    } else if (lowerName.endsWith('.json')) {
+      try {
+        const raw = String(base64Data);
+        const stripped = raw.includes(',') ? raw.split(',')[1] : raw;
+        const parsed = JSON.parse(Buffer.from(stripped, 'base64').toString('utf8'));
+        if (isValidLottieJsonObject(parsed)) {
+          detectedKind = 'lottie';
+        }
+      } catch {
+        // leave requested kind
+      }
+    }
     const item: MediaItem = {
       id: `med-${Date.now()}`,
       title: String(title || filename),
       filename: String(filename),
       url: saved.url,
-      kind: kind || 'image',
-      mimeType: String(mimeType || 'application/octet-stream'),
+      kind: detectedKind,
+      mimeType: String(
+        mimeType ||
+          (detectedKind === 'lottie'
+            ? lowerName.endsWith('.lottie')
+              ? 'application/octet-stream'
+              : 'application/json'
+            : 'application/octet-stream')
+      ),
       sizeBytes: saved.sizeBytes,
       compressedBytes: Math.round(saved.sizeBytes * 0.72),
-      category: String(category || 'Uploads'),
-      tags: Array.isArray(tags) ? tags : [],
+      category: String(category || (detectedKind === 'lottie' ? 'Animations' : 'Uploads')),
+      tags: Array.isArray(tags) ? tags : detectedKind === 'lottie' ? ['lottie'] : [],
       alt: String(alt || title || filename),
       caption: String(caption || ''),
       uploadedAt: new Date().toISOString(),
@@ -1833,7 +1939,7 @@ export async function startVerselioServer(
         };
       });
     });
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    void rebuildStaticSiteSafe(nextState, 'media.bulk');
     res.json({ state: nextState });
   });
 
@@ -1852,7 +1958,7 @@ export async function startVerselioServer(
       res.status(404).json({ error: 'Media item not found' });
       return;
     }
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    void rebuildStaticSiteSafe(nextState, 'media.effects');
     res.json({ state: nextState });
   });
 
@@ -2033,7 +2139,7 @@ export async function startVerselioServer(
       s.pages.push(...parsed.importedPages);
     }, true);
 
-    void buildStaticSiteZip(nextState, store.dirs.publicBuild).catch(() => {});
+    void rebuildStaticSiteSafe(nextState, 'wordpress.import');
     res.json({
       importedPostsCount: parsed.importedPosts.length,
       importedPagesCount: parsed.importedPages.length,
@@ -2053,13 +2159,17 @@ export async function startVerselioServer(
 
   app.post('/api/export/build-static', requireAuth(), async (_req, res) => {
     const state = store.getState();
-    const { files, summary } = await buildStaticSiteZip(state, store.dirs.publicBuild, store.vaultVersion);
+    const built = await rebuildStaticSiteSafe(state, 'export.build-static');
+    if (!built.ok) {
+      res.status(500).json({ error: built.error || 'Static site build failed.' });
+      return;
+    }
     res.json({
-      builtFiles: Object.keys(files),
+      builtFiles: Object.keys(built.files),
       previewUrl: '/site-preview/index.html',
-      builtAt: summary.builtAt,
-      vaultVersion: summary.vaultVersion,
-      summary,
+      builtAt: built.summary.builtAt,
+      vaultVersion: built.summary.vaultVersion,
+      summary: built.summary,
     });
   });
 
@@ -2067,7 +2177,7 @@ export async function startVerselioServer(
     const state = store.getState();
     const rawOptions = (req.body ?? {}) as Partial<EpubExportOptions>;
     const slugBook = slugify(rawOptions.bookTitle || state.siteSettings.siteName || 'verselio-book');
-    const epub = await generateEpubBuffer(state, rawOptions);
+    const epub = await generateEpubBuffer(state, rawOptions, [store.dirs.media]);
     res.setHeader('Content-Type', 'application/epub+zip');
     res.setHeader('Content-Disposition', `attachment; filename="${slugBook}.epub"`);
     res.send(epub);
@@ -2089,14 +2199,18 @@ export async function startVerselioServer(
     const slugSite = slugify(state.siteSettings.siteName);
 
     if (format === 'zip') {
-      const { zipBuffer } = await buildStaticSiteZip(state, store.dirs.publicBuild, store.vaultVersion);
+      const built = await rebuildStaticSiteSafe(state, 'export.zip');
+      if (!built.ok) {
+        res.status(500).json({ error: built.error || 'Static site ZIP export failed.' });
+        return;
+      }
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-static-site.zip"`);
-      res.send(zipBuffer);
+      res.send(built.zipBuffer);
       return;
     }
     if (format === 'epub') {
-      const epub = await generateEpubBuffer(state);
+      const epub = await generateEpubBuffer(state, undefined, [store.dirs.media]);
       res.setHeader('Content-Type', 'application/epub+zip');
       res.setHeader('Content-Disposition', `attachment; filename="${slugSite}-archive.epub"`);
       res.send(epub);
@@ -2133,13 +2247,8 @@ export async function startVerselioServer(
     res.status(400).json({ error: 'Unsupported export format' });
   });
 
-  // Interactive Polls — One vote per unique IP (salted SHA-256 hash; zero raw IP leakage)
+  // Interactive Polls — One vote per unique IP (salted SHA-256 hash; ignores untrusted X-Forwarded-For spoofing)
   const getPollVoterIp = (req: Request): string => {
-    const xff = req.headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim()) {
-      const first = xff.split(',')[0].trim();
-      if (first) return first.replace(/^::ffff:/, '');
-    }
     return getClientIp(req).replace(/^::ffff:/, '');
   };
 
@@ -2215,8 +2324,9 @@ export async function startVerselioServer(
       res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
       res.setHeader(
         'Content-Security-Policy',
-        "default-src 'self' https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-src 'self' https:;"
+        "default-src 'self' https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-src 'self' https:;"
       );
+      const stateSnapshot = store.getState();
       const metaPath = path.join(store.dirs.publicBuild, '.verselio-build-meta.json');
       let metaVersion: number | null = null;
       if (fs.existsSync(metaPath)) {
@@ -2228,6 +2338,8 @@ export async function startVerselioServer(
         }
       }
       const vaultChangedSinceBuild = metaVersion !== store.vaultVersion;
+      const storeVisible = !stateSnapshot.siteSettings.storeHidden;
+      const searchVisible = stateSnapshot.siteSettings.searchEnabled !== false;
       const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
       const storePath = path.join(store.dirs.publicBuild, 'store.html');
       const indexPath = path.join(store.dirs.publicBuild, 'index.html');
@@ -2235,15 +2347,15 @@ export async function startVerselioServer(
       const needsBuild =
         vaultChangedSinceBuild ||
         !fs.existsSync(stylePath) ||
-        !fs.existsSync(storePath) ||
         !fs.existsSync(indexPath) ||
         !fs.existsSync(fxPath) ||
-        !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html')) ||
-        !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json')) ||
+        (storeVisible && !fs.existsSync(storePath)) ||
+        (storeVisible && !fs.existsSync(path.join(store.dirs.publicBuild, 'store-data.json'))) ||
+        (searchVisible && !fs.existsSync(path.join(store.dirs.publicBuild, 'search.html'))) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'feed.json')) ||
         !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'theme-init.js'));
       if (needsBuild) {
-        await rebuildStaticSiteSafe(store.getState(), 'site-preview.auto-sync');
+        await rebuildStaticSiteSafe(stateSnapshot, 'site-preview.auto-sync');
       }
       next();
     },

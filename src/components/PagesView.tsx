@@ -13,6 +13,7 @@ import {
   Trash2,
   FileWarning,
   Link2,
+  Layers,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, PageEntry } from '../types/cms';
@@ -158,29 +159,34 @@ export const PagesView: React.FC<PagesViewProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Pages &amp; Navigation Tree
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Drag to reorder pages, nest hierarchy, preserve URL aliases, and customize your static 404 page
-          </p>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200/80 dark:border-violet-800/70 flex items-center justify-center text-violet-600 dark:text-violet-400 shrink-0">
+            <Layers className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Pages &amp; Navigation Tree
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Drag to reorder pages, nest hierarchy, preserve URL aliases, and customize your static 404 page
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {page404 && (
             <button
               type="button"
               onClick={() => setEditing({ entry: page404, isNew: false })}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <FileWarning className="w-3.5 h-3.5" />
+              <FileWarning className="w-3.5 h-3.5 text-amber-500" />
               <span>Edit 404 Page</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setEditing({ entry: makeBlankPage(state), isNew: true })}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
           >
             <Plus className="w-4 h-4" />
             <span>New Page</span>

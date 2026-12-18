@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ExternalLink,
+  FolderOpen,
   Image as ImageIcon,
   Layers,
+  Link2,
   Plus,
   Sparkles,
   Trash2,
@@ -10,7 +13,7 @@ import {
 import type {
   AnnouncementBarConfig,
   BubbleAnimationConfig,
-  BubblePlanItem,
+  BubbleMascotMood,
   CardStackConfig,
   CardStackItem,
   CountdownBlockConfig,
@@ -26,6 +29,8 @@ import type {
   MediaItem,
   MetricCardConfig,
   MetricCardItem,
+  PageEntry,
+  PostEntry,
   SplitButtonConfig,
   SplitButtonOption,
 } from '../types/cms';
@@ -43,6 +48,11 @@ import {
   normalizeMetricCardConfig,
   normalizeSplitButtonConfig,
 } from '../utils/uiArcBlocks';
+import {
+  parseLottieArrayBuffer,
+  renderLottieDocFrame,
+  type LottieJsonDoc,
+} from '../utils/lottieRenderer';
 import { IconPicker, InlineIconSvg } from './IconPicker';
 import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
@@ -52,15 +62,57 @@ const labelCls = 'block text-[11px] font-medium text-slate-600 dark:text-slate-4
 const cardCls =
   'p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 space-y-3';
 
+const LinkSuggestionsDatalist: React.FC<{
+  id: string;
+  pages?: PageEntry[];
+  posts?: PostEntry[];
+}> = ({ id, pages = [], posts = [] }) => {
+  const options = useMemo(() => {
+    const out: Array<{ value: string; label: string }> = [
+      { value: '#section', label: 'Page anchor (#section)' },
+      { value: '#contact', label: 'Page anchor (#contact)' },
+      { value: '#pricing', label: 'Page anchor (#pricing)' },
+      { value: 'index.html', label: 'Home (index.html)' },
+      { value: 'store.html', label: 'Storefront (store.html)' },
+    ];
+    for (const p of pages) {
+      if (p.status === 'published' && !p.hidden && p.slug) {
+        const href = p.slug === 'index' ? 'index.html' : `${p.slug}.html`;
+        out.push({ value: href, label: `Page: ${p.title}` });
+      }
+    }
+    for (const post of posts.slice(0, 20)) {
+      if (post.status === 'published' && !post.hidden && post.slug) {
+        out.push({ value: `posts/${post.slug}.html`, label: `Post: ${post.title}` });
+      }
+    }
+    return out;
+  }, [pages, posts]);
+
+  return (
+    <datalist id={id}>
+      {options.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </datalist>
+  );
+};
+
 /* ============================================================================
  * 1. Split Button Block Editor
  * ==========================================================================*/
 export const SplitButtonBlockEditor: React.FC<{
   value?: Partial<SplitButtonConfig>;
+  pages?: PageEntry[];
+  posts?: PostEntry[];
   onChange: (next: SplitButtonConfig) => void;
-}> = ({ value, onChange }) => {
+}> = ({ value, pages, posts, onChange }) => {
   const cfg = normalizeSplitButtonConfig(value);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewActive, setPreviewActive] = useState<{ label: string; url: string } | null>(null);
+  const listId = useId();
 
   const patch = (p: Partial<SplitButtonConfig>) => onChange({ ...cfg, ...p });
   const updateOption = (id: string, p: Partial<SplitButtonOption>) =>
@@ -71,8 +123,8 @@ export const SplitButtonBlockEditor: React.FC<{
         ...cfg.options,
         {
           id: `sbo-${Date.now()}`,
-          label: 'New Action',
-          description: 'Secondary destination',
+          label: 'New Linked Choice',
+          description: 'Navigates to URL or #anchor',
           url: '#action',
           openInNewTab: false,
           icon: 'arrow-right',
@@ -91,19 +143,23 @@ export const SplitButtonBlockEditor: React.FC<{
           ? 'rounded-md'
           : 'rounded-lg';
 
+  const activeLabel = previewActive?.label || cfg.primaryLabel;
+  const activeUrl = previewActive?.url || cfg.primaryUrl;
+
   return (
     <div className={cardCls} data-testid="editor-split-button">
+      <LinkSuggestionsDatalist id={listId} pages={pages} posts={posts} />
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-          Split Button (Primary Action + Dropdown Menu)
+          Split Button (Primary Action + Linked Choices)
         </span>
         <button
           type="button"
           onClick={addOption}
           className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
         >
-          <Plus className="w-3 h-3" /> Add Option
+          <Plus className="w-3 h-3" /> Add Choice
         </button>
       </div>
 
@@ -117,10 +173,12 @@ export const SplitButtonBlockEditor: React.FC<{
           />
         </label>
         <label className={labelCls}>
-          Primary URL
+          Primary Link / #Anchor
           <input
+            list={listId}
             value={cfg.primaryUrl}
             onChange={(e) => patch({ primaryUrl: e.target.value })}
+            placeholder="https://... or #section"
             className={`${inputCls} mt-1 font-mono`}
           />
         </label>
@@ -132,6 +190,22 @@ export const SplitButtonBlockEditor: React.FC<{
             onChange={(primaryIcon) => patch({ primaryIcon })}
           />
         </div>
+        <label className={labelCls}>
+          Choice Click Behavior
+          <select
+            value={cfg.selectionMode || 'navigate'}
+            onChange={(e) =>
+              patch({ selectionMode: e.target.value as SplitButtonConfig['selectionMode'] })
+            }
+            className={`${inputCls} mt-1`}
+          >
+            <option value="navigate">Open choice link directly</option>
+            <option value="select-primary">Set choice as primary button link</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
         <label className={labelCls}>
           Variant
           <select
@@ -145,9 +219,6 @@ export const SplitButtonBlockEditor: React.FC<{
             <option value="glass">Glass</option>
           </select>
         </label>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
         <label className={labelCls}>
           Size
           <select
@@ -186,22 +257,21 @@ export const SplitButtonBlockEditor: React.FC<{
           </select>
         </label>
         <label className={labelCls}>
-          Button Color
-          <input
-            type="color"
-            value={cfg.bgColor}
-            onChange={(e) => patch({ bgColor: e.target.value })}
-            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
-          />
-        </label>
-        <label className={labelCls}>
-          Text Color
-          <input
-            type="color"
-            value={cfg.textColor}
-            onChange={(e) => patch({ textColor: e.target.value })}
-            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
-          />
+          Colors (Bg / Text)
+          <div className="mt-1 flex items-center gap-1.5">
+            <input
+              type="color"
+              value={cfg.bgColor}
+              onChange={(e) => patch({ bgColor: e.target.value })}
+              className="w-1/2 h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+            />
+            <input
+              type="color"
+              value={cfg.textColor}
+              onChange={(e) => patch({ textColor: e.target.value })}
+              className="w-1/2 h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+            />
+          </div>
         </label>
         <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 pt-5 cursor-pointer">
           <input
@@ -209,18 +279,21 @@ export const SplitButtonBlockEditor: React.FC<{
             checked={cfg.primaryOpenInNewTab}
             onChange={(e) => patch({ primaryOpenInNewTab: e.target.checked })}
           />
-          New tab
+          Primary new tab
         </label>
       </div>
 
-      {/* Dropdown Options */}
+      {/* Linked Dropdown Choices */}
       <div className="space-y-2">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <Link2 className="w-3 h-3" /> Dropdown Choices &amp; Destination Links ({cfg.options.length})
+        </div>
         {cfg.options.map((opt) => (
           <div
             key={opt.id}
-            className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+            className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
           >
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-2">
               <IconPicker
                 compact
                 value={opt.icon || 'arrow-right'}
@@ -230,25 +303,34 @@ export const SplitButtonBlockEditor: React.FC<{
             <input
               value={opt.label}
               onChange={(e) => updateOption(opt.id, { label: e.target.value })}
-              placeholder="Label"
+              placeholder="Choice label"
               className={`${inputCls} sm:col-span-3`}
             />
             <input
               value={opt.description || ''}
               onChange={(e) => updateOption(opt.id, { description: e.target.value })}
-              placeholder="Short description"
-              className={`${inputCls} sm:col-span-3`}
+              placeholder="Short subtitle"
+              className={`${inputCls} sm:col-span-2`}
             />
             <input
+              list={listId}
               value={opt.url}
               onChange={(e) => updateOption(opt.id, { url: e.target.value })}
-              placeholder="https://..."
-              className={`${inputCls} sm:col-span-2 font-mono`}
+              placeholder="https://... or #anchor"
+              className={`${inputCls} sm:col-span-3 font-mono`}
             />
+            <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 sm:col-span-1 cursor-pointer whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={Boolean(opt.openInNewTab)}
+                onChange={(e) => updateOption(opt.id, { openInNewTab: e.target.checked })}
+              />
+              Tab
+            </label>
             <button
               type="button"
               onClick={() => removeOption(opt.id)}
-              aria-label="Remove option"
+              aria-label="Remove choice"
               className="p-1.5 rounded text-slate-400 hover:text-red-600 sm:col-span-1 justify-self-end cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -259,12 +341,12 @@ export const SplitButtonBlockEditor: React.FC<{
 
       {/* Interactive Live Preview */}
       <div
-        className={`p-4 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex ${
+        className={`p-4 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col gap-2 ${
           cfg.align === 'center'
-            ? 'justify-center'
+            ? 'items-center'
             : cfg.align === 'right'
-              ? 'justify-end'
-              : 'justify-start'
+              ? 'items-end'
+              : 'items-start'
         }`}
       >
         <div className="relative inline-flex">
@@ -278,10 +360,16 @@ export const SplitButtonBlockEditor: React.FC<{
                   : { background: cfg.bgColor, color: cfg.textColor }
             }
           >
-            <span className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold">
+            <a
+              href={activeUrl || '#'}
+              onClick={(e) => e.preventDefault()}
+              title={`Destination: ${activeUrl || '#'}`}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold no-underline"
+              style={{ color: 'inherit' }}
+            >
               <InlineIconSvg iconId={cfg.primaryIcon} size={14} />
-              {cfg.primaryLabel}
-            </span>
+              {activeLabel}
+            </a>
             <button
               type="button"
               onClick={() => setPreviewOpen((v) => !v)}
@@ -292,23 +380,37 @@ export const SplitButtonBlockEditor: React.FC<{
             </button>
           </div>
           {previewOpen && (
-            <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 z-20 space-y-0.5">
+            <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 z-20 space-y-0.5">
               {cfg.options.map((o) => (
-                <div
+                <button
                   key={o.id}
-                  className="flex items-start gap-2 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs"
+                  type="button"
+                  onClick={() => {
+                    if (cfg.selectionMode === 'select-primary') {
+                      setPreviewActive({ label: o.label, url: o.url });
+                    }
+                    setPreviewOpen(false);
+                  }}
+                  className="w-full text-left flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs cursor-pointer"
                 >
-                  <InlineIconSvg iconId={o.icon || 'arrow-right'} size={14} color={cfg.bgColor} />
-                  <div>
-                    <div className="font-semibold text-slate-900 dark:text-slate-100">{o.label}</div>
-                    {o.description && (
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{o.description}</div>
-                    )}
+                  <div className="flex items-start gap-2 min-w-0">
+                    <InlineIconSvg iconId={o.icon || 'arrow-right'} size={14} color={cfg.bgColor} />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">{o.label}</div>
+                      {o.description && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{o.description}</div>
+                      )}
+                      <div className="text-[10px] font-mono text-blue-600 dark:text-blue-400 truncate">{o.url}</div>
+                    </div>
                   </div>
-                </div>
+                  <ExternalLink className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                </button>
               ))}
             </div>
           )}
+        </div>
+        <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+          Active link: <span className="text-blue-600 dark:text-blue-400">{activeUrl || '#'}</span>
         </div>
       </div>
     </div>
@@ -519,10 +621,13 @@ export const FloatingButtonsBlockEditor: React.FC<{
 export const ExpandableCardBlockEditor: React.FC<{
   value?: Partial<ExpandableCardConfig>;
   media: MediaItem[];
+  pages?: PageEntry[];
+  posts?: PostEntry[];
   onChange: (next: ExpandableCardConfig) => void;
-}> = ({ value, media, onChange }) => {
+}> = ({ value, media, pages, posts, onChange }) => {
   const cfg = normalizeExpandableCardConfig(value);
   const [pickerItemId, setPickerItemId] = useState<string | null>(null);
+  const listId = useId();
 
   const patch = (p: Partial<ExpandableCardConfig>) => onChange({ ...cfg, ...p });
   const updateItem = (id: string, p: Partial<ExpandableCardItem>) =>
@@ -542,12 +647,14 @@ export const ExpandableCardBlockEditor: React.FC<{
           expandedContent: 'Rich details revealed smoothly when the reader expands this card.',
           ctaLabel: 'Learn more',
           ctaUrl: '#details',
+          ctaOpenInNewTab: false,
         },
       ],
     });
 
   return (
     <div className={cardCls} data-testid="editor-expandable-card">
+      <LinkSuggestionsDatalist id={listId} pages={pages} posts={posts} />
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
           <Layers className="w-3.5 h-3.5 text-blue-600" />
@@ -710,22 +817,31 @@ export const ExpandableCardBlockEditor: React.FC<{
               className={inputCls}
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
               <input
                 value={item.ctaLabel || ''}
                 onChange={(e) => updateItem(item.id, { ctaLabel: e.target.value })}
-                placeholder="CTA label"
-                className={inputCls}
+                placeholder="CTA label (e.g. Open guide)"
+                className={`${inputCls} sm:col-span-3`}
               />
               <input
+                list={listId}
                 value={item.ctaUrl || ''}
                 onChange={(e) => updateItem(item.id, { ctaUrl: e.target.value })}
-                placeholder="CTA URL"
-                className={`${inputCls} font-mono`}
+                placeholder="Card & CTA Link or #anchor"
+                className={`${inputCls} font-mono sm:col-span-4`}
               />
+              <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 sm:col-span-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(item.ctaOpenInNewTab)}
+                  onChange={(e) => updateItem(item.id, { ctaOpenInNewTab: e.target.checked })}
+                />
+                New tab
+              </label>
               {item.imageUrl ? (
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 truncate">
-                  <img src={item.imageUrl} alt="" className="w-7 h-7 rounded object-cover shrink-0" />
+                <div className="flex items-center gap-2 text-[11px] text-slate-500 truncate sm:col-span-3">
+                  <img src={item.imageUrl} alt="" referrerPolicy="no-referrer" className="w-7 h-7 rounded object-cover shrink-0" />
                   <span className="truncate">{item.imageUrl}</span>
                   <button
                     type="button"
@@ -736,7 +852,7 @@ export const ExpandableCardBlockEditor: React.FC<{
                   </button>
                 </div>
               ) : (
-                <span className="text-[11px] text-slate-400 self-center">No cover image</span>
+                <span className="text-[11px] text-slate-400 self-center sm:col-span-3">No cover image</span>
               )}
             </div>
           </div>
@@ -761,7 +877,7 @@ export const ExpandableCardBlockEditor: React.FC<{
 };
 
 /* ============================================================================
- * 4. Floating Bubble Animation Block Editor (pamelys.com/tarifs style)
+ * 4. Floating Little Bubble Animation Block Editor (pamelys.com/tarifs bubble only)
  * ==========================================================================*/
 export const BubbleAnimationBlockEditor: React.FC<{
   value?: Partial<BubbleAnimationConfig>;
@@ -769,75 +885,51 @@ export const BubbleAnimationBlockEditor: React.FC<{
 }> = ({ value, onChange }) => {
   const cfg = normalizeBubbleAnimationConfig(value);
   const patch = (p: Partial<BubbleAnimationConfig>) => onChange({ ...cfg, ...p });
+  const gradId = useId().replace(/[^a-zA-Z0-9]/g, '');
 
-  const updatePlan = (id: string, p: Partial<BubblePlanItem>) =>
-    patch({ plans: cfg.plans.map((pl) => (pl.id === id ? { ...pl, ...p } : pl)) });
-  const addPlan = () =>
-    patch({
-      plans: [
-        ...cfg.plans,
-        {
-          id: `bp-${Date.now()}`,
-          name: 'Scale Plan',
-          price: '€49',
-          cadence: '/month',
-          description: 'Designed for high-volume teams',
-          features: ['Unlimited pages', 'Custom domain', 'Priority support'],
-          ctaLabel: 'Choose plan',
-          ctaUrl: '#signup',
-          highlighted: false,
-          icon: 'sparkles',
-        },
-      ],
-    });
+  const sphere = cfg.sphereColor || '#38bdf8';
+  const accent = cfg.accentColor || '#6366f1';
+  const eyeColor = cfg.eyeColor || '#0f172a';
+  const size = Math.max(56, Math.min(220, cfg.bubbleSizePx || 116));
+  const previewSize = Math.min(130, Math.max(64, size));
 
   return (
     <div className={cardCls} data-testid="editor-bubble-animation">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-          Floating Bubble Animation Section
+          <Sparkles className="w-3.5 h-3.5 text-sky-500" />
+          Floating Little Bubble Animation
         </span>
-        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={cfg.showPricingCards}
-            onChange={(e) => patch({ showPricingCards: e.target.checked })}
-          />
-          Show Pricing Cards
-        </label>
+        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+          Standalone animated bubble · No plans/cards
+        </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <label className={labelCls}>
-          Heading
-          <input
-            value={cfg.heading}
-            onChange={(e) => patch({ heading: e.target.value })}
-            className={`${inputCls} mt-1`}
-          />
-        </label>
-        <label className={labelCls}>
-          Subtitle
-          <input
-            value={cfg.subtitle}
-            onChange={(e) => patch({ subtitle: e.target.value })}
-            className={`${inputCls} mt-1`}
-          />
-        </label>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
-        <label className={labelCls}>
-          Bubbles ({cfg.bubbleCount})
+          Bubble Size ({size}px)
           <input
             type="range"
-            min={6}
-            max={36}
-            value={cfg.bubbleCount}
-            onChange={(e) => patch({ bubbleCount: Number(e.target.value) })}
+            min={56}
+            max={220}
+            value={size}
+            onChange={(e) => patch({ bubbleSizePx: Number(e.target.value) })}
             className="w-full mt-2 accent-blue-600"
           />
+        </label>
+        <label className={labelCls}>
+          Animation Mood
+          <select
+            value={cfg.mood || 'idle'}
+            onChange={(e) => patch({ mood: e.target.value as BubbleMascotMood })}
+            className={`${inputCls} mt-1`}
+          >
+            <option value="idle">Idle Gentle Float</option>
+            <option value="wave">Wave &amp; Sway</option>
+            <option value="happy">Happy Bounce</option>
+            <option value="thinking">Thinking Tilt</option>
+            <option value="talking">Talking Pulse</option>
+          </select>
         </label>
         <label className={labelCls}>
           Speed ({cfg.speed.toFixed(1)}x)
@@ -852,199 +944,380 @@ export const BubbleAnimationBlockEditor: React.FC<{
           />
         </label>
         <label className={labelCls}>
-          Max Size ({cfg.maxSizePx}px)
-          <input
-            type="range"
-            min={30}
-            max={110}
-            value={cfg.maxSizePx}
-            onChange={(e) => patch({ maxSizePx: Number(e.target.value) })}
-            className="w-full mt-2 accent-blue-600"
-          />
+          Alignment
+          <select
+            value={cfg.align || 'center'}
+            onChange={(e) => patch({ align: e.target.value as BubbleAnimationConfig['align'] })}
+            className={`${inputCls} mt-1`}
+          >
+            <option value="left">Left</option>
+            <option value="center">Center</option>
+            <option value="right">Right</option>
+          </select>
         </label>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <label className={labelCls}>
-          Opacity ({Math.round(cfg.opacity * 100)}%)
-          <input
-            type="range"
-            min={0.15}
-            max={0.9}
-            step={0.05}
-            value={cfg.opacity}
-            onChange={(e) => patch({ opacity: Number(e.target.value) })}
-            className="w-full mt-2 accent-blue-600"
-          />
-        </label>
-        <label className={labelCls}>
-          Background
+          Bubble Sphere Color
           <input
             type="color"
-            value={cfg.bgColor}
+            value={sphere}
+            onChange={(e) => patch({ sphereColor: e.target.value })}
+            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+          />
+        </label>
+        <label className={labelCls}>
+          Rim / Crest Accent
+          <input
+            type="color"
+            value={accent}
+            onChange={(e) => patch({ accentColor: e.target.value })}
+            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+          />
+        </label>
+        <label className={labelCls}>
+          Eye Color
+          <input
+            type="color"
+            value={eyeColor}
+            onChange={(e) => patch({ eyeColor: e.target.value })}
+            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+          />
+        </label>
+        <label className={labelCls}>
+          Container Background
+          <input
+            type="color"
+            disabled={cfg.bgTransparent !== false}
+            value={cfg.bgColor || '#f8fafc'}
             onChange={(e) => patch({ bgColor: e.target.value })}
-            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
-          />
-        </label>
-        <label className={labelCls}>
-          Text Color
-          <input
-            type="color"
-            value={cfg.textColor}
-            onChange={(e) => patch({ textColor: e.target.value })}
-            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+            className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-40"
           />
         </label>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 dark:text-slate-300">
-        <span>Bubble Palette:</span>
-        {cfg.bubbleColors.map((col, idx) => (
-          <input
-            key={idx}
-            type="color"
-            value={col}
-            onChange={(e) => {
-              const next = [...cfg.bubbleColors];
-              next[idx] = e.target.value;
-              patch({ bubbleColors: next });
-            }}
-            className="w-7 h-7 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
-          />
-        ))}
-        <label className="inline-flex items-center gap-1.5 ml-auto cursor-pointer">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
-            checked={cfg.interactiveRepel}
-            onChange={(e) => patch({ interactiveRepel: e.target.checked })}
+            checked={cfg.pointerFollow !== false}
+            onChange={(e) => patch({ pointerFollow: e.target.checked })}
           />
-          Pointer repel interaction
+          Pointer-tracking eyes
+        </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cfg.showEyes !== false}
+            onChange={(e) => patch({ showEyes: e.target.checked })}
+          />
+          Show eyes
+        </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cfg.showCrest !== false}
+            onChange={(e) => patch({ showCrest: e.target.checked })}
+          />
+          Show top crest
+        </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cfg.showShadow !== false}
+            onChange={(e) => patch({ showShadow: e.target.checked })}
+          />
+          Floating shadow
+        </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cfg.bgTransparent !== false}
+            onChange={(e) => patch({ bgTransparent: e.target.checked })}
+          />
+          Transparent background
+        </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(cfg.showSpeechBubble)}
+            onChange={(e) => patch({ showSpeechBubble: e.target.checked })}
+          />
+          Optional caption bubble
         </label>
       </div>
 
-      {cfg.showPricingCards && (
-        <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Pricing Cards ({cfg.plans.length})
-            </span>
-            <button
-              type="button"
-              onClick={addPlan}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded bg-slate-900 dark:bg-blue-600 text-white cursor-pointer"
+      {cfg.showSpeechBubble && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <label className={`${labelCls} sm:col-span-2`}>
+            Short Caption Text
+            <input
+              value={cfg.speechText || ''}
+              onChange={(e) => patch({ speechText: e.target.value })}
+              placeholder="Hello!"
+              className={`${inputCls} mt-1`}
+            />
+          </label>
+          <label className={labelCls}>
+            Caption Side
+            <select
+              value={cfg.speechSide || 'right'}
+              onChange={(e) =>
+                patch({ speechSide: e.target.value as BubbleAnimationConfig['speechSide'] })
+              }
+              className={`${inputCls} mt-1`}
             >
-              <Plus className="w-3 h-3" /> Add Plan
-            </button>
-          </div>
-          {cfg.plans.map((pl) => (
-            <div
-              key={pl.id}
-              className="p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
-            >
-              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
-                <input
-                  value={pl.name}
-                  onChange={(e) => updatePlan(pl.id, { name: e.target.value })}
-                  placeholder="Plan name"
-                  className={inputCls}
-                />
-                <input
-                  value={pl.price}
-                  onChange={(e) => updatePlan(pl.id, { price: e.target.value })}
-                  placeholder="€29"
-                  className={`${inputCls} font-mono`}
-                />
-                <input
-                  value={pl.cadence}
-                  onChange={(e) => updatePlan(pl.id, { cadence: e.target.value })}
-                  placeholder="/mo"
-                  className={inputCls}
-                />
-                <input
-                  value={pl.ctaLabel}
-                  onChange={(e) => updatePlan(pl.id, { ctaLabel: e.target.value })}
-                  placeholder="CTA Label"
-                  className={inputCls}
-                />
-                <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(pl.highlighted)}
-                    onChange={(e) => updatePlan(pl.id, { highlighted: e.target.checked })}
-                  />
-                  Featured
-                </label>
-                <button
-                  type="button"
-                  onClick={() => patch({ plans: cfg.plans.filter((x) => x.id !== pl.id) })}
-                  className="p-1 text-slate-400 hover:text-red-600 justify-self-end cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <input
-                value={pl.features.join(', ')}
-                onChange={(e) =>
-                  updatePlan(pl.id, {
-                    features: e.target.value
-                      .split(',')
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  })
-                }
-                placeholder="Comma-separated features"
-                className={inputCls}
-              />
-            </div>
-          ))}
+              <option value="right">Right</option>
+              <option value="left">Left</option>
+              <option value="top">Top</option>
+            </select>
+          </label>
         </div>
       )}
 
-      {/* Live Preview Banner */}
+      {/* Live Standalone Bubble Preview */}
       <div
-        className="relative overflow-hidden rounded-xl p-5 text-center border border-slate-200 dark:border-slate-800"
-        style={{ background: cfg.bgColor, color: cfg.textColor }}
+        className={`rounded-xl p-5 border border-slate-200 dark:border-slate-800 flex items-center gap-3 ${
+          cfg.align === 'left'
+            ? 'justify-start'
+            : cfg.align === 'right'
+              ? 'justify-end'
+              : 'justify-center'
+        }`}
+        style={{
+          background:
+            cfg.bgTransparent !== false
+              ? 'repeating-conic-gradient(rgba(148,163,184,0.12) 0% 25%, transparent 0% 50%) 50% / 16px 16px'
+              : cfg.bgColor,
+        }}
       >
-        <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          {Array.from({ length: Math.min(8, cfg.bubbleCount) }).map((_, i) => (
-            <span
-              key={i}
-              className="absolute rounded-full"
-              style={{
-                width: `${24 + (i % 4) * 14}px`,
-                height: `${24 + (i % 4) * 14}px`,
-                left: `${10 + i * 11}%`,
-                top: `${15 + ((i * 29) % 60)}%`,
-                background: cfg.bubbleColors[i % cfg.bubbleColors.length],
-                opacity: cfg.opacity,
-              }}
+        <div className="flex flex-col items-center">
+          <svg
+            viewBox="0 0 140 140"
+            width={previewSize}
+            height={previewSize}
+            aria-label="Floating little bubble preview"
+            className="animate-bounce"
+            style={{ animationDuration: `${(3.6 / Math.max(0.3, cfg.speed)).toFixed(2)}s` }}
+          >
+            <defs>
+              <radialGradient id={`prevSph_${gradId}`} cx="34%" cy="28%" r="68%">
+                <stop offset="0%" stopColor="#ffffff" stopOpacity="0.92" />
+                <stop offset="28%" stopColor={sphere} stopOpacity="0.96" />
+                <stop offset="82%" stopColor={accent} stopOpacity="0.98" />
+                <stop offset="100%" stopColor={accent} stopOpacity="1" />
+              </radialGradient>
+            </defs>
+            {cfg.showCrest !== false && (
+              <path
+                d="M66 25 C61 11, 76 7, 81 18 C84 24, 77 28, 72 28 Z"
+                fill={accent}
+              />
+            )}
+            <circle cx="70" cy="72" r="46" fill={`url(#prevSph_${gradId})`} />
+            <ellipse
+              cx="53"
+              cy="49"
+              rx="17"
+              ry="10"
+              transform="rotate(-24 53 49)"
+              fill="#ffffff"
+              opacity="0.56"
             />
-          ))}
+            <circle cx="42" cy="60" r="4" fill="#ffffff" opacity="0.45" />
+            {cfg.showEyes !== false && (
+              <>
+                <ellipse cx="56" cy="73" rx="6.5" ry="7.8" fill="#ffffff" />
+                <ellipse cx="84" cy="73" rx="6.5" ry="7.8" fill="#ffffff" />
+                <circle cx="57" cy="73" r="3.8" fill={eyeColor} />
+                <circle cx="85" cy="73" r="3.8" fill={eyeColor} />
+                <circle cx="58.5" cy="71.2" r="1.4" fill="#ffffff" />
+                <circle cx="86.5" cy="71.2" r="1.4" fill="#ffffff" />
+              </>
+            )}
+          </svg>
+          {cfg.showShadow !== false && (
+            <div
+              className="rounded-full bg-slate-900/20 dark:bg-black/45 blur-[2px]"
+              style={{ width: `${Math.round(previewSize * 0.56)}px`, height: '10px', marginTop: '-4px' }}
+            />
+          )}
         </div>
-        <div className="relative z-10">
-          <div className="text-sm font-bold">{cfg.heading}</div>
-          <div className="text-xs opacity-80 mt-0.5">{cfg.subtitle}</div>
-        </div>
+        {cfg.showSpeechBubble && cfg.speechText && (
+          <div className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 shadow-sm max-w-[200px]">
+            {cfg.speechText}
+          </div>
+        )}
       </div>
     </div>
   );
 };
 
 /* ============================================================================
- * 5. Lottie / dotLottie Block Editor
+ * 5. Lottie / dotLottie Block Editor (Media Library + Live Canvas Preview)
  * ==========================================================================*/
+const LottieLiveCanvasPreview: React.FC<{
+  cfg: LottieBlockConfig;
+}> = ({ cfg }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'fallback'>('loading');
+
+  useEffect(() => {
+    let cancelled = false;
+    let rafId = 0;
+    let doc: LottieJsonDoc | null = null;
+
+    const startLoop = (loadedDoc: LottieJsonDoc | null) => {
+      if (cancelled) return;
+      doc = loadedDoc;
+      setStatus(doc ? 'ready' : 'fallback');
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      let startTs = performance.now();
+
+      const drawFallback = (sec: number) => {
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+        const cx = w / 2;
+        const cy = h / 2;
+        const r = Math.min(w, h) * 0.3;
+        ctx.strokeStyle = `${cfg.accentColor}40`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 4; i++) {
+          const a = sec * 1.8 * cfg.speed + (i * Math.PI) / 2;
+          ctx.fillStyle = i % 2 === 0 ? cfg.accentColor : '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+
+      const step = (now: number) => {
+        if (cancelled) return;
+        const elapsedSec = (now - startTs) / 1000;
+        if (doc) {
+          const fr = Number(doc.fr) || 30;
+          const ip = Number(doc.ip) || 0;
+          const op = Number(doc.op) || 60;
+          const span = Math.max(1, op - ip);
+          const raw = elapsedSec * fr * Math.max(0.2, cfg.speed);
+          const frame = cfg.boomerang
+            ? (() => {
+                const cycle = raw % (span * 2);
+                return ip + (cycle <= span ? cycle : span * 2 - cycle);
+              })()
+            : ip + (cfg.loop ? raw % span : Math.min(span, raw));
+          renderLottieDocFrame(ctx, doc, frame, cfg.accentColor);
+        } else {
+          drawFallback(elapsedSec);
+        }
+        rafId = requestAnimationFrame(step);
+      };
+      rafId = requestAnimationFrame(step);
+    };
+
+    (async () => {
+      try {
+        if (cfg.sourceMode === 'json' && cfg.lottieJson?.trim()) {
+          const parsed = JSON.parse(cfg.lottieJson);
+          if (parsed && Array.isArray(parsed.layers)) {
+            startLoop(parsed as LottieJsonDoc);
+            return;
+          }
+        } else if ((cfg.sourceMode === 'media' || cfg.sourceMode === 'url') && cfg.srcUrl?.trim()) {
+          const res = await fetch(cfg.srcUrl);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            const parsed = await parseLottieArrayBuffer(buf);
+            if (parsed) {
+              startLoop(parsed);
+              return;
+            }
+          }
+        }
+      } catch {
+        // fall through to animated preset fallback
+      }
+      startLoop(null);
+    })();
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [cfg.sourceMode, cfg.srcUrl, cfg.lottieJson, cfg.presetId, cfg.speed, cfg.loop, cfg.boomerang, cfg.accentColor]);
+
+  return (
+    <div className="p-3 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <canvas
+          ref={canvasRef}
+          width={92}
+          height={72}
+          className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shrink-0"
+        />
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+            {cfg.sourceMode === 'media'
+              ? cfg.mediaTitle || cfg.srcUrl || 'Select a Lottie file from Media Library'
+              : cfg.sourceMode === 'url'
+                ? cfg.srcUrl || 'External Lottie URL'
+                : cfg.sourceMode === 'json'
+                  ? 'Inline Lottie JSON'
+                  : `Preset: ${LOTTIE_PRESETS.find((p) => p.id === cfg.presetId)?.label || cfg.presetId}`}
+          </div>
+          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            {status === 'ready'
+              ? 'Playing Lottie vector animation'
+              : cfg.sourceMode === 'preset'
+                ? 'Offline built-in vector preset'
+                : 'Ready — attach a .json or .lottie file'}
+          </div>
+        </div>
+      </div>
+      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 shrink-0">
+        {cfg.widthPx}×{cfg.heightPx}
+      </span>
+    </div>
+  );
+};
+
 export const LottieBlockEditor: React.FC<{
   value?: Partial<LottieBlockConfig>;
+  media?: MediaItem[];
   onChange: (next: LottieBlockConfig) => void;
-}> = ({ value, onChange }) => {
+}> = ({ value, media = [], onChange }) => {
   const cfg = normalizeLottieBlockConfig(value);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const patch = (p: Partial<LottieBlockConfig>) => onChange({ ...cfg, ...p });
+  const lottieFiles = useMemo(
+    () =>
+      media.filter(
+        (m) =>
+          m.kind === 'lottie' ||
+          /\.(lottie|json)(\?|$)/i.test(m.url) ||
+          /\.(lottie|json)$/i.test(m.filename)
+      ),
+    [media]
+  );
 
   return (
     <div className={cardCls} data-testid="editor-lottie">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+          <Sparkles className="w-3.5 h-3.5 text-cyan-600" />
           Lottie / dotLottie Animation Player
         </span>
-        <span className="text-[10px] font-mono text-slate-500">Offline + dotlottie-web compatible</span>
+        <span className="text-[10px] font-mono text-slate-500">
+          {lottieFiles.length} Lottie file{lottieFiles.length === 1 ? '' : 's'} in Media Library
+        </span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
@@ -1055,11 +1328,30 @@ export const LottieBlockEditor: React.FC<{
             onChange={(e) => patch({ sourceMode: e.target.value as LottieBlockConfig['sourceMode'] })}
             className={`${inputCls} mt-1`}
           >
+            <option value="media">Media Library Lottie File</option>
             <option value="preset">Built-in Offline Preset</option>
-            <option value="url">.lottie / .json URL</option>
+            <option value="url">External .lottie / .json URL</option>
             <option value="json">Inline Lottie JSON</option>
           </select>
         </label>
+
+        {cfg.sourceMode === 'media' && (
+          <div className="sm:col-span-2 flex flex-col justify-end gap-1">
+            <span className={labelCls}>Media Library File (.json / .lottie)</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5" /> Choose Lottie File
+              </button>
+              <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                {cfg.mediaTitle || cfg.srcUrl || 'None selected'}
+              </span>
+            </div>
+          </div>
+        )}
 
         {cfg.sourceMode === 'preset' && (
           <label className={`${labelCls} sm:col-span-2`}>
@@ -1218,6 +1510,31 @@ export const LottieBlockEditor: React.FC<{
           Show Playback Controls
         </label>
       </div>
+
+      <LottieLiveCanvasPreview cfg={cfg} />
+
+      <MediaLibraryPickerModal
+        open={pickerOpen}
+        media={media}
+        accept="lottie"
+        title="Select Lottie Animation from Media Library"
+        subtitle="Pick a .json or .lottie file uploaded to your Media Library."
+        selectedUrls={cfg.srcUrl ? [cfg.srcUrl] : []}
+        onClose={() => setPickerOpen(false)}
+        onSelect={(items) => {
+          const picked = items[0];
+          if (picked) {
+            patch({
+              sourceMode: 'media',
+              mediaId: picked.id,
+              mediaTitle: picked.title || picked.filename,
+              srcUrl: picked.url,
+              title: cfg.title || picked.title,
+            });
+          }
+          setPickerOpen(false);
+        }}
+      />
     </div>
   );
 };
@@ -1417,13 +1734,17 @@ export const IconShowcaseBlockEditor: React.FC<{
  * ==========================================================================*/
 export const AnnouncementBarBlockEditor: React.FC<{
   value?: Partial<AnnouncementBarConfig>;
+  pages?: PageEntry[];
+  posts?: PostEntry[];
   onChange: (next: AnnouncementBarConfig) => void;
-}> = ({ value, onChange }) => {
+}> = ({ value, pages, posts, onChange }) => {
   const cfg = normalizeAnnouncementBarConfig(value);
   const patch = (p: Partial<AnnouncementBarConfig>) => onChange({ ...cfg, ...p });
+  const listId = useId();
 
   return (
     <div className={cardCls} data-testid="editor-announcement-bar">
+      <LinkSuggestionsDatalist id={listId} pages={pages} posts={posts} />
       <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
         <Sparkles className="w-3.5 h-3.5 text-blue-600" />
         Announcement Bar
@@ -1496,14 +1817,17 @@ export const AnnouncementBarBlockEditor: React.FC<{
           <input
             value={cfg.ctaLabel || ''}
             onChange={(e) => patch({ ctaLabel: e.target.value })}
+            placeholder="e.g. Read release notes"
             className={`${inputCls} mt-1`}
           />
         </label>
         <label className={`${labelCls} sm:col-span-2`}>
-          CTA URL
+          CTA Link or #Anchor
           <input
+            list={listId}
             value={cfg.ctaUrl || ''}
             onChange={(e) => patch({ ctaUrl: e.target.value })}
+            placeholder="https://... or #section"
             className={`${inputCls} mt-1 font-mono`}
           />
         </label>
@@ -1528,6 +1852,14 @@ export const AnnouncementBarBlockEditor: React.FC<{
       </div>
 
       <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(cfg.ctaOpenInNewTab)}
+            onChange={(e) => patch({ ctaOpenInNewTab: e.target.checked })}
+          />
+          Open CTA in new tab
+        </label>
         <label className="inline-flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
@@ -1566,7 +1898,15 @@ export const AnnouncementBarBlockEditor: React.FC<{
         )}
         <span className="font-medium">{cfg.messages[0] || 'Your announcement text'}</span>
         {cfg.ctaLabel && (
-          <span className="underline font-semibold">{cfg.ctaLabel} →</span>
+          <a
+            href={cfg.ctaUrl || '#'}
+            onClick={(e) => e.preventDefault()}
+            title={`Forwards to: ${cfg.ctaUrl || '#'}`}
+            className="underline font-semibold"
+            style={{ color: 'inherit' }}
+          >
+            {cfg.ctaLabel} →
+          </a>
         )}
       </div>
     </div>
@@ -1574,14 +1914,57 @@ export const AnnouncementBarBlockEditor: React.FC<{
 };
 
 /* ============================================================================
- * 8. Countdown Block Editor
+ * 8. Countdown Block Editor (Airport Solari Split-Flap Live Preview)
  * ==========================================================================*/
+const SplitFlapPreviewDigit: React.FC<{ digit: string }> = ({ digit }) => {
+  const [prev, setPrev] = useState(digit);
+  const [flipping, setFlipping] = useState(false);
+
+  useEffect(() => {
+    if (digit === prev) return;
+    setFlipping(true);
+    const t = window.setTimeout(() => {
+      setPrev(digit);
+      setFlipping(false);
+    }, 460);
+    return () => window.clearTimeout(t);
+  }, [digit, prev]);
+
+  return (
+    <span className="relative inline-block w-7 h-10 rounded bg-slate-950 text-amber-50 font-mono text-xl font-extrabold leading-none shadow-inner border border-white/10 overflow-hidden select-none">
+      <span className="absolute inset-x-0 top-0 h-1/2 flex items-end justify-center overflow-hidden bg-slate-900">
+        <span className="translate-y-[50%]">{digit}</span>
+      </span>
+      <span className="absolute inset-x-0 bottom-0 h-1/2 flex items-start justify-center overflow-hidden bg-slate-950">
+        <span className="-translate-y-[50%]">{flipping ? prev : digit}</span>
+      </span>
+      {flipping && (
+        <span
+          className="absolute inset-x-0 top-0 h-1/2 flex items-end justify-center overflow-hidden bg-slate-800 origin-bottom transition-transform duration-300"
+          style={{ transform: 'rotateX(-75deg)' }}
+        >
+          <span className="translate-y-[50%]">{prev}</span>
+        </span>
+      )}
+      <span className="absolute inset-x-0 top-1/2 h-[1.5px] -translate-y-1/2 bg-black/85 pointer-events-none" />
+      <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-1.5 bg-slate-600 rounded-r" />
+      <span className="absolute right-0 top-1/2 -translate-y-1/2 w-[3px] h-1.5 bg-slate-600 rounded-l" />
+    </span>
+  );
+};
+
 export const CountdownBlockEditor: React.FC<{
   value?: Partial<CountdownBlockConfig>;
   onChange: (next: CountdownBlockConfig) => void;
 }> = ({ value, onChange }) => {
   const cfg = normalizeCountdownBlockConfig(value);
   const patch = (p: Partial<CountdownBlockConfig>) => onChange({ ...cfg, ...p });
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const dtLocal = (() => {
     const d = new Date(cfg.targetIso);
@@ -1589,11 +1972,25 @@ export const CountdownBlockEditor: React.FC<{
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   })();
 
+  const targetMs = new Date(cfg.targetIso).getTime();
+  const diffSec = Math.max(0, Math.floor((Number.isFinite(targetMs) ? targetMs - nowMs : 0) / 1000));
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const minutes = Math.floor((diffSec % 3600) / 60);
+  const seconds = diffSec % 60;
+  const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
+  const previewUnits = [
+    cfg.showDays ? { label: 'DAYS', val: pad2(days) } : null,
+    cfg.showHours ? { label: 'HRS', val: pad2(hours) } : null,
+    cfg.showMinutes ? { label: 'MIN', val: pad2(minutes) } : null,
+    cfg.showSeconds ? { label: 'SEC', val: pad2(seconds) } : null,
+  ].filter((u): u is { label: string; val: string } => Boolean(u));
+
   return (
     <div className={cardCls} data-testid="editor-countdown">
       <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
         <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-        Live Countdown Timer
+        Live Countdown Timer (Airport Split-Flap Display)
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
@@ -1606,7 +2003,7 @@ export const CountdownBlockEditor: React.FC<{
           />
         </label>
         <label className={labelCls}>
-          Target Date & Time
+          Target Date &amp; Time
           <input
             type="datetime-local"
             value={dtLocal}
@@ -1626,7 +2023,7 @@ export const CountdownBlockEditor: React.FC<{
             onChange={(e) => patch({ style: e.target.value as CountdownBlockConfig['style'] })}
             className={`${inputCls} mt-1`}
           >
-            <option value="flip-cards">Flip Cards</option>
+            <option value="flip-cards">Airport Split-Flap Board (Animated)</option>
             <option value="minimal-digits">Minimal Digits</option>
             <option value="circular-rings">Circular Rings</option>
             <option value="segmented-bar">Segmented Bar</option>
@@ -1717,9 +2114,32 @@ export const CountdownBlockEditor: React.FC<{
         <input
           value={cfg.ctaUrl || ''}
           onChange={(e) => patch({ ctaUrl: e.target.value })}
-          placeholder="Optional CTA URL"
+          placeholder="Optional CTA URL or #anchor"
           className={`${inputCls} font-mono`}
         />
+      </div>
+
+      {/* Live Ticking Split-Flap Preview */}
+      <div
+        className="rounded-xl p-4 text-center border border-slate-200 dark:border-slate-800 space-y-2.5"
+        style={{ background: cfg.bgColor, color: cfg.textColor }}
+      >
+        <div className="text-xs font-bold tracking-tight">{cfg.heading}</div>
+        <div className="inline-flex flex-wrap items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-black/55 border border-white/10">
+          {previewUnits.map((u, idx) => (
+            <React.Fragment key={u.label}>
+              {idx > 0 && <span className="font-mono font-black text-base opacity-45 -mt-3">:</span>}
+              <div className="flex flex-col items-center gap-1">
+                <div className="inline-flex gap-1">
+                  {u.val.split('').map((ch, ci) => (
+                    <SplitFlapPreviewDigit key={`${u.label}-${ci}`} digit={ch} />
+                  ))}
+                </div>
+                <span className="text-[9px] font-mono tracking-[0.14em] opacity-70">{u.label}</span>
+              </div>
+            </React.Fragment>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -2167,10 +2587,13 @@ export const ImageCompareBlockEditor: React.FC<{
 export const CardStackBlockEditor: React.FC<{
   value?: Partial<CardStackConfig>;
   media: MediaItem[];
+  pages?: PageEntry[];
+  posts?: PostEntry[];
   onChange: (next: CardStackConfig) => void;
-}> = ({ value, media, onChange }) => {
+}> = ({ value, media, pages, posts, onChange }) => {
   const cfg = normalizeCardStackConfig(value);
   const [pickerCardId, setPickerCardId] = useState<string | null>(null);
+  const listId = useId();
 
   const patch = (p: Partial<CardStackConfig>) => onChange({ ...cfg, ...p });
   const updateCard = (id: string, p: Partial<CardStackItem>) =>
@@ -2184,6 +2607,7 @@ export const CardStackBlockEditor: React.FC<{
           title: 'New Stacked Card',
           subtitle: 'Editorial highlight',
           excerpt: 'Use your mouse wheel or drag to roll through stacked cards.',
+          imageUrl: media.find((m) => m.kind === 'image')?.url || '/src/assets/images/hero_architecture_studio_1796979379396.jpg',
           badge: 'Story',
           icon: 'layers',
           ctaLabel: 'Read more',
@@ -2194,10 +2618,11 @@ export const CardStackBlockEditor: React.FC<{
 
   return (
     <div className={cardCls} data-testid="editor-card-stack">
+      <LinkSuggestionsDatalist id={listId} pages={pages} posts={posts} />
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
           <Layers className="w-3.5 h-3.5 text-blue-600" />
-          Card Stack & Mouse-Wheel Post Roller
+          Interactive Card Deck &amp; Mouse-Wheel Post Roller
         </span>
         {cfg.sourceMode === 'custom' && (
           <button
@@ -2352,48 +2777,63 @@ export const CardStackBlockEditor: React.FC<{
               key={card.id}
               className="p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                <input
-                  value={card.title}
-                  onChange={(e) => updateCard(card.id, { title: e.target.value })}
-                  placeholder="Card title"
-                  className={`${inputCls} sm:col-span-4`}
-                />
-                <input
-                  value={card.badge || ''}
-                  onChange={(e) => updateCard(card.id, { badge: e.target.value })}
-                  placeholder="Badge"
-                  className={`${inputCls} sm:col-span-2`}
-                />
-                <input
-                  value={card.ctaLabel || ''}
-                  onChange={(e) => updateCard(card.id, { ctaLabel: e.target.value })}
-                  placeholder="CTA label"
-                  className={`${inputCls} sm:col-span-2`}
-                />
-                <input
-                  value={card.ctaUrl || ''}
-                  onChange={(e) => updateCard(card.id, { ctaUrl: e.target.value })}
-                  placeholder="#url"
-                  className={`${inputCls} sm:col-span-2 font-mono`}
-                />
-                <div className="sm:col-span-2 flex justify-end gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setPickerCardId(card.id)}
-                    className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] cursor-pointer"
-                  >
-                    Image
-                  </button>
-                  {cfg.cards.length > 1 && (
+              <div className="flex items-start gap-2.5">
+                {card.imageUrl ? (
+                  <img
+                    src={card.imageUrl}
+                    alt={card.title}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-12 rounded-md object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                  />
+                ) : (
+                  <div className="w-16 h-12 rounded-md bg-slate-100 dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center shrink-0 text-slate-400">
+                    <ImageIcon className="w-4 h-4" />
+                  </div>
+                )}
+                <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <input
+                    value={card.title}
+                    onChange={(e) => updateCard(card.id, { title: e.target.value })}
+                    placeholder="Card title (clickable link)"
+                    className={`${inputCls} sm:col-span-4`}
+                  />
+                  <input
+                    value={card.badge || ''}
+                    onChange={(e) => updateCard(card.id, { badge: e.target.value })}
+                    placeholder="Badge"
+                    className={`${inputCls} sm:col-span-2`}
+                  />
+                  <input
+                    list={listId}
+                    value={card.ctaUrl || ''}
+                    onChange={(e) => updateCard(card.id, { ctaUrl: e.target.value })}
+                    placeholder="Title & CTA Link / #anchor"
+                    className={`${inputCls} sm:col-span-3 font-mono`}
+                  />
+                  <input
+                    value={card.ctaLabel || ''}
+                    onChange={(e) => updateCard(card.id, { ctaLabel: e.target.value })}
+                    placeholder="CTA label"
+                    className={`${inputCls} sm:col-span-1`}
+                  />
+                  <div className="sm:col-span-2 flex justify-end gap-1">
                     <button
                       type="button"
-                      onClick={() => patch({ cards: cfg.cards.filter((x) => x.id !== card.id) })}
-                      className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                      onClick={() => setPickerCardId(card.id)}
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      Image
                     </button>
-                  )}
+                    {cfg.cards.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => patch({ cards: cfg.cards.filter((x) => x.id !== card.id) })}
+                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
               <textarea

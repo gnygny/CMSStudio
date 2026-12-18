@@ -15,11 +15,14 @@ import {
   FolderTree,
   Sparkles,
   Layers,
+  GripVertical,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { AuthorItem, CmsStateBundle, MegaMenuMorphConfig, MenuItemNode } from '../types/cms';
 import { slugify } from '../utils/blueprints';
 import { IconPicker, InlineIconSvg } from './IconPicker';
+import { AnimatedLottieIcon } from './AnimatedLottieIcon';
+import { reorderArrayByIndex, reorderSubItemByIndex } from '../utils/dragReorder';
 
 interface SiteStructureViewProps {
   state: CmsStateBundle;
@@ -62,6 +65,10 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
   const [menuDescription, setMenuDescription] = useState<string>('');
   const [menuBadge, setMenuBadge] = useState<string>('');
   const [morphPreviewParentId, setMorphPreviewParentId] = useState<string>('');
+  const [dragMenuIdx, setDragMenuIdx] = useState<number | null>(null);
+  const [dropMenuIdx, setDropMenuIdx] = useState<number | null>(null);
+  const [dragSubItem, setDragSubItem] = useState<{ parentId: string; idx: number } | null>(null);
+  const [dropSubItem, setDropSubItem] = useState<{ parentId: string; idx: number } | null>(null);
 
   // Author form
   const [authorName, setAuthorName] = useState('');
@@ -196,23 +203,26 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
     if (!activeMenu) return;
     const target = idx + delta;
     if (target < 0 || target >= activeMenu.items.length) return;
-    const items = [...activeMenu.items];
-    const [moved] = items.splice(idx, 1);
-    items.splice(target, 0, moved);
+    const items = reorderArrayByIndex(activeMenu.items, idx, target);
+    await persistActiveMenuItems(items, 'Top menu order updated.');
+  };
+
+  const reorderMenuItemTo = async (fromIdx: number, toIdx: number) => {
+    if (!activeMenu || fromIdx === toIdx) return;
+    const items = reorderArrayByIndex(activeMenu.items, fromIdx, toIdx);
     await persistActiveMenuItems(items, 'Top menu order updated.');
   };
 
   const reorderSubMenuItem = async (parentId: string, childIdx: number, delta: number) => {
     if (!activeMenu) return;
-    const nextItems = activeMenu.items.map((it) => {
-      if (it.id !== parentId) return it;
-      const children = [...(it.children || [])];
-      const target = childIdx + delta;
-      if (target < 0 || target >= children.length) return it;
-      const [moved] = children.splice(childIdx, 1);
-      children.splice(target, 0, moved);
-      return { ...it, children };
-    });
+    const target = childIdx + delta;
+    const nextItems = reorderSubItemByIndex(activeMenu.items, parentId, childIdx, target);
+    await persistActiveMenuItems(nextItems, 'Sub-menu order updated.');
+  };
+
+  const reorderSubMenuItemTo = async (parentId: string, fromIdx: number, toIdx: number) => {
+    if (!activeMenu || fromIdx === toIdx) return;
+    const nextItems = reorderSubItemByIndex(activeMenu.items, parentId, fromIdx, toIdx);
     await persistActiveMenuItems(nextItems, 'Sub-menu order updated.');
   };
 
@@ -999,13 +1009,18 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
             {/* Reorderable Menu Tree with Sub-Menus */}
             <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
-                    {activeMenu.name}{' '}
-                    <span className="font-mono font-normal text-slate-400">({activeMenu.position})</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
+                    <AnimatedLottieIcon name="compass" size={26} />
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Move Blog &amp; Pages into any order, or nest items inside dropdown sub-menus
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {activeMenu.name}{' '}
+                      <span className="font-mono font-normal text-slate-400">({activeMenu.position})</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Drag items by the grip handle or use arrows to reorder Blog, Pages &amp; sub-menus
+                    </div>
                   </div>
                 </div>
                 <button
@@ -1060,16 +1075,56 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
                   const children = item.children || [];
                   const hidden = isTargetHidden(item);
                   return (
-                    <div key={item.id} className="px-5 py-3.5 space-y-2.5">
+                    <div
+                      key={item.id}
+                      draggable
+                      data-menu-index={idx}
+                      onDragStart={(e) => {
+                        if (dragSubItem) return;
+                        setDragMenuIdx(idx);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', `menu:${idx}`);
+                      }}
+                      onDragOver={(e) => {
+                        if (dragMenuIdx === null || dragSubItem !== null) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dropMenuIdx !== idx) setDropMenuIdx(idx);
+                      }}
+                      onDrop={(e) => {
+                        if (dragMenuIdx === null || dragSubItem !== null) return;
+                        e.preventDefault();
+                        if (dragMenuIdx !== idx) {
+                          void reorderMenuItemTo(dragMenuIdx, idx);
+                        }
+                        setDragMenuIdx(null);
+                        setDropMenuIdx(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragMenuIdx(null);
+                        setDropMenuIdx(null);
+                      }}
+                      className={`vsl-dnd-row px-5 py-3.5 space-y-2.5 ${
+                        dragMenuIdx === idx ? 'is-dragging' : ''
+                      } ${dropMenuIdx === idx && dragMenuIdx !== idx ? 'is-drop-target' : ''}`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                              #{idx + 1}
-                            </span>
-                            <span className="text-sm font-medium text-slate-900 dark:text-white">
-                              {item.label}
-                            </span>
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className="vsl-dnd-handle mt-0.5 p-1 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors shrink-0"
+                            title="Drag to reorder menu item"
+                            aria-label={`Drag ${item.label}`}
+                          >
+                            <GripVertical className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                #{idx + 1}
+                              </span>
+                              <span className="text-sm font-medium text-slate-900 dark:text-white">
+                                {item.label}
+                              </span>
                             {children.length > 0 && (
                               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800">
                                 {children.length} sub-item{children.length === 1 ? '' : 's'}
@@ -1081,8 +1136,9 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
                               </span>
                             )}
                           </div>
-                          <div className="text-xs font-mono text-slate-500 mt-0.5">
-                            {item.linkType} · {item.target}
+                            <div className="text-xs font-mono text-slate-500 mt-0.5">
+                              {item.linkType} · {item.target}
+                            </div>
                           </div>
                         </div>
 
@@ -1152,12 +1208,59 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
                         <div className="pl-6 ml-2 border-l-2 border-slate-200 dark:border-slate-800 space-y-2">
                           {children.map((child, cIdx) => {
                             const childHidden = isTargetHidden(child);
+                            const isSubDragging =
+                              dragSubItem?.parentId === item.id && dragSubItem.idx === cIdx;
+                            const isSubDropTarget =
+                              dropSubItem?.parentId === item.id &&
+                              dropSubItem.idx === cIdx &&
+                              !isSubDragging;
                             return (
                               <div
                                 key={child.id}
-                                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800"
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  setDragMenuIdx(null);
+                                  setDragSubItem({ parentId: item.id, idx: cIdx });
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', `sub:${item.id}:${cIdx}`);
+                                }}
+                                onDragOver={(e) => {
+                                  if (!dragSubItem || dragSubItem.parentId !== item.id) return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  if (dropSubItem?.parentId !== item.id || dropSubItem.idx !== cIdx) {
+                                    setDropSubItem({ parentId: item.id, idx: cIdx });
+                                  }
+                                }}
+                                onDrop={(e) => {
+                                  if (!dragSubItem || dragSubItem.parentId !== item.id) return;
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (dragSubItem.idx !== cIdx) {
+                                    void reorderSubMenuItemTo(item.id, dragSubItem.idx, cIdx);
+                                  }
+                                  setDragSubItem(null);
+                                  setDropSubItem(null);
+                                }}
+                                onDragEnd={(e) => {
+                                  e.stopPropagation();
+                                  setDragSubItem(null);
+                                  setDropSubItem(null);
+                                }}
+                                className={`vsl-dnd-row flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 ${
+                                  isSubDragging ? 'is-dragging' : ''
+                                } ${isSubDropTarget ? 'is-drop-target' : ''}`}
                               >
                                 <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="vsl-dnd-handle p-0.5 rounded text-slate-400 hover:text-emerald-600 shrink-0"
+                                    title="Drag to reorder sub-menu item"
+                                    aria-label={`Drag sub-item ${child.label}`}
+                                  >
+                                    <GripVertical className="w-3.5 h-3.5" />
+                                  </span>
                                   <CornerDownRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                   <div className="min-w-0">
                                     <div className="text-xs font-medium text-slate-800 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">

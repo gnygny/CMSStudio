@@ -28,6 +28,7 @@ import {
 } from './advancedCharts';
 import {
   escapeHtml,
+  safeInlineJsonString,
   sanitizeCssColor,
   sanitizeHtmlStrict,
   sanitizeMediaUrl,
@@ -91,6 +92,7 @@ import {
   normalizeAssetTickerConfig,
   renderAssetHistoryChartSvg,
   renderSparklineSvg,
+  resolveCatalogCoinGeckoId,
   resolveDisplayedAssets,
 } from './assetTicker';
 import {
@@ -951,10 +953,7 @@ export function renderBlocksToStaticHtml(
               : undefined,
           };
           const svg = renderChartBlockToStaticSvg(sanitizedCfg);
-          const safeJson = JSON.stringify(sanitizedCfg)
-            .replace(/</g, '\\u003c')
-            .replace(/>/g, '\\u003e')
-            .replace(/&/g, '\\u0026');
+          const safeJson = safeInlineJsonString(sanitizedCfg);
           const legendHtml =
             sanitizedCfg.legendPosition !== 'none' &&
             sanitizedCfg.chartType !== 'pie' &&
@@ -1021,7 +1020,7 @@ export function renderBlocksToStaticHtml(
               : resolvedRadio.streamUrl
             : firstTrack?.audioUrl || '';
 
-          const safeJson = JSON.stringify({
+          const safeJson = safeInlineJsonString({
             mode: resolvedConfig.mode,
             playlistTitle: resolvedConfig.playlistTitle,
             tracks: visibleTracks,
@@ -1034,11 +1033,7 @@ export function renderBlocksToStaticHtml(
             defaultLoopMode: resolvedConfig.defaultLoopMode,
             defaultVolume: resolvedConfig.defaultVolume,
             enableChromecast: resolvedConfig.enableChromecast,
-          })
-            .replace(/</g, '\\u003c')
-            .replace(/>/g, '\\u003e')
-            .replace(/&/g, '\\u0026')
-            .replace(/<\/script/gi, '<\\/script');
+          });
 
           const trackRowsHtml = visibleTracks
             .map(
@@ -1210,8 +1205,14 @@ export function renderBlocksToStaticHtml(
           const project = animations.find((a) => a.id === d.animationId);
           return project ? `<div${scrollAttr}>${renderAnimationToStaticSvg(project)}</div>` : '';
         }
-        case 'custom_file':
-          return `<p class="vsl-attachment"${scrollAttr}><a href="${escapeHtml(sanitizeUrl(d.fileUrl || '#'))}" download>${escapeHtml(d.fileName || 'Download attachment')}</a></p>`;
+        case 'custom_file': {
+          const rawFileUrl = String(d.fileUrl || '').trim();
+          const resolvedFileUrl =
+            rawFileUrl.startsWith('/api/media/') || rawFileUrl.startsWith('/src/assets/')
+              ? mapUrl(rawFileUrl)
+              : sanitizeUrl(rawFileUrl || '#');
+          return `<p class="vsl-attachment"${scrollAttr}><a href="${escapeHtml(resolvedFileUrl || '#')}" download>${escapeHtml(d.fileName || 'Download attachment')}</a></p>`;
+        }
 
         case 'hr_separator': {
           const cfg = normalizeHrSeparator(d.hrSeparator);
@@ -1446,7 +1447,7 @@ export function renderBlocksToStaticHtml(
             visibleAssets.find((a) => a.id === cfg.selectedChartAssetId) || visibleAssets[0];
           const isDarkTheme = designMeta.theme === 'dark';
 
-          const safeConfigJson = JSON.stringify({
+          const safeConfigJson = safeInlineJsonString({
             enableLiveRefresh: cfg.enableLiveRefresh,
             refreshIntervalSec: cfg.refreshIntervalSec,
             animation: cfg.animation,
@@ -1455,21 +1456,7 @@ export function renderBlocksToStaticHtml(
             showHistoricalChart: cfg.showHistoricalChart !== false,
             defaultPeriod,
             selectedAssetId: initialChartAsset?.id || '',
-          }).replace(/</g, '\\u003c');
-
-          const cgMap: Record<string, string> = {
-            BTC: 'bitcoin',
-            ETH: 'ethereum',
-            SOL: 'solana',
-            XRP: 'ripple',
-            LINK: 'chainlink',
-            ADA: 'cardano',
-            AVAX: 'avalanche-2',
-            USDC: 'usd-coin',
-            PYUSD: 'paypal-usd',
-            EURC: 'euro-coin',
-            USDT: 'tether',
-          };
+          });
 
           const renderAssetCard = (asset: (typeof visibleAssets)[number]) => {
             const drawdown = computeAthDrawdownPct(asset.priceUsd, asset.athUsd);
@@ -1480,9 +1467,16 @@ export function renderBlocksToStaticHtml(
             const regimeHtml = cfg.showBullBearBadge
               ? `<span class="vsl-at-regime is-${asset.marketRegime}">${asset.marketRegime === 'bull' ? '▲ BULL' : asset.marketRegime === 'bear' ? '▼ BEAR' : '● PEG / NEUTRAL'}</span>`
               : '';
-            const micHtml = asset.mic
-              ? `<span class="vsl-at-mic" title="ISO 10383 Market Identifier Code">${escapeHtml(asset.mic)}</span>`
-              : '';
+            const venueBadgeHtml =
+              asset.category === 'crypto'
+                ? `<span class="vsl-at-mic vsl-at-mic-crypto" title="Digital Asset / Crypto Token">CRYPTO</span>`
+                : asset.mic
+                  ? `<span class="vsl-at-mic" title="ISO 10383 Bank Market Identifier Code">${escapeHtml(asset.mic)}</span>`
+                  : '';
+            const cgId =
+              asset.category === 'bank-equity'
+                ? ''
+                : asset.coingeckoId || resolveCatalogCoinGeckoId(asset.symbol);
             const metricsHtml = [
               cfg.showMarketCap
                 ? `<div><dt>Mkt Cap</dt><dd data-at-mcap="true">${escapeHtml(formatCompactUsd(asset.marketCapUsd))}</dd></div>`
@@ -1499,10 +1493,10 @@ export function renderBlocksToStaticHtml(
             ]
               .filter(Boolean)
               .join('');
-            return `<article class="vsl-at-item${isSelected ? ' is-chart-active' : ''}" data-at-asset-id="${escapeHtml(asset.id)}" data-at-cat="${escapeHtml(asset.category)}" data-at-symbol="${escapeHtml(asset.symbol)}" data-at-mic="${escapeHtml(asset.mic || '')}" data-at-cg="${escapeHtml(cgMap[asset.symbol] || '')}" data-at-price="${asset.priceUsd}" data-at-chg="${asset.change24hPct}">
+            return `<article class="vsl-at-item${isSelected ? ' is-chart-active' : ''}" data-at-asset-id="${escapeHtml(asset.id)}" data-at-cat="${escapeHtml(asset.category)}" data-at-symbol="${escapeHtml(asset.symbol)}" data-at-mic="${escapeHtml(asset.category === 'crypto' ? '' : asset.mic || '')}" data-at-cg="${escapeHtml(cgId)}" data-at-price="${asset.priceUsd}" data-at-chg="${asset.change24hPct}">
   <div class="vsl-at-head">
     <div class="vsl-at-id">
-      <div class="vsl-at-sym-row"><strong class="vsl-at-sym">${escapeHtml(asset.symbol)}</strong>${micHtml}</div>
+      <div class="vsl-at-sym-row"><strong class="vsl-at-sym">${escapeHtml(asset.symbol)}</strong>${venueBadgeHtml}</div>
       <span class="vsl-at-name">${escapeHtml(asset.name)}</span>
       <span class="vsl-at-cat">${escapeHtml(catLabel)}${asset.issuer ? ` · ${escapeHtml(asset.issuer)}` : ''}</span>
     </div>
@@ -1588,11 +1582,11 @@ export function renderBlocksToStaticHtml(
                 periods: per,
               };
             }
-            historyDataScript = `<script type="application/json" class="vsl-at-history-data">${JSON.stringify(historyPayload).replace(/</g, '\\u003c')}</script>`;
+            historyDataScript = `<script type="application/json" class="vsl-at-history-data">${safeInlineJsonString(historyPayload)}</script>`;
             const assetSelectOptions = visibleAssets
               .map(
                 (a) =>
-                  `<option value="${escapeHtml(a.id)}"${a.id === initialChartAsset.id ? ' selected' : ''}>${escapeHtml(a.symbol)}${a.mic ? ` (${escapeHtml(a.mic)})` : ''} — ${escapeHtml(a.name)}</option>`
+                  `<option value="${escapeHtml(a.id)}"${a.id === initialChartAsset.id ? ' selected' : ''}>${escapeHtml(a.symbol)} (${escapeHtml(a.category === 'crypto' ? 'CRYPTO' : a.mic || 'BANK')}) — ${escapeHtml(a.name)}</option>`
               )
               .join('');
             const periodButtons = ASSET_HISTORY_PERIODS.map(
@@ -1600,7 +1594,7 @@ export function renderBlocksToStaticHtml(
                 `<button type="button" class="${p === defaultPeriod ? 'is-active' : ''}" data-at-period="${p}">${p}</button>`
             ).join('');
             const chartHeaderLabel = isSingleDisplay
-              ? `<span class="vsl-at-chart-select" style="display:inline-flex;align-items:center;pointer-events:none">${escapeHtml(initialChartAsset.symbol)}${initialChartAsset.mic ? ` (${escapeHtml(initialChartAsset.mic)})` : ''} — ${escapeHtml(initialChartAsset.name)}</span>`
+              ? `<span class="vsl-at-chart-select" style="display:inline-flex;align-items:center;pointer-events:none">${escapeHtml(initialChartAsset.symbol)} (${escapeHtml(initialChartAsset.category === 'crypto' ? 'CRYPTO' : initialChartAsset.mic || 'BANK')}) — ${escapeHtml(initialChartAsset.name)}</span>`
               : `<select class="vsl-at-chart-select" data-at-chart-select="true" aria-label="Select asset for historical graph">${assetSelectOptions}</select>`;
             historyChartHtml = `<div class="vsl-at-chart-box" data-at-chart-box="true">
   <div class="vsl-at-chart-head">
@@ -1784,7 +1778,7 @@ export function renderBlocksToStaticHtml(
 
           const initialSlice = serializedPosts.slice(0, cfg.postsPerBatch);
           const remainingCount = Math.max(0, serializedPosts.length - initialSlice.length);
-          const payloadJson = JSON.stringify({
+          const payloadJson = safeInlineJsonString({
             posts: serializedPosts,
             batchSize: cfg.postsPerBatch,
             loadMode: cfg.loadMode,
@@ -1798,7 +1792,7 @@ export function renderBlocksToStaticHtml(
             paywallDescription: cfg.paywallDescription,
             paywallButtonLabel: cfg.paywallButtonLabel,
             endMessage: cfg.endMessage,
-          }).replace(/</g, '\\u003c');
+          });
 
           return `<section class="vsl-inf-scroll vsl-inf-layout-${escapeHtml(cfg.layout)}" data-vsl-infinite-scroll="true" data-inf-rendered="${initialSlice.length}"${scrollAttr} style="--vsl-inf-accent:${accent}">
   ${cfg.heading || cfg.subtitle ? `<header class="vsl-inf-head">${cfg.heading ? `<h3>${escapeHtml(cfg.heading)}</h3>` : ''}${cfg.subtitle ? `<p>${escapeHtml(cfg.subtitle)}</p>` : ''}</header>` : ''}
@@ -1880,11 +1874,14 @@ export function renderBlocksToStaticHtml(
             );
             hasCustomBg = true;
           } else if (cfg.backgroundType === 'image' && cfg.backgroundImageUrl) {
-            const safeImg = mapUrl(cfg.backgroundImageUrl).replace(/["'()\\]/g, '');
-            bgStyles.push(`background-image:url("${escapeHtml(safeImg)}")`);
-            bgStyles.push('background-size:cover');
-            bgStyles.push('background-position:center');
-            hasCustomBg = true;
+            const cleanBgUrl = sanitizeMediaUrl(cfg.backgroundImageUrl);
+            if (cleanBgUrl && cleanBgUrl !== '#') {
+              const safeImg = mapUrl(cleanBgUrl).replace(/["'()\\]/g, '');
+              bgStyles.push(`background-image:url("${escapeHtml(safeImg)}")`);
+              bgStyles.push('background-size:cover');
+              bgStyles.push('background-position:center');
+              hasCustomBg = true;
+            }
           }
           const overlayAlpha = (Math.max(0, Math.min(90, cfg.backgroundOverlayOpacity)) / 100).toFixed(2);
           bgStyles.push(`--vsl-poll-scrim:rgba(2,6,23,${overlayAlpha})`);
@@ -1903,7 +1900,7 @@ export function renderBlocksToStaticHtml(
             )
             .join('');
 
-          const safePollData = JSON.stringify({
+          const safePollData = safeInlineJsonString({
             pollId: cfg.pollId,
             question: cfg.question,
             options: cfg.options,
@@ -1911,7 +1908,7 @@ export function renderBlocksToStaticHtml(
             showTotalVotes: cfg.showTotalVotes,
             showPercentages: cfg.showPercentages,
             oneVotePerIp: cfg.oneVotePerIp,
-          }).replace(/</g, '\\u003c');
+          });
 
           return `<section class="vsl-poll vsl-poll-design-${escapeHtml(cfg.design)}${hasCustomBg ? ' has-custom-bg' : ''}${cfg.backgroundType === 'image' && cfg.backgroundImageUrl ? ' has-bg-image' : ''}" data-vsl-poll="true" data-poll-id="${escapeHtml(cfg.pollId)}"${scrollAttr} style="${bgStyles.join(';')}">
   ${cfg.backgroundType === 'image' && cfg.backgroundImageUrl ? '<div class="vsl-poll-scrim" aria-hidden="true"></div>' : ''}
@@ -2028,7 +2025,7 @@ export function renderBlocksToStaticHtml(
             cfg.variant === 'ribbon-gradient-shader' ||
             cfg.variant === 'line-gradient-shader'
           ) {
-            const shaderPayload = JSON.stringify({
+            const shaderPayload = safeInlineJsonString({
               variant: cfg.variant,
               animated: cfg.animated,
               speed: cfg.animationSpeed,
@@ -2039,10 +2036,7 @@ export function renderBlocksToStaticHtml(
               c3: cfg.tertiaryColor,
               scale: cfg.patternScale,
               opacity: cfg.patternOpacity,
-            })
-              .replace(/</g, '\\u003c')
-              .replace(/>/g, '\\u003e')
-              .replace(/&/g, '\\u0026');
+            });
             bgLayerHtml = `<div class="vsl-bg-layer vsl-bg-fallback-${escapeHtml(cfg.variant)}" aria-hidden="true"></div><canvas class="vsl-bg-canvas" data-vsl-bg-canvas="true" aria-hidden="true"></canvas><script type="application/json" class="vsl-bg-shader-cfg">${shaderPayload}</script>`;
           } else if (cfg.variant === 'spotlight-shader') {
             bgLayerHtml = `<div class="vsl-bg-layer vsl-bg-spotlight" aria-hidden="true"><span class="vsl-bg-spot-cone"></span><span class="vsl-bg-spot-orb"></span></div>`;
@@ -2159,7 +2153,7 @@ export function renderBlocksToStaticHtml(
             }))
             .filter((it) => Boolean(it.url));
 
-          const payload = JSON.stringify({
+          const payload = safeInlineJsonString({
             items: resolvedItems,
             mode: cfg.mode,
             particleSize: cfg.particleSize,
@@ -2174,10 +2168,7 @@ export function renderBlocksToStaticHtml(
             accentColor: cfg.accentColor,
             showCaptions: cfg.showCaptions,
             pauseOnHover: cfg.pauseOnHover,
-          })
-            .replace(/</g, '\\u003c')
-            .replace(/>/g, '\\u003e')
-            .replace(/&/g, '\\u0026');
+          });
 
           const fallbackStrip = resolvedItems
             .map(
@@ -2218,8 +2209,15 @@ export function renderBlocksToStaticHtml(
         case 'bubble_animation':
           return renderBubbleAnimationStaticHtml(d.bubbleAnimation);
 
-        case 'lottie':
-          return renderLottieBlockStaticHtml(d.lottieBlock);
+        case 'lottie': {
+          const lb = d.lottieBlock
+            ? {
+                ...d.lottieBlock,
+                srcUrl: d.lottieBlock.srcUrl ? mapUrl(d.lottieBlock.srcUrl) : '',
+              }
+            : undefined;
+          return renderLottieBlockStaticHtml(lb);
+        }
 
         case 'icon_showcase':
           return renderIconShowcaseStaticHtml(d.iconShowcase);

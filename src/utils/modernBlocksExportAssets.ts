@@ -75,6 +75,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-cta-shape-leaf{border-radius:18px 4px 18px 4px}
 .vsl-cta-shadow-none{box-shadow:none}
 .vsl-cta-shadow-soft{box-shadow:0 8px 20px -6px rgba(15,23,42,.24)}
+.vsl-cta-shadow-medium{box-shadow:0 12px 26px -8px rgba(15,23,42,.3)}
 .vsl-cta-shadow-elevated{box-shadow:0 16px 32px -10px rgba(15,23,42,.36)}
 .vsl-cta-shadow-hard{box-shadow:4px 4px 0 var(--vsl-cta-depth,#0f172a)}
 .vsl-cta-shadow-neon{box-shadow:0 0 22px color-mix(in srgb,var(--vsl-cta-border,#2563eb) 65%,transparent)}
@@ -110,6 +111,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-share-btn:hover{transform:translateY(-1px);border-color:var(--vsl-net-color,var(--vsl-share-accent,#2563eb));color:var(--vsl-net-color,var(--vsl-share-accent,#2563eb))}
 .vsl-share-logo{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex-shrink:0}
 .vsl-share-logo svg{width:15px;height:15px;display:block}
+.vsl-share-text{line-height:1.1;white-space:nowrap}
 .vsl-share-style-brand .vsl-share-btn:not(.is-transparent-pill){background:var(--vsl-net-color,var(--vsl-share-accent,#2563eb));color:#fff;border-color:transparent}
 .vsl-share-style-brand .vsl-share-btn:not(.is-transparent-pill):hover{filter:brightness(1.08);color:#fff}
 .vsl-share-btn.is-transparent-pill{border-radius:999px;background:var(--vsl-share-pill-bg,rgba(37,99,235,.16));border:1px solid var(--vsl-share-pill-border,rgba(37,99,235,.38));color:var(--vsl-net-color,var(--vsl-share-accent,#2563eb));backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
@@ -138,6 +140,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-qr-dl-btn:hover{border-color:var(--accent,#2563eb);color:var(--accent,#2563eb)}
 .vsl-qr-scan-beam{position:absolute;left:0;right:0;height:3px;top:0;background:linear-gradient(90deg,transparent,var(--vsl-qr-accent,#2563eb),transparent);box-shadow:0 0 10px var(--vsl-qr-accent,#2563eb);animation:vslQrScan 2.6s ease-in-out infinite;pointer-events:none}
 .vsl-qr-anim-float{animation:vslQrFloat 3.6s ease-in-out infinite}
+.vsl-qr-anim-scan-laser{position:relative}
 .vsl-qr-anim-pulse-ring{animation:vslQrGlow 2.8s ease-in-out infinite}
 .vsl-qr-anim-tilt-3d:hover{transform:perspective(600px) rotateX(6deg) rotateY(-6deg) scale(1.02)}
 @keyframes vslQrScan{0%,100%{transform:translateY(6px)}50%{transform:translateY(calc(100% + 160px))}}
@@ -173,6 +176,9 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-rbox-presets{display:inline-flex;gap:4px}
 .vsl-rbox-presets button{padding:3px 8px;border-radius:6px;border:1px solid rgba(15,23,42,.16);background:transparent;color:inherit;font:inherit;font-size:.72rem;font-weight:600;cursor:pointer}
 .vsl-rbox-presets button:hover{border-color:var(--accent,#2563eb);color:var(--accent,#2563eb)}
+.vsl-rbox-body{min-width:0}
+.vsl-rbox-body>*:first-child{margin-top:0}
+.vsl-rbox-body>*:last-child{margin-bottom:0}
 .vsl-resize-handle{position:absolute;top:50%;right:-8px;transform:translateY(-50%);width:16px;height:44px;border-radius:999px;border:1px solid rgba(15,23,42,.22);background:var(--surface,#fff);cursor:ew-resize;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:0 4px 12px rgba(15,23,42,.14);opacity:.72;transition:opacity .15s ease,border-color .15s ease}
 .vsl-resize-handle:hover{opacity:1;border-color:var(--accent,#2563eb)}
 .vsl-resize-handle span{width:2px;height:18px;border-radius:99px;background:currentColor;opacity:.55}`);
@@ -183,6 +189,8 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
     parts.push(`
 .vsl-asset-ticker{--at-bg:#ffffff;--at-card:#f8fafc;--at-ink:#0f172a;--at-muted:#64748b;--at-border:rgba(15,23,42,.12);margin:28px 0;padding:20px;border-radius:16px;background:var(--at-bg);color:var(--at-ink);border:1px solid var(--at-border);overflow:hidden}
 .vsl-at-top{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.vsl-at-title-group{min-width:0;flex:1 1 220px}
+.vsl-at-anim-pulse-ticks .vsl-at-price{transition:color .25s ease}
 .vsl-at-title{margin:0;font-size:1.08rem;font-weight:700;color:var(--at-ink)}
 .vsl-at-sub{margin:3px 0 0;font-size:.82rem;color:var(--at-muted)}
 .vsl-at-status{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:.74rem;font-weight:700}
@@ -281,7 +289,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
     parts.push(`
 .vsl-stock-ticker{--st-bg:#05080f;--st-ink:#f8fafc;--st-muted:#94a3b8;--st-border:rgba(34,197,94,.28);--st-up:#22c55e;--st-down:#f43f5e;--st-sep:rgba(148,163,184,.35);--st-badge-bg:rgba(34,197,94,.16);--st-badge-ink:#4ade80;margin:24px 0;display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;background:var(--st-bg);color:var(--st-ink);border:1px solid var(--st-border);overflow:hidden;font-family:var(--font-mono,ui-monospace,monospace)}
 .vsl-st-size-compact{padding:7px 12px;font-size:.76rem}
-.vsl-st-size-standard{padding:10px 14px;font-size:.84rem}
+.vsl-st-size-standard,.vsl-st-size-normal{padding:10px 14px;font-size:.84rem}
 .vsl-st-size-large{padding:14px 18px;font-size:.96rem}
 .vsl-st-live{display:inline-flex;align-items:center;gap:7px;padding:4px 9px;border-radius:7px;background:var(--st-badge-bg);color:var(--st-badge-ink);font-size:.68rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;flex-shrink:0}
 .vsl-st-live i{width:7px;height:7px;border-radius:999px;background:currentColor;display:inline-block;animation:vslStPulse 1.8s ease-in-out infinite}
@@ -462,6 +470,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-tabs-layout-vertical .vsl-tabs-list{flex-direction:column;border-right:1px solid rgba(15,23,42,.12);padding-right:12px}
 .vsl-tabs-layout-vertical .vsl-tab-btn{width:100%;border-radius:9px}
 .vsl-tabs-layout-vertical .vsl-tab-btn.is-active{background:color-mix(in srgb,var(--vsl-tabs-accent,#2563eb) 12%,transparent)}
+.vsl-tab-label{line-height:1.25}
 .vsl-tab-badge{font-family:var(--font-mono,monospace);font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(148,163,184,.2)}
 .vsl-tab-sub{display:none}
 .vsl-tabs-panels{padding-top:16px}
@@ -555,6 +564,7 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-bg-actions{margin-top:6px;display:flex;gap:10px;flex-wrap:wrap}
 .vsl-bg-cta{display:inline-flex;align-items:center;justify-content:center;padding:10px 20px;border-radius:10px;background:var(--vsl-bg-c1,#38bdf8);color:#090d16;font-weight:700;font-size:.9rem;text-decoration:none;box-shadow:0 10px 24px -10px color-mix(in srgb,var(--vsl-bg-c1,#38bdf8) 70%,transparent);transition:transform .2s ease,filter .2s ease}
 .vsl-bg-cta:hover{transform:translateY(-1px);filter:brightness(1.08)}
+.vsl-bg-block.vsl-bg-v-spotlight-shader{background:radial-gradient(ellipse 85% 60% at 50% -10%,color-mix(in srgb,var(--vsl-bg-c1,#38bdf8) 26%,transparent),transparent 70%),var(--vsl-bg-base,#0b1120)}
 .vsl-bg-spotlight{overflow:hidden;z-index:0}
 .vsl-bg-spot-cone{position:absolute;top:-32%;left:var(--vsl-spot-x,50%);width:130%;height:150%;transform:translateX(-50%) rotate(-14deg);background:conic-gradient(from 180deg at 50% 0%,transparent 0deg,color-mix(in srgb,var(--vsl-bg-c1,#38bdf8) 46%,transparent) 26deg,color-mix(in srgb,var(--vsl-bg-c2,#6366f1) 34%,transparent) 42deg,transparent 68deg);filter:blur(26px);opacity:calc(.55 + var(--vsl-bg-pop,.55) * .45);transition:left .22s ease-out}
 .vsl-bg-spot-orb{position:absolute;top:-16%;left:var(--vsl-spot-x,50%);width:48%;height:60%;transform:translateX(-50%);background:radial-gradient(circle,color-mix(in srgb,var(--vsl-bg-c1,#38bdf8) 55%,transparent) 0%,color-mix(in srgb,var(--vsl-bg-c3,#a855f7) 20%,transparent) 45%,transparent 72%);filter:blur(32px);transition:left .22s ease-out}
@@ -849,8 +859,10 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
         function fmtP(v){
           var n = Number(v || 0);
           if (n >= 1000) return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          if (n >= 1) return '$' + n.toFixed(2);
-          return '$' + n.toFixed(4);
+          if (n >= 10) return '$' + n.toFixed(2);
+          if (n >= 0.01) return '$' + n.toFixed(4);
+          if (n > 0) return '$' + n.toFixed(6);
+          return '$0.00';
         }
 
         function redrawHistoryChart(){
@@ -1105,7 +1117,7 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
               var chg = typeof row[vs + '_24h_change'] === 'number' ? row[vs + '_24h_change'] : Number(card.getAttribute('data-at-chg') || 0);
               var pEl = card.querySelector('[data-at-price-el]');
               var cEl = card.querySelector('[data-at-chg-el]');
-              if (pEl) pEl.textContent = sym + (price >= 1000 ? price.toLocaleString('en-US', { maximumFractionDigits: 2 }) : price.toFixed(price < 2 ? 4 : 2));
+              if (pEl) pEl.textContent = sym + (price >= 1000 ? price.toLocaleString('en-US', { maximumFractionDigits: 2 }) : price < 0.01 ? price.toFixed(6) : price.toFixed(price < 10 ? 4 : 2));
               if (cEl) {
                 cEl.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%';
                 cEl.classList.toggle('is-up', chg >= 0);
@@ -2158,6 +2170,28 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
       dgIo.observe(block);
     }
     if (!reduce) animId = raf(step);
+  });`);
+  }
+
+  // 3D Pin Interactive Pointer Tilt & Touch Toggle
+  if (manifest.hasPin3d) {
+    chunks.push(`
+  each(document.querySelectorAll('[data-vsl-pin3d="true"]'), function(wrap){
+    var container = wrap.querySelector('.vsl-pin3d-container');
+    var card = wrap.querySelector('.vsl-pin3d-card');
+    if (!container || !card) return;
+    var baseTilt = parseFloat(wrap.getAttribute('data-vsl-pin-tilt') || '40') || 40;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    container.addEventListener('pointermove', function(e){
+      var rect = container.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var rx = ((e.clientX - rect.left) / rect.width - 0.5) * 16;
+      var ry = ((e.clientY - rect.top) / rect.height - 0.5) * 10;
+      card.style.transform = 'rotateX(' + Math.max(12, Math.min(60, baseTilt - ry)).toFixed(1) + 'deg) rotateY(' + rx.toFixed(1) + 'deg) scale(.88)';
+    }, { passive: true });
+    container.addEventListener('pointerleave', function(){
+      card.style.transform = '';
+    }, { passive: true });
   });`);
   }
 

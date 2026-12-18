@@ -45,6 +45,21 @@ function safeImg(url: string | undefined): string {
   return sanitizeMediaUrl(url) || '';
 }
 
+const REAL_DEFAULT_IMAGES = {
+  arch: '/src/assets/images/hero_architecture_studio_1796979379396.jpg',
+  desk: '/src/assets/images/hero_editorial_desk_1796979379167.jpg',
+  book: '/src/assets/images/product_monograph_book_1796979378710.jpg',
+};
+
+function remapLegacyBrokenAssetUrl(url: string | undefined, fallback: string): string {
+  const clean = safeImg(url);
+  if (!clean) return fallback;
+  if (/\/src\/assets\/images\/(?:architecture-01|hero-arch)\.jpg$/i.test(clean)) return REAL_DEFAULT_IMAGES.arch;
+  if (/\/src\/assets\/images\/architecture-02\.jpg$/i.test(clean)) return REAL_DEFAULT_IMAGES.desk;
+  if (/\/src\/assets\/images\/editorial-01\.jpg$/i.test(clean)) return REAL_DEFAULT_IMAGES.book;
+  return clean;
+}
+
 // ============================================================================
 // 1. SPLIT-BUTTON BLOCK (https://uiarc.dev/components/split-button)
 // ============================================================================
@@ -55,6 +70,7 @@ export function createDefaultSplitButtonConfig(): SplitButtonConfig {
     primaryUrl: '#publish',
     primaryOpenInNewTab: false,
     primaryIcon: 'rocket',
+    selectionMode: 'navigate',
     variant: 'solid',
     size: 'md',
     radius: 'md',
@@ -68,6 +84,7 @@ export function createDefaultSplitButtonConfig(): SplitButtonConfig {
         label: 'Save as Draft',
         description: 'Store changes without updating the live static build',
         url: '#draft',
+        openInNewTab: false,
         icon: 'file-text',
       },
       {
@@ -75,6 +92,7 @@ export function createDefaultSplitButtonConfig(): SplitButtonConfig {
         label: 'Export Static ZIP',
         description: 'Compile an offline-ready HTML5 bundle',
         url: '#export',
+        openInNewTab: false,
         icon: 'download',
       },
       {
@@ -82,6 +100,7 @@ export function createDefaultSplitButtonConfig(): SplitButtonConfig {
         label: 'Open Live Preview',
         description: 'Inspect rendered pages in a clean viewport',
         url: '#preview',
+        openInNewTab: false,
         icon: 'external',
       },
     ],
@@ -93,6 +112,7 @@ export function normalizeSplitButtonConfig(raw?: Partial<SplitButtonConfig>): Sp
   return {
     ...def,
     ...raw,
+    selectionMode: raw?.selectionMode === 'select-primary' ? 'select-primary' : 'navigate',
     bgColor: safeColor(raw?.bgColor, def.bgColor),
     textColor: safeColor(raw?.textColor, def.textColor),
     accentColor: safeColor(raw?.accentColor, def.accentColor),
@@ -129,19 +149,20 @@ export function renderSplitButtonStaticHtml(raw?: Partial<SplitButtonConfig>): s
         opt.icon && opt.icon !== 'none'
           ? `<span class="vsl-sb-item-ico">${renderIconSvg(opt.icon, { size: 15 })}</span>`
           : '';
-      return `<a class="vsl-sb-item" href="${esc(optHref)}"${optTarget} role="menuitem">
+      return `<a class="vsl-sb-item" href="${esc(optHref)}"${optTarget} data-sb-label="${esc(opt.label)}" data-sb-url="${esc(optHref)}" data-sb-newtab="${opt.openInNewTab ? '1' : '0'}" role="menuitem">
         ${optIco}
         <span class="vsl-sb-item-body">
           <span class="vsl-sb-item-title">${esc(opt.label)}</span>
           ${opt.description ? `<span class="vsl-sb-item-desc">${esc(opt.description)}</span>` : ''}
         </span>
+        <span class="vsl-sb-item-arrow" aria-hidden="true">${opt.openInNewTab ? '&#8599;' : '&rarr;'}</span>
       </a>`;
     })
     .join('');
 
-  return `<div class="vsl-sb-wrap vsl-sb-align-${esc(cfg.align)}" data-vsl-split-btn="true">
+  return `<div class="vsl-sb-wrap vsl-sb-align-${esc(cfg.align)}" data-vsl-split-btn="true" data-select-mode="${esc(cfg.selectionMode || 'navigate')}">
     <div class="vsl-sb-group vsl-sb-v-${esc(cfg.variant)} vsl-sb-sz-${esc(cfg.size)}" style="--vsl-sb-bg:${esc(cfg.bgColor)};--vsl-sb-fg:${esc(cfg.textColor)};--vsl-sb-accent:${esc(cfg.accentColor)};--vsl-sb-r:${radiusVal};">
-      <a class="vsl-sb-main" href="${esc(href)}"${targetAttr}>${iconHtml}<span>${esc(cfg.primaryLabel)}</span></a>
+      <a class="vsl-sb-main" href="${esc(href)}"${targetAttr}>${iconHtml}<span class="vsl-sb-main-lbl">${esc(cfg.primaryLabel)}</span></a>
       <button type="button" class="vsl-sb-toggle" aria-haspopup="menu" aria-expanded="false" aria-label="More actions">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
@@ -287,6 +308,7 @@ export function normalizeExpandableCardConfig(raw?: Partial<ExpandableCardConfig
             expandedContent: String(it.expandedContent || ''),
             ctaLabel: it.ctaLabel ? String(it.ctaLabel) : '',
             ctaUrl: it.ctaUrl ? String(it.ctaUrl) : '',
+            ctaOpenInNewTab: Boolean(it.ctaOpenInNewTab),
             accentColor: safeColor(it.accentColor, raw?.accentColor || def.accentColor),
           }))
         : def.items,
@@ -302,20 +324,24 @@ export function renderExpandableCardStaticHtml(raw?: Partial<ExpandableCardConfi
           ? `<span class="vsl-ec-ico">${renderIconSvg(item.icon, { size: 17 })}</span>`
           : '';
       const img = item.imageUrl
-        ? `<div class="vsl-ec-media"><img src="${esc(item.imageUrl)}" alt="${esc(item.title)}" loading="lazy" /></div>`
+        ? `<div class="vsl-ec-media"><img src="${esc(item.imageUrl)}" alt="${esc(item.title)}" loading="lazy" referrerpolicy="no-referrer" /></div>`
         : '';
-      const cta =
-        item.ctaLabel && item.ctaUrl
-          ? `<a class="vsl-ec-cta" href="${esc(safeUrl(item.ctaUrl, '#'))}">${esc(item.ctaLabel)} &rarr;</a>`
-          : '';
-      return `<article class="vsl-ec-card" data-vsl-ec-item="true" style="--vsl-ec-accent:${esc(item.accentColor || cfg.accentColor)};">
+      const cleanHref = item.ctaUrl && item.ctaUrl.trim() ? safeUrl(item.ctaUrl.trim(), '') : '';
+      const targetAttr = item.ctaOpenInNewTab ? ' target="_blank" rel="noopener noreferrer"' : '';
+      const titleInner = cleanHref
+        ? `<a class="vsl-ec-title-link" href="${esc(cleanHref)}"${targetAttr}>${esc(item.title)}</a>`
+        : esc(item.title);
+      const cta = cleanHref
+        ? `<a class="vsl-ec-cta" href="${esc(cleanHref)}"${targetAttr}>${esc(item.ctaLabel || 'Explore link')} ${item.ctaOpenInNewTab ? '&#8599;' : '&rarr;'}</a>`
+        : '';
+      return `<article class="vsl-ec-card" data-vsl-ec-item="true"${cleanHref ? ` data-ec-href="${esc(cleanHref)}"` : ''} style="--vsl-ec-accent:${esc(item.accentColor || cfg.accentColor)};">
         ${img}
         <div class="vsl-ec-head">
           <div class="vsl-ec-meta">
             ${ico}
             <div>
               ${item.badge ? `<span class="vsl-ec-badge">${esc(item.badge)}</span>` : ''}
-              <h4 class="vsl-ec-title">${esc(item.title)}</h4>
+              <h4 class="vsl-ec-title">${titleInner}</h4>
               ${item.subtitle ? `<div class="vsl-ec-sub">${esc(item.subtitle)}</div>` : ''}
             </div>
           </div>
@@ -341,153 +367,134 @@ export function renderExpandableCardStaticHtml(raw?: Partial<ExpandableCardConfi
 }
 
 // ============================================================================
-// 4. FLOATING BUBBLE ANIMATION BLOCK (inspired by https://pamelys.com/tarifs)
+// 4. FLOATING LITTLE BUBBLE ANIMATION (pamelys.com/tarifs bubble animation ONLY — no plans/content)
 // ============================================================================
 
 export function createDefaultBubbleAnimationConfig(): BubbleAnimationConfig {
   return {
-    heading: 'Transparent Studio Plans',
-    subtitle: 'Floating iridescent bubbles drift softly behind your pricing tiers and react smoothly to pointer movement.',
-    bubbleCount: 16,
-    minSizePx: 14,
-    maxSizePx: 68,
+    bubbleSizePx: 104,
+    mood: 'idle',
+    sphereColor: '#f8fafc',
+    accentColor: '#3b82f6',
+    eyeColor: '#0f172a',
     speed: 1,
-    opacity: 0.42,
-    blurPx: 2,
-    interactiveRepel: true,
-    bgColor: '#0f172a',
-    textColor: '#f8fafc',
-    bubbleColors: ['#38bdf8', '#818cf8', '#34d399', '#f472b6'],
-    showPricingCards: true,
-    plans: [
-      {
-        id: 'bp-1',
-        name: 'Starter Studio',
-        price: '$19',
-        cadence: '/month',
-        description: 'For independent writers and portfolios publishing crisp static editions.',
-        features: ['Unlimited posts & pages', 'Zero-cookie static ZIP export', 'Built-in Media Library'],
-        ctaLabel: 'Choose Starter',
-        ctaUrl: '#starter',
-        icon: 'sparkles',
-      },
-      {
-        id: 'bp-2',
-        name: 'Editorial Pro',
-        price: '$49',
-        cadence: '/month',
-        badge: 'Most Popular',
-        description: 'For growing publications with digital commerce, charts, and custom themes.',
-        features: ['Multi-CMS isolated folders', 'PQ-encrypted Stripe, PayPal & Shopify', 'Interactive charts & Lottie blocks'],
-        ctaLabel: 'Start Editorial Pro',
-        ctaUrl: '#pro',
-        highlighted: true,
-        icon: 'crown',
-      },
-      {
-        id: 'bp-3',
-        name: 'Enterprise Vault',
-        price: '$129',
-        cadence: '/month',
-        description: 'For agencies and teams shipping multi-brand flat-file platforms.',
-        features: ['Custom deployment hooks', 'Role-based editorial groups', 'Priority architecture support'],
-        ctaLabel: 'Contact Sales',
-        ctaUrl: '#enterprise',
-        icon: 'shield-check',
-      },
-    ],
+    pointerFollow: true,
+    showEyes: true,
+    showCrest: true,
+    showShadow: true,
+    showSpeechBubble: false,
+    speechText: '',
+    speechSide: 'right',
+    align: 'center',
+    bgTransparent: true,
+    bgColor: '#f8fafc',
+    textColor: '#0f172a',
+    showPricingCards: false,
+    plans: [],
   };
 }
 
 export function normalizeBubbleAnimationConfig(raw?: Partial<BubbleAnimationConfig>): BubbleAnimationConfig {
   const def = createDefaultBubbleAnimationConfig();
-  const colors =
-    Array.isArray(raw?.bubbleColors) && raw.bubbleColors.length > 0
-      ? raw.bubbleColors.slice(0, 8).map((c, idx) => safeColor(c, def.bubbleColors[idx % def.bubbleColors.length]))
-      : def.bubbleColors;
+  const validMoods = new Set(['idle', 'wave', 'think', 'happy', 'talk']);
+  const mood = validMoods.has(String(raw?.mood)) ? (raw!.mood as BubbleAnimationConfig['mood']) : def.mood;
+  const align =
+    raw?.align === 'left' || raw?.align === 'right' || raw?.align === 'center' ? raw.align : def.align;
+  const speechSide = raw?.speechSide === 'left' ? 'left' : 'right';
+
   return {
     ...def,
     ...raw,
-    bubbleCount: clamp(Math.round(Number(raw?.bubbleCount ?? def.bubbleCount)), 6, 36),
-    minSizePx: clamp(Math.round(Number(raw?.minSizePx ?? def.minSizePx)), 8, 48),
-    maxSizePx: clamp(Math.round(Number(raw?.maxSizePx ?? def.maxSizePx)), 24, 130),
-    speed: clamp(Number(raw?.speed ?? def.speed), 0.25, 3),
-    opacity: clamp(Number(raw?.opacity ?? def.opacity), 0.12, 0.92),
-    blurPx: clamp(Number(raw?.blurPx ?? def.blurPx), 0, 20),
+    bubbleSizePx: clamp(Math.round(Number(raw?.bubbleSizePx ?? def.bubbleSizePx)), 56, 220),
+    mood,
+    sphereColor: safeColor(raw?.sphereColor, def.sphereColor!),
+    accentColor: safeColor(raw?.accentColor, def.accentColor!),
+    eyeColor: safeColor(raw?.eyeColor, def.eyeColor!),
+    speed: clamp(Number(raw?.speed ?? def.speed), 0.3, 3),
+    pointerFollow: raw?.pointerFollow !== false,
+    showEyes: raw?.showEyes !== false,
+    showCrest: raw?.showCrest !== false,
+    showShadow: raw?.showShadow !== false,
+    showSpeechBubble: Boolean(raw?.showSpeechBubble),
+    speechText: typeof raw?.speechText === 'string' ? raw.speechText.slice(0, 140) : '',
+    speechSide,
+    align,
+    bgTransparent: raw?.bgTransparent !== false,
     bgColor: safeColor(raw?.bgColor, def.bgColor),
     textColor: safeColor(raw?.textColor, def.textColor),
-    bubbleColors: colors,
-    plans:
-      Array.isArray(raw?.plans) && raw.plans.length > 0
-        ? raw.plans.slice(0, 6).map((p, i) => ({
-            id: p.id || `bp-${i + 1}`,
-            name: String(p.name || `Plan ${i + 1}`),
-            price: String(p.price || '$0'),
-            cadence: String(p.cadence || '/mo'),
-            description: String(p.description || ''),
-            features: Array.isArray(p.features) ? p.features.map(String).slice(0, 8) : [],
-            badge: p.badge ? String(p.badge) : '',
-            ctaLabel: String(p.ctaLabel || 'Get Started'),
-            ctaUrl: String(p.ctaUrl || '#'),
-            highlighted: Boolean(p.highlighted),
-            icon: p.icon || 'sparkles',
-          }))
-        : def.plans,
+    // Never render legacy pricing cards inside Floating Little Bubble
+    showPricingCards: false,
+    plans: [],
   };
 }
 
 export function renderBubbleAnimationStaticHtml(raw?: Partial<BubbleAnimationConfig>): string {
   const cfg = normalizeBubbleAnimationConfig(raw);
-  const minS = Math.min(cfg.minSizePx, cfg.maxSizePx);
-  const maxS = Math.max(cfg.minSizePx, cfg.maxSizePx);
-  const bubblesHtml = Array.from({ length: cfg.bubbleCount })
-    .map((_, idx) => {
-      const seed = (idx * 37 + 13) % 100;
-      const size = Math.round(minS + ((idx * 29) % 100) / 100 * (maxS - minS));
-      const leftPct = ((idx * 19 + 7) % 94) + 2;
-      const topPct = ((idx * 31 + 11) % 88) + 4;
-      const dur = ((8 + (seed % 10)) / cfg.speed).toFixed(2);
-      const delay = (-((idx * 1.35) % 9)).toFixed(2);
-      const col = cfg.bubbleColors[idx % cfg.bubbleColors.length];
-      return `<span class="vsl-bub-orb" style="left:${leftPct}%;top:${topPct}%;width:${size}px;height:${size}px;--vsl-bub-col:${esc(col)};--vsl-bub-dur:${dur}s;--vsl-bub-del:${delay}s;"></span>`;
-    })
-    .join('');
+  const size = cfg.bubbleSizePx || 104;
+  const floatDur = (3.4 / (cfg.speed || 1)).toFixed(2);
+  const uid = `pam${Math.abs(size * 31 + (cfg.accentColor || '').charCodeAt(1) * 17)}`;
+  const bgStyle = cfg.bgTransparent
+    ? 'background:transparent;'
+    : `background:${esc(cfg.bgColor)};padding:1.5rem;border-radius:16px;`;
 
-  const plansHtml = cfg.showPricingCards
-    ? `<div class="vsl-bub-plans">${cfg.plans
-        .map((plan) => {
-          const ico =
-            plan.icon && plan.icon !== 'none'
-              ? `<span class="vsl-bub-plan-ico">${renderIconSvg(plan.icon, { size: 17 })}</span>`
-              : '';
-          const feats = plan.features
-            .map((f) => `<li><span aria-hidden="true">&#10003;</span><span>${esc(f)}</span></li>`)
-            .join('');
-          return `<article class="vsl-bub-plan${plan.highlighted ? ' is-featured' : ''}">
-            <div class="vsl-bub-plan-top">
-              ${ico}
-              ${plan.badge ? `<span class="vsl-bub-badge">${esc(plan.badge)}</span>` : ''}
-            </div>
-            <h4 class="vsl-bub-plan-name">${esc(plan.name)}</h4>
-            <div class="vsl-bub-price"><span class="vsl-bub-amt">${esc(plan.price)}</span><span class="vsl-bub-cad">${esc(plan.cadence)}</span></div>
-            <p class="vsl-bub-desc">${esc(plan.description)}</p>
-            <ul class="vsl-bub-feats">${feats}</ul>
-            <a class="vsl-bub-cta" href="${esc(safeUrl(plan.ctaUrl, '#'))}">${esc(plan.ctaLabel)}</a>
-          </article>`;
-        })
-        .join('')}</div>`
+  const eyesSvg = cfg.showEyes
+    ? cfg.mood === 'happy'
+      ? `<g class="vsl-pam-eyes vsl-pam-eyes-happy" stroke="${esc(cfg.eyeColor)}" stroke-width="2.8" fill="none" stroke-linecap="round">
+          <path d="M 35 48 Q 41 41 47 48" />
+          <path d="M 57 48 Q 63 41 69 48" />
+        </g>`
+      : `<g class="vsl-pam-eyes">
+          <ellipse cx="41" cy="47" rx="5.2" ry="6.2" fill="#ffffff" stroke="${esc(cfg.eyeColor)}" stroke-opacity="0.16" stroke-width="1" />
+          <ellipse cx="63" cy="47" rx="5.2" ry="6.2" fill="#ffffff" stroke="${esc(cfg.eyeColor)}" stroke-opacity="0.16" stroke-width="1" />
+          <circle class="vsl-pam-pupil" data-cx="41" data-cy="47" cx="41" cy="47" r="3" fill="${esc(cfg.eyeColor)}" />
+          <circle class="vsl-pam-pupil" data-cx="63" data-cy="47" cx="63" cy="47" r="3" fill="${esc(cfg.eyeColor)}" />
+          <circle class="vsl-pam-glint" data-cx="42.4" data-cy="45.2" cx="42.4" cy="45.2" r="1.15" fill="#ffffff" />
+          <circle class="vsl-pam-glint" data-cx="64.4" data-cy="45.2" cx="64.4" cy="45.2" r="1.15" fill="#ffffff" />
+        </g>`
     : '';
 
-  return `<section class="vsl-bub-wrap" data-vsl-bubbles="true" data-repel="${cfg.interactiveRepel ? '1' : '0'}" style="--vsl-bub-bg:${esc(cfg.bgColor)};--vsl-bub-fg:${esc(cfg.textColor)};--vsl-bub-op:${cfg.opacity};--vsl-bub-blur:${cfg.blurPx}px;">
-    <div class="vsl-bub-field" aria-hidden="true">${bubblesHtml}</div>
-    <div class="vsl-bub-content">
-      <div class="vsl-bub-header">
-        <h3>${esc(cfg.heading)}</h3>
-        ${cfg.subtitle ? `<p>${esc(cfg.subtitle)}</p>` : ''}
+  const crestSvg = cfg.showCrest
+    ? `<g class="vsl-pam-crest">
+        <path d="M 52 17 C 52 9, 60 6, 65 9 C 60 12, 57 14, 55 18 Z" fill="${esc(cfg.accentColor)}" />
+        <circle cx="65.5" cy="8.5" r="2.6" fill="${esc(cfg.accentColor)}" opacity="0.85" />
+      </g>`
+    : '';
+
+  const shadowHtml = cfg.showShadow ? `<div class="vsl-pam-shadow" aria-hidden="true"></div>` : '';
+  const speechHtml =
+    cfg.showSpeechBubble && cfg.speechText && cfg.speechText.trim()
+      ? `<div class="vsl-pam-speech vsl-pam-speech-${esc(cfg.speechSide || 'right')}">${esc(cfg.speechText.trim())}</div>`
+      : '';
+
+  return `<div class="vsl-bub-wrap vsl-bub-align-${esc(cfg.align || 'center')} vsl-bub-mood-${esc(cfg.mood || 'idle')}" data-vsl-bubbles="true" data-follow="${cfg.pointerFollow ? '1' : '0'}" data-mood="${esc(cfg.mood || 'idle')}" style="${bgStyle}--vsl-pam-size:${size}px;--vsl-pam-dur:${floatDur}s;--vsl-pam-accent:${esc(cfg.accentColor)};--vsl-pam-fg:${esc(cfg.textColor)};">
+    <div class="vsl-pam-stage vsl-pam-dir-${esc(cfg.speechSide || 'right')}">
+      <div class="vsl-pam-actor" role="img" aria-label="Animated floating bubble">
+        <svg class="vsl-pam-svg" viewBox="0 0 104 104" width="${size}" height="${size}" aria-hidden="true">
+          <defs>
+            <radialGradient id="${uid}_sphere" cx="34%" cy="28%" r="72%">
+              <stop offset="0%" stop-color="#ffffff" />
+              <stop offset="56%" stop-color="${esc(cfg.sphereColor)}" />
+              <stop offset="100%" stop-color="${esc(cfg.accentColor)}" stop-opacity="0.32" />
+            </radialGradient>
+            <radialGradient id="${uid}_rim" cx="68%" cy="76%" r="55%">
+              <stop offset="0%" stop-color="${esc(cfg.accentColor)}" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="${esc(cfg.accentColor)}" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          ${crestSvg}
+          <g class="vsl-pam-body">
+            <circle cx="52" cy="54" r="36" fill="url(#${uid}_sphere)" stroke="${esc(cfg.accentColor)}" stroke-opacity="0.28" stroke-width="1.4" />
+            <circle cx="52" cy="54" r="36" fill="url(#${uid}_rim)" />
+            <ellipse cx="38" cy="34" rx="13" ry="7" transform="rotate(-24 38 34)" fill="#ffffff" opacity="0.72" />
+            <circle cx="29" cy="44" r="2.6" fill="#ffffff" opacity="0.6" />
+            ${eyesSvg}
+          </g>
+        </svg>
+        ${shadowHtml}
       </div>
-      ${plansHtml}
+      ${speechHtml}
     </div>
-  </section>`;
+  </div>`;
 }
 
 // ============================================================================
@@ -528,9 +535,16 @@ export function createDefaultLottieBlockConfig(): LottieBlockConfig {
 
 export function normalizeLottieBlockConfig(raw?: Partial<LottieBlockConfig>): LottieBlockConfig {
   const def = createDefaultLottieBlockConfig();
+  const validModes = new Set(['media', 'preset', 'url', 'json']);
+  const sourceMode = validModes.has(String(raw?.sourceMode))
+    ? (raw!.sourceMode as LottieBlockConfig['sourceMode'])
+    : def.sourceMode;
   return {
     ...def,
     ...raw,
+    sourceMode,
+    mediaId: raw?.mediaId ? String(raw.mediaId) : '',
+    mediaTitle: raw?.mediaTitle ? String(raw.mediaTitle) : '',
     speed: clamp(Number(raw?.speed ?? def.speed), 0.25, 3),
     widthPx: clamp(Math.round(Number(raw?.widthPx ?? def.widthPx)), 140, 880),
     heightPx: clamp(Math.round(Number(raw?.heightPx ?? def.heightPx)), 120, 640),
@@ -552,18 +566,21 @@ export function renderLottieBlockStaticHtml(raw?: Partial<LottieBlockConfig>): s
     `data-mode="${esc(cfg.sourceMode)}"`,
     `data-preset="${esc(cfg.presetId)}"`,
     `data-src="${esc(cfg.srcUrl)}"`,
+    cfg.mediaTitle ? `data-media-title="${esc(cfg.mediaTitle)}"` : '',
     `data-autoplay="${cfg.autoplay ? '1' : '0'}"`,
     `data-loop="${cfg.loop ? '1' : '0'}"`,
     `data-boomerang="${cfg.boomerang ? '1' : '0'}"`,
     `data-speed="${cfg.speed}"`,
     `data-trigger="${esc(cfg.trigger)}"`,
     `data-accent="${esc(cfg.accentColor)}"`,
-  ].join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return `<figure class="vsl-lottie-wrap vsl-lottie-align-${esc(cfg.align)}" ${dataAttrs} style="--vsl-lt-bg:${esc(cfg.bgColor)};--vsl-lt-accent:${esc(cfg.accentColor)};--vsl-lt-w:${cfg.widthPx}px;--vsl-lt-h:${cfg.heightPx}px;">
     ${cfg.title ? `<div class="vsl-lottie-title">${esc(cfg.title)}</div>` : ''}
     <div class="vsl-lottie-stage">
-      <canvas class="vsl-lottie-canvas" width="${cfg.widthPx * 2}" height="${cfg.heightPx * 2}" aria-label="${esc(cfg.title || 'Lottie animation')}"></canvas>
+      <canvas class="vsl-lottie-canvas" width="${cfg.widthPx * 2}" height="${cfg.heightPx * 2}" aria-label="${esc(cfg.title || cfg.mediaTitle || 'Lottie animation')}"></canvas>
       ${safeJsonPayload ? `<script type="application/json" class="vsl-lottie-json">${safeJsonPayload}</script>` : ''}
     </div>
     ${
@@ -703,12 +720,12 @@ export function renderAnnouncementBarStaticHtml(raw?: Partial<AnnouncementBarCon
         `<span class="vsl-ab-msg${idx === 0 ? ' is-active' : ''}" data-msg-idx="${idx}">${esc(msg)}</span>`
     )
     .join('');
-  const cta =
-    cfg.ctaLabel && cfg.ctaUrl
-      ? `<a class="vsl-ab-cta" href="${esc(safeUrl(cfg.ctaUrl, '#'))}"${
-          cfg.ctaOpenInNewTab ? ' target="_blank" rel="noopener noreferrer"' : ''
-        }>${esc(cfg.ctaLabel)} &rarr;</a>`
-      : '';
+  const ctaHref = cfg.ctaUrl && cfg.ctaUrl.trim() ? safeUrl(cfg.ctaUrl.trim(), '#') : '#';
+  const cta = cfg.ctaLabel && cfg.ctaLabel.trim()
+    ? `<a class="vsl-ab-cta" href="${esc(ctaHref)}"${
+        cfg.ctaOpenInNewTab ? ' target="_blank" rel="noopener noreferrer"' : ''
+      }>${esc(cfg.ctaLabel)} ${cfg.ctaOpenInNewTab ? '&#8599;' : '&rarr;'}</a>`
+    : '';
   const dismiss = cfg.dismissible
     ? `<button type="button" class="vsl-ab-close" aria-label="Dismiss announcement">&times;</button>`
     : '';
@@ -725,7 +742,7 @@ export function renderAnnouncementBarStaticHtml(raw?: Partial<AnnouncementBarCon
 }
 
 // ============================================================================
-// 8. COUNTDOWN BLOCK (https://uiarc.dev/components/countdown)
+// 8. COUNTDOWN BLOCK (Airport Split-Flap Mechanical Display + styles)
 // ============================================================================
 
 export function createDefaultCountdownBlockConfig(): CountdownBlockConfig {
@@ -743,8 +760,8 @@ export function createDefaultCountdownBlockConfig(): CountdownBlockConfig {
     completedMessage: 'The edition is now live!',
     ctaLabel: 'Notify Me',
     ctaUrl: '#notify',
-    accentColor: '#2563eb',
-    bgColor: '#0f172a',
+    accentColor: '#f59e0b',
+    bgColor: '#0b0f17',
     textColor: '#f8fafc',
     icon: 'clock',
   };
@@ -762,6 +779,19 @@ export function normalizeCountdownBlockConfig(raw?: Partial<CountdownBlockConfig
   };
 }
 
+function renderSplitFlapDigitHtml(digit: string, posIdx: number): string {
+  const ch = esc(digit);
+  return `<span class="vsl-sf-digit" data-sf-idx="${posIdx}" data-sf-val="${ch}">
+    <span class="vsl-sf-half vsl-sf-top"><span>${ch}</span></span>
+    <span class="vsl-sf-half vsl-sf-bottom"><span>${ch}</span></span>
+    <span class="vsl-sf-half vsl-sf-flap-top" aria-hidden="true"><span>${ch}</span></span>
+    <span class="vsl-sf-half vsl-sf-flap-bottom" aria-hidden="true"><span>${ch}</span></span>
+    <span class="vsl-sf-seam" aria-hidden="true"></span>
+    <span class="vsl-sf-hinge vsl-sf-hinge-l" aria-hidden="true"></span>
+    <span class="vsl-sf-hinge vsl-sf-hinge-r" aria-hidden="true"></span>
+  </span>`;
+}
+
 export function renderCountdownBlockStaticHtml(raw?: Partial<CountdownBlockConfig>): string {
   const cfg = normalizeCountdownBlockConfig(raw);
   const units: Array<{ key: 'days' | 'hours' | 'minutes' | 'seconds'; label: string; enabled: boolean }> = [
@@ -771,25 +801,52 @@ export function renderCountdownBlockStaticHtml(raw?: Partial<CountdownBlockConfi
     { key: 'seconds', label: 'Seconds', enabled: cfg.showSeconds },
   ];
   const activeUnits = units.filter((u) => u.enabled);
+  const shownUnits = activeUnits.length > 0 ? activeUnits : units;
   const ico =
     cfg.icon && cfg.icon !== 'none'
       ? `<span class="vsl-cd-ico">${renderIconSvg(cfg.icon, { size: 17 })}</span>`
       : '';
 
-  const cellsHtml = (activeUnits.length > 0 ? activeUnits : units)
-    .map((u) => {
+  const targetMs = Date.parse(cfg.targetIso);
+  const diff = Number.isFinite(targetMs) ? Math.max(0, targetMs - Date.now()) : 0;
+  const initVals: Record<'days' | 'hours' | 'minutes' | 'seconds', string> = {
+    days: String(Math.floor(diff / 86400000)).padStart(2, '0'),
+    hours: String(Math.floor((diff % 86400000) / 3600000)).padStart(2, '0'),
+    minutes: String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0'),
+    seconds: String(Math.floor((diff % 60000) / 1000)).padStart(2, '0'),
+  };
+
+  const isSplitFlap = cfg.style === 'flip-cards';
+
+  const cellsHtml = shownUnits
+    .map((u, idx) => {
+      const valStr = initVals[u.key];
+      if (isSplitFlap) {
+        const digitsHtml = valStr
+          .split('')
+          .map((ch, dIdx) => renderSplitFlapDigitHtml(ch, dIdx))
+          .join('');
+        const sepHtml =
+          idx < shownUnits.length - 1
+            ? `<span class="vsl-sf-sep" aria-hidden="true"><span></span><span></span></span>`
+            : '';
+        return `<div class="vsl-cd-unit vsl-sf-unit" data-unit="${u.key}">
+          <div class="vsl-sf-group" data-sf-group="true">${digitsHtml}</div>
+          <span class="vsl-cd-lbl">${u.label}</span>
+        </div>${sepHtml}`;
+      }
       if (cfg.style === 'circular-rings') {
         return `<div class="vsl-cd-unit vsl-cd-ring" data-unit="${u.key}">
           <svg viewBox="0 0 80 80" class="vsl-cd-svg" aria-hidden="true">
             <circle cx="40" cy="40" r="34" class="vsl-cd-track" />
             <circle cx="40" cy="40" r="34" class="vsl-cd-arc" stroke-dasharray="213.6" stroke-dashoffset="0" />
           </svg>
-          <span class="vsl-cd-val">00</span>
+          <span class="vsl-cd-val">${esc(valStr)}</span>
           <span class="vsl-cd-lbl">${u.label}</span>
         </div>`;
       }
       return `<div class="vsl-cd-unit" data-unit="${u.key}">
-        <span class="vsl-cd-val">00</span>
+        <span class="vsl-cd-val">${esc(valStr)}</span>
         <span class="vsl-cd-lbl">${u.label}</span>
       </div>`;
     })
@@ -800,7 +857,7 @@ export function renderCountdownBlockStaticHtml(raw?: Partial<CountdownBlockConfi
       ? `<a class="vsl-cd-cta" href="${esc(safeUrl(cfg.ctaUrl, '#'))}">${esc(cfg.ctaLabel)} &rarr;</a>`
       : '';
 
-  return `<section class="vsl-cd-wrap vsl-cd-style-${esc(cfg.style)}" data-vsl-countdown="true" data-target="${esc(cfg.targetIso)}" data-done="${esc(cfg.completedMessage)}" style="--vsl-cd-bg:${esc(cfg.bgColor)};--vsl-cd-fg:${esc(cfg.textColor)};--vsl-cd-accent:${esc(cfg.accentColor)};">
+  return `<section class="vsl-cd-wrap vsl-cd-style-${esc(cfg.style)}" data-vsl-countdown="true" data-cd-style="${esc(cfg.style)}" data-target="${esc(cfg.targetIso)}" data-done="${esc(cfg.completedMessage)}" style="--vsl-cd-bg:${esc(cfg.bgColor)};--vsl-cd-fg:${esc(cfg.textColor)};--vsl-cd-accent:${esc(cfg.accentColor)};">
     <div class="vsl-cd-head">
       ${ico}
       <div>
@@ -808,7 +865,7 @@ export function renderCountdownBlockStaticHtml(raw?: Partial<CountdownBlockConfi
         ${cfg.subtitle ? `<p>${esc(cfg.subtitle)}</p>` : ''}
       </div>
     </div>
-    <div class="vsl-cd-grid">${cellsHtml}</div>
+    <div class="vsl-cd-grid${isSplitFlap ? ' vsl-sf-board' : ''}">${cellsHtml}</div>
     <div class="vsl-cd-done" hidden>${esc(cfg.completedMessage)}</div>
     ${cta ? `<div class="vsl-cd-foot">${cta}</div>` : ''}
   </section>`;
@@ -961,10 +1018,10 @@ export function renderMetricCardStaticHtml(raw?: Partial<MetricCardConfig>): str
 
 export function createDefaultImageCompareConfig(): ImageCompareConfig {
   return {
-    beforeUrl: '/src/assets/images/architecture-01.jpg',
+    beforeUrl: REAL_DEFAULT_IMAGES.arch,
     beforeAlt: 'Before edit',
     beforeLabel: 'Before',
-    afterUrl: '/src/assets/images/architecture-02.jpg',
+    afterUrl: REAL_DEFAULT_IMAGES.desk,
     afterAlt: 'After edit',
     afterLabel: 'After',
     orientation: 'horizontal',
@@ -983,8 +1040,8 @@ export function normalizeImageCompareConfig(raw?: Partial<ImageCompareConfig>): 
   return {
     ...def,
     ...raw,
-    beforeUrl: safeImg(raw?.beforeUrl) || def.beforeUrl,
-    afterUrl: safeImg(raw?.afterUrl) || def.afterUrl,
+    beforeUrl: remapLegacyBrokenAssetUrl(raw?.beforeUrl, def.beforeUrl),
+    afterUrl: remapLegacyBrokenAssetUrl(raw?.afterUrl, def.afterUrl),
     initialPositionPct: clamp(Math.round(Number(raw?.initialPositionPct ?? def.initialPositionPct)), 5, 95),
     accentColor: safeColor(raw?.accentColor, def.accentColor),
   };
@@ -996,9 +1053,9 @@ export function renderImageCompareStaticHtml(raw?: Partial<ImageCompareConfig>):
   const aspectCss = ratioMap[cfg.aspectRatio] || '16 / 9';
   return `<figure class="vsl-ic-wrap vsl-ic-ori-${esc(cfg.orientation)} vsl-ic-handle-${esc(cfg.handleStyle)}" data-vsl-image-compare="true" data-orientation="${esc(cfg.orientation)}" data-interaction="${esc(cfg.interaction)}" data-pos="${cfg.initialPositionPct}" style="--vsl-ic-pos:${cfg.initialPositionPct}%;--vsl-ic-accent:${esc(cfg.accentColor)};--vsl-ic-aspect:${aspectCss};">
     <div class="vsl-ic-stage" tabindex="0" role="slider" aria-label="Image comparison slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${cfg.initialPositionPct}">
-      <img class="vsl-ic-img vsl-ic-after" src="${esc(cfg.afterUrl)}" alt="${esc(cfg.afterAlt)}" loading="lazy" draggable="false" />
+      <img class="vsl-ic-img vsl-ic-after" src="${esc(cfg.afterUrl)}" alt="${esc(cfg.afterAlt)}" loading="lazy" referrerpolicy="no-referrer" draggable="false" />
       <div class="vsl-ic-before-clip">
-        <img class="vsl-ic-img vsl-ic-before" src="${esc(cfg.beforeUrl)}" alt="${esc(cfg.beforeAlt)}" loading="lazy" draggable="false" />
+        <img class="vsl-ic-img vsl-ic-before" src="${esc(cfg.beforeUrl)}" alt="${esc(cfg.beforeAlt)}" loading="lazy" referrerpolicy="no-referrer" draggable="false" />
       </div>
       ${cfg.showLabels ? `<span class="vsl-ic-lbl vsl-ic-lbl-before">${esc(cfg.beforeLabel)}</span><span class="vsl-ic-lbl vsl-ic-lbl-after">${esc(cfg.afterLabel)}</span>` : ''}
       <div class="vsl-ic-divider" aria-hidden="true">
@@ -1025,7 +1082,7 @@ export function createDefaultCardStackConfig(): CardStackConfig {
     dragEnabled: true,
     autoPlayMs: 0,
     stackDepth: 4,
-    cardHeightPx: 360,
+    cardHeightPx: 380,
     showPictures: true,
     showArrows: true,
     showCounter: true,
@@ -1037,7 +1094,7 @@ export function createDefaultCardStackConfig(): CardStackConfig {
         title: 'Flat-File Architecture',
         subtitle: 'Chapter 01 · Engineering',
         excerpt: 'Store every publication in post-quantum encrypted flat files with zero database overhead.',
-        imageUrl: '/src/assets/images/architecture-01.jpg',
+        imageUrl: REAL_DEFAULT_IMAGES.arch,
         badge: 'Featured',
         icon: 'layers',
         ctaLabel: 'Explore Guide',
@@ -1048,7 +1105,7 @@ export function createDefaultCardStackConfig(): CardStackConfig {
         title: 'Visual Motion & Shaders',
         subtitle: 'Chapter 02 · Craft',
         excerpt: 'Combine GPU-friendly shaders, Animista choreography, and dotLottie motion directly in articles.',
-        imageUrl: '/src/assets/images/architecture-02.jpg',
+        imageUrl: REAL_DEFAULT_IMAGES.desk,
         badge: 'Design',
         icon: 'sparkles',
         ctaLabel: 'View Demos',
@@ -1059,7 +1116,7 @@ export function createDefaultCardStackConfig(): CardStackConfig {
         title: 'Independent Digital Store',
         subtitle: 'Chapter 03 · Commerce',
         excerpt: 'Sell editions and downloads with encrypted Stripe, PayPal, and Shopify credentials.',
-        imageUrl: '/src/assets/images/editorial-01.jpg',
+        imageUrl: REAL_DEFAULT_IMAGES.book,
         badge: 'Commerce',
         icon: 'bag',
         ctaLabel: 'Open Store',
@@ -1086,7 +1143,7 @@ export function normalizeCardStackConfig(raw?: Partial<CardStackConfig>): CardSt
             title: String(c.title || `Card ${i + 1}`),
             subtitle: c.subtitle ? String(c.subtitle) : '',
             excerpt: String(c.excerpt || ''),
-            imageUrl: c.imageUrl ? safeImg(c.imageUrl) : '',
+            imageUrl: c.imageUrl ? remapLegacyBrokenAssetUrl(c.imageUrl, '') : '',
             badge: c.badge ? String(c.badge) : '',
             icon: c.icon || '',
             ctaLabel: c.ctaLabel ? String(c.ctaLabel) : '',
@@ -1118,7 +1175,7 @@ export function renderCardStackStaticHtml(
         title: p.title,
         subtitle: p.monthFolder,
         excerpt: p.excerpt || '',
-        imageUrl: cfg.showPictures && p.heroImage ? safeImg(p.heroImage) : '',
+        imageUrl: cfg.showPictures && p.heroImage ? remapLegacyBrokenAssetUrl(p.heroImage, REAL_DEFAULT_IMAGES.arch) : '',
         badge: p.featured ? 'Featured Post' : 'Article',
         icon: 'file-text',
         ctaLabel: allowPostLinks ? 'Read Article' : '',
@@ -1131,15 +1188,19 @@ export function renderCardStackStaticHtml(
     .map((card, idx) => {
       const img =
         cfg.showPictures && card.imageUrl
-          ? `<div class="vsl-cs-media"><img src="${esc(card.imageUrl)}" alt="${esc(card.title)}" loading="lazy" draggable="false" /></div>`
+          ? `<div class="vsl-cs-media"><img src="${esc(card.imageUrl)}" alt="${esc(card.title)}" loading="eager" referrerpolicy="no-referrer" draggable="false" /></div>`
           : '';
       const ico =
         card.icon && card.icon !== 'none'
           ? `<span class="vsl-cs-ico">${renderIconSvg(card.icon, { size: 14 })}</span>`
           : '';
+      const cardHref = card.ctaUrl && card.ctaUrl.trim() ? safeUrl(card.ctaUrl.trim(), '') : '';
+      const titleHtml = cardHref
+        ? `<h4 class="vsl-cs-title"><a class="vsl-cs-title-link" href="${esc(cardHref)}">${esc(card.title)}</a></h4>`
+        : `<h4 class="vsl-cs-title">${esc(card.title)}</h4>`;
       const cta =
-        card.ctaLabel && card.ctaUrl
-          ? `<a class="vsl-cs-cta" href="${esc(safeUrl(card.ctaUrl, '#'))}">${esc(card.ctaLabel)} &rarr;</a>`
+        card.ctaLabel && cardHref
+          ? `<a class="vsl-cs-cta" href="${esc(cardHref)}">${esc(card.ctaLabel)} &rarr;</a>`
           : '';
       return `<article class="vsl-cs-card" data-cs-idx="${idx}" style="--vsl-cs-accent:${esc(card.accentColor || cfg.accentColor)};">
         ${img}
@@ -1148,7 +1209,7 @@ export function renderCardStackStaticHtml(
             ${card.badge ? `<span class="vsl-cs-badge">${ico}${esc(card.badge)}</span>` : ''}
             ${card.subtitle ? `<span class="vsl-cs-sub">${esc(card.subtitle)}</span>` : ''}
           </div>
-          <h4 class="vsl-cs-title">${esc(card.title)}</h4>
+          ${titleHtml}
           ${card.excerpt ? `<p class="vsl-cs-excerpt">${esc(card.excerpt)}</p>` : ''}
           ${cta}
         </div>

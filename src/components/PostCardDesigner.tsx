@@ -25,6 +25,7 @@ import {
   Sun,
   Tag,
   Trash2,
+  Video,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -60,11 +61,14 @@ import {
 } from '../utils/postCardCatalog';
 import {
   DEFAULT_POST_CARD_DESIGN,
+  DEFAULT_VIDEO_BACKGROUND_CONFIG,
   isFlipFlopAnimation,
   normalizePostCardDesign,
+  normalizeVideoBackgroundConfig,
   sortPostsByOrder,
 } from '../utils/postCardDesign';
 import { PostCardPreview } from './PostCardPreview';
+import { VideoPostCardSection } from './VideoPostCardSection';
 
 interface PostCardDesignerProps {
   state: CmsStateBundle;
@@ -167,7 +171,7 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({
     [state.postCardTemplates]
   );
 
-  const [studioMode, setStudioMode] = useState<'library' | 'creator'>('library');
+  const [studioMode, setStudioMode] = useState<'library' | 'creator' | 'video'>('library');
   const [categoryFilter, setCategoryFilter] = useState<'all' | PostCardCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -426,6 +430,29 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({
             >
               <Palette className="w-3.5 h-3.5" />
               <span>Card Creator</span>
+            </button>
+            <button
+              type="button"
+              data-testid="post-card-video-tab"
+              onClick={() => {
+                setDraft((prev) => ({
+                  ...prev,
+                  videoBackground: normalizeVideoBackgroundConfig({
+                    ...DEFAULT_VIDEO_BACKGROUND_CONFIG,
+                    ...(prev.videoBackground || {}),
+                    enabled: true,
+                  }),
+                }));
+                setStudioMode('video');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+                studioMode === 'video'
+                  ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-sky-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>Background Video Card</span>
             </button>
           </div>
 
@@ -718,6 +745,23 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({
             </div>
           )}
         </div>
+      ) : studioMode === 'video' ? (
+        /* ═══════════════════════════════════════════════════════════════════ */
+        /* VIEW 3: BACKGROUND VIDEO POST CARD STUDIO                           */
+        /* ═══════════════════════════════════════════════════════════════════ */
+        <VideoPostCardSection
+          state={state}
+          activeTheme={activeTheme}
+          samplePosts={samplePosts}
+          mediaByUrl={mediaByUrl}
+          draft={draft}
+          cardName={cardName}
+          busy={busy}
+          onCardNameChange={setCardName}
+          onUpdateDraft={(updater) => setDraft(updater)}
+          onSaveAsNewCard={handleSaveAsNewCard}
+          onApplyToSite={handleApplyToSite}
+        />
       ) : (
         /* ═══════════════════════════════════════════════════════════════════ */
         /* VIEW 2: FLEXIBLE EVOLVING POST CARD CREATOR                         */

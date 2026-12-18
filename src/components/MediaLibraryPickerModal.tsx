@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { MediaItem } from '../types/cms';
 
-export type MediaPickerKind = 'all' | 'image' | 'video' | 'audio' | 'visual' | 'av';
+export type MediaPickerKind = 'all' | 'image' | 'video' | 'audio' | 'lottie' | 'visual' | 'av';
 
 export interface MediaLibraryPickerModalProps {
   open: boolean;
@@ -25,12 +25,22 @@ export interface MediaLibraryPickerModalProps {
   onSelect: (items: MediaItem[]) => void;
 }
 
+function isLottieMedia(item: MediaItem): boolean {
+  return (
+    item.kind === 'lottie' ||
+    /\.(lottie|json)(\?|$)/i.test(item.url) ||
+    /\.(lottie|json)$/i.test(item.filename) ||
+    /demo-lottie/i.test(item.url)
+  );
+}
+
 function matchesAccept(item: MediaItem, accept: MediaPickerKind): boolean {
   if (accept === 'all') return true;
   if (accept === 'image') return item.kind === 'image' || item.kind === 'vector' || item.kind === 'animated';
   if (accept === 'visual') return item.kind === 'image' || item.kind === 'vector' || item.kind === 'animated' || item.kind === 'video';
   if (accept === 'video') return item.kind === 'video' || /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(item.url);
   if (accept === 'audio') return item.kind === 'audio' || /\.(mp3|wav|ogg|m4a|flac|aac)(\?|$)/i.test(item.url);
+  if (accept === 'lottie') return isLottieMedia(item);
   if (accept === 'av') {
     return (
       item.kind === 'audio' ||
@@ -60,14 +70,16 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
   onSelect,
 }) => {
   const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<'all' | 'image' | 'video' | 'audio'>(() =>
+  const [tab, setTab] = useState<'all' | 'image' | 'video' | 'audio' | 'lottie'>(() =>
     accept === 'image'
       ? 'image'
       : accept === 'video'
         ? 'video'
         : accept === 'audio'
           ? 'audio'
-          : 'all'
+          : accept === 'lottie'
+            ? 'lottie'
+            : 'all'
   );
   const [pickedIds, setPickedIds] = useState<string[]>([]);
 
@@ -81,7 +93,9 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
           ? 'video'
           : accept === 'audio'
             ? 'audio'
-            : 'all'
+            : accept === 'lottie'
+              ? 'lottie'
+              : 'all'
     );
     if (selectedUrls.length > 0) {
       const urlSet = new Set(selectedUrls);
@@ -108,6 +122,7 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
       if (tab === 'image' && m.kind !== 'image' && m.kind !== 'vector' && m.kind !== 'animated') return false;
       if (tab === 'video' && m.kind !== 'video') return false;
       if (tab === 'audio' && m.kind !== 'audio') return false;
+      if (tab === 'lottie' && !isLottieMedia(m)) return false;
       if (!q) return true;
       return (
         m.title.toLowerCase().includes(q) ||
@@ -197,6 +212,7 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
                   { id: 'image', label: 'Images', show: accept === 'all' || accept === 'visual' },
                   { id: 'video', label: 'Video', show: accept === 'all' || accept === 'visual' || accept === 'av' },
                   { id: 'audio', label: 'Audio', show: accept === 'all' || accept === 'av' },
+                  { id: 'lottie', label: 'Lottie', show: accept === 'all' },
                 ] as const
               )
                 .filter((t) => t.show)
@@ -240,6 +256,7 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
                 const isImg = item.kind === 'image' || item.kind === 'vector' || item.kind === 'animated';
                 const isVid = item.kind === 'video';
                 const isAud = item.kind === 'audio';
+                const isLottie = isLottieMedia(item);
                 return (
                   <button
                     key={item.id}
@@ -259,6 +276,13 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                         />
+                      ) : isLottie ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-cyan-950 to-slate-950 text-cyan-300">
+                          <Sparkles className="w-8 h-8" />
+                          <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/30">
+                            Lottie JSON
+                          </span>
+                        </div>
                       ) : isVid ? (
                         <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-800 to-slate-950 text-sky-300">
                           <Film className="w-8 h-8" />
@@ -284,12 +308,14 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
                       <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono uppercase bg-slate-950/75 text-white backdrop-blur-xs">
                         {isImg ? (
                           <ImageIcon className="w-2.5 h-2.5" />
+                        ) : isLottie ? (
+                          <Sparkles className="w-2.5 h-2.5" />
                         ) : isVid ? (
                           <Film className="w-2.5 h-2.5" />
                         ) : (
                           <Music className="w-2.5 h-2.5" />
                         )}
-                        {item.kind}
+                        {isLottie ? 'lottie' : item.kind}
                       </span>
 
                       {isSelected && (

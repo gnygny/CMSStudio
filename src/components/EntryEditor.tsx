@@ -31,6 +31,7 @@ import {
   EyeOff,
   AlertTriangle,
   FolderOpen,
+  GripVertical,
 } from 'lucide-react';
 import type {
   BaseEntry,
@@ -44,10 +45,13 @@ import type {
   EntryRevision,
   EntryStatus,
   ImageEffectsConfig,
+  LayoutGridConfig,
   MediaItem,
   PageEntry,
   PostEntry,
+  ResizableBoxConfig,
   ScrollEffectType,
+  TabsBlockConfig,
 } from '../types/cms';
 import {
   computeInboundLinks,
@@ -162,6 +166,8 @@ import {
   MediaLibraryPickerModal,
   type MediaPickerKind,
 } from './MediaLibraryPickerModal';
+import { AnimatedLottieIcon } from './AnimatedLottieIcon';
+import { reorderArrayByIndex } from '../utils/dragReorder';
 
 interface EntryEditorProps {
   kind: 'post' | 'page';
@@ -181,6 +187,7 @@ function buildContentSnapshot(e: PostEntry | PageEntry): string {
     slug: e.slug,
     monthFolder: e.monthFolder,
     status: e.type === 'post' && e.status === 'scheduled' ? 'draft' : e.status,
+    hidden: Boolean(e.hidden),
     scheduledAt: e.type === 'page' ? e.scheduledAt || '' : '',
     excerpt: e.excerpt,
     editorMode: e.editorMode,
@@ -326,6 +333,8 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
     Record<string, ContentBlockType>
   >({});
   const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
+  const [dragBlockIdx, setDragBlockIdx] = useState<number | null>(null);
+  const [dropBlockIdx, setDropBlockIdx] = useState<number | null>(null);
 
   const isDirty = useMemo(
     () => buildContentSnapshot(draft) !== baselineSnapshot,
@@ -603,10 +612,12 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
   const moveBlock = (index: number, delta: number) => {
     const target = index + delta;
     if (target < 0 || target >= draft.blocks.length) return;
-    const next = [...draft.blocks];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    setDraft((prev) => ({ ...prev, blocks: next }));
+    setDraft((prev) => ({ ...prev, blocks: reorderArrayByIndex(prev.blocks, index, target) }));
+  };
+
+  const reorderBlock = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setDraft((prev) => ({ ...prev, blocks: reorderArrayByIndex(prev.blocks, fromIdx, toIdx) }));
   };
 
   const removeBlock = (id: string) => {
@@ -649,24 +660,76 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
     let rewrittenMd = draft.contentMarkdown;
     let rewrittenHtml = draft.contentHtml;
     let rewrittenBlocks = draft.blocks;
+    const rewriteBlocksRecursive = (
+      list: ContentBlock[],
+      mode: 'normalize-headings' | 'strip-obsolete-js'
+    ): ContentBlock[] =>
+      list.map((b) => {
+        let nextData: Record<string, unknown> = { ...b.data };
+        if (mode === 'normalize-headings') {
+          if (b.type === 'heading' && (!nextData.level || Number(nextData.level) === 1)) {
+            nextData.level = 2;
+          }
+        } else if (mode === 'strip-obsolete-js') {
+          for (const key of ['text', 'html', 'code', 'caption', 'subtitle', 'label']) {
+            if (typeof nextData[key] === 'string' && /<script/i.test(nextData[key] as string)) {
+              nextData[key] = (nextData[key] as string).replace(/<script[\s\S]*?<\/script>/gi, '');
+            }
+          }
+        }
+        if (b.type === 'layout_grid' && nextData.layoutGrid && typeof nextData.layoutGrid === 'object') {
+          const lg = nextData.layoutGrid as LayoutGridConfig;
+          if (Array.isArray(lg.columns)) {
+            nextData = {
+              ...nextData,
+              layoutGrid: {
+                ...lg,
+                columns: lg.columns.map((col) => ({
+                  ...col,
+                  blocks: Array.isArray(col.blocks) ? rewriteBlocksRecursive(col.blocks, mode) : col.blocks,
+                })),
+              },
+            };
+          }
+        } else if (b.type === 'resizable_box' && nextData.resizableBox && typeof nextData.resizableBox === 'object') {
+          const rb = nextData.resizableBox as ResizableBoxConfig;
+          if (Array.isArray(rb.blocks)) {
+            nextData = {
+              ...nextData,
+              resizableBox: {
+                ...rb,
+                blocks: rewriteBlocksRecursive(rb.blocks, mode),
+              },
+            };
+          }
+        } else if (b.type === 'tabs' && nextData.tabsBlock && typeof nextData.tabsBlock === 'object') {
+          const tb = nextData.tabsBlock as TabsBlockConfig;
+          if (Array.isArray(tb.tabs)) {
+            nextData = {
+              ...nextData,
+              tabsBlock: {
+                ...tb,
+                tabs: tb.tabs.map((tab) => ({
+                  ...tab,
+                  blocks: Array.isArray(tab.blocks) ? rewriteBlocksRecursive(tab.blocks, mode) : tab.blocks,
+                })),
+              },
+            };
+          }
+        }
+        return { ...b, data: nextData };
+      });
+
     if (rule === 'normalize-headings') {
       rewrittenMd = rewrittenMd.replace(/^#\s+/gm, '## ');
       rewrittenHtml = rewrittenHtml
         .replace(/<h1(\b[^>]*)>/gi, '<h2$1>')
         .replace(/<\/h1>/gi, '</h2>');
-      rewrittenBlocks = rewrittenBlocks.map((b) =>
-        b.type === 'heading' && (!b.data.level || Number(b.data.level) === 1)
-          ? { ...b, data: { ...b.data, level: 2 } }
-          : b
-      );
+      rewrittenBlocks = rewriteBlocksRecursive(rewrittenBlocks, 'normalize-headings');
     } else if (rule === 'strip-obsolete-js') {
       rewrittenMd = rewrittenMd.replace(/<script[\s\S]*?<\/script>/gi, '');
       rewrittenHtml = rewrittenHtml.replace(/<script[\s\S]*?<\/script>/gi, '');
-      rewrittenBlocks = rewrittenBlocks.map((b) =>
-        typeof b.data.text === 'string' && /<script/i.test(b.data.text)
-          ? { ...b, data: { ...b.data, text: b.data.text.replace(/<script[\s\S]*?<\/script>/gi, '') } }
-          : b
-      );
+      rewrittenBlocks = rewriteBlocksRecursive(rewrittenBlocks, 'strip-obsolete-js');
     }
     const nowIso = new Date().toISOString();
     const safeStatus: EntryStatus =
@@ -1968,6 +2031,8 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         return (
           <SplitButtonBlockEditor
             value={block.data.splitButton}
+            pages={state.pages}
+            posts={state.posts}
             onChange={(splitButton) => patchBlock({ splitButton })}
           />
         );
@@ -1983,6 +2048,8 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
           <ExpandableCardBlockEditor
             value={block.data.expandableCard}
             media={state.media}
+            pages={state.pages}
+            posts={state.posts}
             onChange={(expandableCard) => patchBlock({ expandableCard })}
           />
         );
@@ -1997,6 +2064,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         return (
           <LottieBlockEditor
             value={block.data.lottieBlock}
+            media={state.media}
             onChange={(lottieBlock) => patchBlock({ lottieBlock })}
           />
         );
@@ -2011,6 +2079,8 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         return (
           <AnnouncementBarBlockEditor
             value={block.data.announcementBar}
+            pages={state.pages}
+            posts={state.posts}
             onChange={(announcementBar) => patchBlock({ announcementBar })}
           />
         );
@@ -2041,6 +2111,8 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
           <CardStackBlockEditor
             value={block.data.cardStack}
             media={state.media}
+            pages={state.pages}
+            posts={state.posts}
             onChange={(cardStack) => patchBlock({ cardStack })}
           />
         );
@@ -2316,21 +2388,71 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             {draft.editorMode === 'blocks' && (
               <div className="p-5 space-y-4">
                 {draft.blocks.length === 0 && (
-                  <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
-                    No blocks yet. Add a Heading, Paragraph, Gallery, Plyr Media, or Array List block below.
+                  <div className="py-10 px-4 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/40 flex flex-col items-center gap-2.5">
+                    <AnimatedLottieIcon name="blocks" size={44} />
+                    <div className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                      Start composing your modular blocks
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md">
+                      Add a Heading, Paragraph, Gallery, Plyr Media, Charts, or UI block below, then drag any block by its grip handle to reorder.
+                    </p>
                   </div>
                 )}
 
                 {draft.blocks.map((block, idx) => (
                   <div
                     key={block.id}
-                    className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 space-y-3"
+                    draggable
+                    data-block-index={idx}
+                    onDragStart={(e) => {
+                      const tag = (e.target as HTMLElement | null)?.tagName;
+                      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') {
+                        e.preventDefault();
+                        return;
+                      }
+                      setDragBlockIdx(idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(idx));
+                    }}
+                    onDragOver={(e) => {
+                      if (dragBlockIdx === null) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dropBlockIdx !== idx) setDropBlockIdx(idx);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragBlockIdx !== null && dragBlockIdx !== idx) {
+                        reorderBlock(dragBlockIdx, idx);
+                      }
+                      setDragBlockIdx(null);
+                      setDropBlockIdx(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragBlockIdx(null);
+                      setDropBlockIdx(null);
+                    }}
+                    className={`vsl-dnd-row p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-3 ${
+                      dragBlockIdx === idx ? 'is-dragging' : ''
+                    } ${dropBlockIdx === idx && dragBlockIdx !== idx ? 'is-drop-target' : ''}`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400 capitalize">
-                        {idx + 1}. {block.type.replace('_', ' ')} block
-                      </span>
-                      <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="vsl-dnd-handle inline-flex items-center justify-center p-1 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition-colors"
+                          title="Drag to reorder block"
+                          aria-label={`Drag handle for block ${idx + 1}`}
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </span>
+                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-semibold shrink-0">
+                          {idx + 1}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 capitalize truncate">
+                          {block.type.replace(/_/g, ' ')} block
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 flex-wrap">
                         <select
                           aria-label={`Scroll animation for block ${idx + 1}`}
                           value={block.data.scrollEffect || 'none'}

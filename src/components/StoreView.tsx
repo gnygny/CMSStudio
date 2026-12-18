@@ -31,6 +31,7 @@ import { slugify } from '../utils/blueprints';
 import { triggerInvoicePdfDownload } from '../utils/invoicePdf';
 import { PaymentSecretsCard } from './PaymentSecretsCard';
 import { CheckoutModal } from './CheckoutModal';
+import { AnimatedLottieIcon } from './AnimatedLottieIcon';
 
 interface StoreViewProps {
   state: CmsStateBundle;
@@ -218,21 +219,26 @@ export const StoreView: React.FC<StoreViewProps> = ({ state, onStateChange }) =>
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Store, Shopping Cart &amp; Checkout
-            </h1>
-            {storeHidden && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                <EyeOff className="w-3 h-3" />
-                Hidden from Site
-              </span>
-            )}
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-800/70 flex items-center justify-center shrink-0">
+            <AnimatedLottieIcon name="store" size={34} />
           </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Select editions and options, manage your shopping cart, apply coupons, and complete multi-gateway payments
-          </p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+                Store, Shopping Cart &amp; Checkout
+              </h1>
+              {storeHidden && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                  <EyeOff className="w-3 h-3" />
+                  Hidden from Site
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Select editions and options, manage your shopping cart, apply coupons, and complete multi-gateway payments
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">

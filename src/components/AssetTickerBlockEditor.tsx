@@ -62,6 +62,7 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
   const [showInstrumentFinder, setShowInstrumentFinder] = useState(true);
   const [selectedGroupId, setSelectedGroupId] = useState<string>(ASSET_TICKER_GROUPS[0]?.id || '');
   const [finderQuery, setFinderQuery] = useState('');
+  const [finderCategory, setFinderCategory] = useState<'all' | AssetTickerCategory>('all');
   const [selectedCatalogIds, setSelectedCatalogIds] = useState<string[]>([]);
   const [previewPeriod, setPreviewPeriod] = useState<AssetHistoryPeriod>(cfg.defaultPeriod || '1M');
   const [activeChartAssetId, setActiveChartAssetId] = useState<string>(
@@ -91,9 +92,12 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
   const sentiment = useMemo(() => computeOverallMarketSentiment(visibleAssets), [visibleAssets]);
   const designMeta = ASSET_TICKER_DESIGNS.find((d) => d.id === cfg.design) || ASSET_TICKER_DESIGNS[0];
 
-  const catalogMatches = useMemo(() => searchInstrumentCatalog(finderQuery, 'all'), [finderQuery]);
+  const catalogMatches = useMemo(
+    () => searchInstrumentCatalog(finderQuery, finderCategory),
+    [finderQuery, finderCategory]
+  );
   const existingKeys = useMemo(
-    () => new Set(cfg.assets.map((a) => `${a.symbol.toUpperCase()}:${(a.mic || '').toUpperCase()}`)),
+    () => new Set(cfg.assets.map((a) => `${a.category}:${a.symbol.toUpperCase()}:${(a.mic || '').toUpperCase()}`)),
     [cfg.assets]
   );
 
@@ -101,7 +105,7 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
     const toAdd: AssetTickerItem[] = [];
     const seen = new Set(existingKeys);
     for (const item of items) {
-      const k = `${item.symbol.toUpperCase()}:${(item.mic || '').toUpperCase()}`;
+      const k = `${item.category}:${item.symbol.toUpperCase()}:${(item.mic || '').toUpperCase()}`;
       if (seen.has(k)) continue;
       seen.add(k);
       toAdd.push({
@@ -112,10 +116,12 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
     }
     if (toAdd.length === 0) return;
     const nextCats = Array.from(new Set([...cfg.showCategories, ...toAdd.map((a) => a.category)]));
+    setActiveChartAssetId(toAdd[0].id);
     patch({
       assets: [...cfg.assets, ...toAdd],
       showCategories: nextCats,
-      selectedChartAssetId: cfg.selectedChartAssetId || toAdd[0].id,
+      selectedChartAssetId: toAdd[0].id,
+      ...(cfg.displayMode === 'single' ? { singleAssetId: toAdd[0].id } : {}),
     });
     setSelectedCatalogIds([]);
   };
@@ -156,7 +162,8 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
     const nextAssets = cfg.assets.map((a) => {
       const vol = a.category === 'bank-stablecoin' ? 0.0006 : a.category === 'bank-equity' ? 0.008 : 0.018;
       const deltaPct = (Math.random() - 0.48) * vol * 100;
-      const nextPrice = Math.max(0.01, Number((a.priceUsd * (1 + deltaPct / 100)).toFixed(a.priceUsd >= 10 ? 2 : 4)));
+      const decimals = a.priceUsd < 0.01 ? 6 : a.priceUsd < 10 ? 4 : 2;
+      const nextPrice = Math.max(1e-6, Number((a.priceUsd * (1 + deltaPct / 100)).toFixed(decimals)));
       const nextChange = Number((a.change24hPct + deltaPct * 0.45).toFixed(2));
       const nextRegime = computeMarketRegime(nextPrice, a.athUsd, nextChange);
       const nextSpark = [...(a.sparkline || [a.priceUsd]).slice(-6), nextPrice];
@@ -171,26 +178,57 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
     patch({ assets: nextAssets });
   };
 
-  const addCustomAsset = () => {
-    const newItem: AssetTickerItem = {
-      id: `ast-${Date.now().toString(36)}`,
-      symbol: 'UBSG.SW',
-      mic: 'XSWX',
-      exchangeLabel: 'SIX Swiss',
-      name: 'UBS Group AG',
-      category: 'bank-equity',
-      issuer: 'SIX Swiss Exchange',
-      priceUsd: 34.15,
-      change24hPct: 1.15,
-      marketCapUsd: 111800000000,
-      volume24hUsd: 540000000,
-      athUsd: 36.9,
-      circulatingSupply: 3273000000,
-      supplyUnit: 'SHS',
-      marketRegime: 'bull',
-      sparkline: [32.8, 33.1, 33.4, 33.8, 34.15],
-    };
-    patch({ assets: [...cfg.assets, newItem] });
+  const addCustomAsset = (category: AssetTickerCategory = 'bank-equity', symbolSeed?: string) => {
+    const cleanSym = (symbolSeed || (category === 'crypto' ? 'TOKEN' : 'UBSG.SW'))
+      .toUpperCase()
+      .replace(/[^A-Z0-9.-]/g, '')
+      .slice(0, 12) || (category === 'crypto' ? 'TOKEN' : 'BANK');
+    const newItem: AssetTickerItem =
+      category === 'crypto'
+        ? {
+            id: `ast-${Date.now().toString(36)}`,
+            symbol: cleanSym,
+            coingeckoId: cleanSym.toLowerCase(),
+            mic: '',
+            exchangeLabel: 'Crypto Spot',
+            name: `${cleanSym} Token`,
+            category: 'crypto',
+            issuer: `${cleanSym} Network`,
+            priceUsd: 1.0,
+            change24hPct: 1.25,
+            marketCapUsd: 250000000,
+            volume24hUsd: 18000000,
+            athUsd: 2.5,
+            circulatingSupply: 250000000,
+            supplyUnit: cleanSym,
+            marketRegime: 'bull',
+            sparkline: [0.96, 0.97, 0.98, 0.99, 1.0],
+          }
+        : {
+            id: `ast-${Date.now().toString(36)}`,
+            symbol: cleanSym,
+            mic: category === 'bank-stablecoin' ? 'XSTB' : 'XSWX',
+            exchangeLabel: category === 'bank-stablecoin' ? 'Regulated Reserve' : 'SIX Swiss',
+            name: category === 'bank-stablecoin' ? `${cleanSym} Reserve Coin` : `${cleanSym} Bank Equity`,
+            category,
+            issuer: category === 'bank-stablecoin' ? 'Regulated Trust' : 'Listed Bank Exchange',
+            priceUsd: category === 'bank-stablecoin' ? 1.0 : 34.15,
+            change24hPct: category === 'bank-stablecoin' ? 0.01 : 1.15,
+            marketCapUsd: 111800000000,
+            volume24hUsd: 540000000,
+            athUsd: category === 'bank-stablecoin' ? 1.02 : 36.9,
+            circulatingSupply: 3273000000,
+            supplyUnit: category === 'bank-stablecoin' ? cleanSym : 'SHS',
+            marketRegime: category === 'bank-stablecoin' ? 'neutral' : 'bull',
+            sparkline: category === 'bank-stablecoin' ? [1.0, 1.0, 1.0, 1.0] : [32.8, 33.1, 33.4, 33.8, 34.15],
+          };
+    const nextCats = Array.from(new Set([...cfg.showCategories, newItem.category]));
+    setActiveChartAssetId(newItem.id);
+    patch({
+      assets: [...cfg.assets, newItem],
+      showCategories: nextCats,
+      selectedChartAssetId: newItem.id,
+    });
     setShowAssetTable(true);
   };
 
@@ -273,14 +311,45 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
             )}
           </div>
 
-          {/* Search input + quick MIC chips */}
+          {/* Instrument Class Tabs (Clear Crypto vs Bank Equities separation) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'All Instruments' },
+                { id: 'crypto', label: 'Crypto Tokens' },
+                { id: 'bank-equity', label: 'Bank Equities (ISO MIC)' },
+                { id: 'bank-stablecoin', label: 'Bank Stablecoins' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFinderCategory(tab.id)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  finderCategory === tab.id
+                    ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                    : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Search input + quick Bank MIC chips */}
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 text-[var(--muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 value={finderQuery}
                 onChange={(e) => setFinderQuery(e.target.value)}
-                placeholder="Search Ticker (BTC, JPM, BNP.PA, EURCV) or MIC (XNYS, XPAR, XLON, XSWX, XETR, XCRY)..."
+                placeholder={
+                  finderCategory === 'crypto'
+                    ? 'Search Crypto Token (BTC, ETH, XPR, XRP, SOL, LINK, SUI, HBAR)...'
+                    : finderCategory === 'bank-equity'
+                      ? 'Search Bank Equity (JPM, BNP.PA, HSBC) or ISO MIC (XNYS, XPAR, XLON, XSWX)...'
+                      : 'Search Crypto Token (BTC, XPR, XRP) or Bank Equity / MIC (JPM, XNYS, XPAR, XLON)...'
+                }
                 className="input-base text-xs pl-8"
               />
             </div>
@@ -295,29 +364,36 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mr-1">
-              MIC Venues:
-            </span>
-            {MIC_DIRECTORY.map((entry) => {
-              const isSelected = finderQuery.toUpperCase() === entry.mic;
-              return (
-                <button
-                  key={entry.mic}
-                  type="button"
-                  title={`${entry.venue} (${entry.region})`}
-                  onClick={() => setFinderQuery(isSelected ? '' : entry.mic)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
-                    isSelected
-                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                      : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)] hover:border-[var(--accent)]'
-                  }`}
-                >
-                  {entry.mic}
-                </button>
-              );
-            })}
-          </div>
+          {finderCategory !== 'crypto' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] mr-1">
+                Bank ISO MIC Venues:
+              </span>
+              {MIC_DIRECTORY.map((entry) => {
+                const isSelected = finderQuery.toUpperCase() === entry.mic;
+                return (
+                  <button
+                    key={entry.mic}
+                    type="button"
+                    title={`${entry.venue} (${entry.region})`}
+                    onClick={() => {
+                      if (finderCategory === 'all') {
+                        setFinderCategory(entry.mic === 'XSTB' ? 'bank-stablecoin' : 'bank-equity');
+                      }
+                      setFinderQuery(isSelected ? '' : entry.mic);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    {entry.mic}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Add Asset Group Selector */}
           <div className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] space-y-2">
@@ -396,9 +472,13 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
           {/* Catalog Search Results (One-by-one + multi-select checkbox) */}
           <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 pr-1">
             {catalogMatches.map((inst) => {
-              const key = `${inst.symbol.toUpperCase()}:${(inst.mic || '').toUpperCase()}`;
+              const key = `${inst.category}:${inst.symbol.toUpperCase()}:${(inst.mic || '').toUpperCase()}`;
               const alreadyAdded = existingKeys.has(key);
               const checked = selectedCatalogIds.includes(inst.id);
+              const venueBadge =
+                inst.category === 'crypto'
+                  ? 'CRYPTO'
+                  : inst.mic || (inst.category === 'bank-stablecoin' ? 'XSTB' : 'BANK');
               return (
                 <div
                   key={inst.id}
@@ -420,7 +500,17 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-bold text-[11px] text-[var(--ink)]">{inst.symbol}</span>
-                        <span className="font-mono text-[10px] text-[var(--muted)]">{inst.mic}</span>
+                        <span
+                          className={`font-mono text-[9px] px-1 py-0.25 rounded border ${
+                            inst.category === 'crypto'
+                              ? 'border-cyan-500/40 text-cyan-600 dark:text-cyan-400 bg-cyan-500/10'
+                              : inst.category === 'bank-stablecoin'
+                                ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                                : 'border-amber-500/40 text-amber-700 dark:text-amber-300 bg-amber-500/10'
+                          }`}
+                        >
+                          {venueBadge}
+                        </span>
                       </div>
                       <div className="text-[10px] text-[var(--muted)] truncate">{inst.name}</div>
                     </div>
@@ -433,7 +523,7 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                     <button
                       type="button"
                       onClick={() => addCatalogItems([inst])}
-                      className="px-2 py-0.5 rounded bg-[var(--accent)]/12 text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white text-[10px] font-semibold shrink-0 transition-colors"
+                      className="px-2 py-0.5 rounded bg-[var(--accent)]/12 text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white text-[10px] font-semibold shrink-0 transition-colors cursor-pointer"
                     >
                       + Add
                     </button>
@@ -442,8 +532,22 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
               );
             })}
             {catalogMatches.length === 0 && (
-              <div className="col-span-full text-center py-4 text-xs text-[var(--muted)]">
-                No matching ticker or MIC found. Use &ldquo;Edit Assets&rdquo; to add any custom symbol and MIC.
+              <div className="col-span-full flex flex-wrap items-center justify-center gap-2 py-4 text-xs text-[var(--muted)]">
+                <span>No catalog entry for &ldquo;{finderQuery}&rdquo;.</span>
+                <button
+                  type="button"
+                  onClick={() => addCustomAsset('crypto', finderQuery)}
+                  className="px-2.5 py-1 rounded bg-cyan-600 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  + Add Custom Crypto ({finderQuery.toUpperCase()})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addCustomAsset('bank-equity', finderQuery)}
+                  className="px-2.5 py-1 rounded bg-slate-700 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  + Add Custom Bank Equity
+                </button>
               </div>
             )}
           </div>
@@ -753,7 +857,7 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                 >
                   {visibleAssets.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.symbol} ({a.mic || 'XCRY'}) — {a.name}
+                      {a.symbol} ({a.category === 'crypto' ? 'CRYPTO' : a.mic || 'BANK'}) — {a.name}
                     </option>
                   ))}
                 </select>
@@ -978,11 +1082,9 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                   <div>
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono font-bold text-xs">{asset.symbol}</span>
-                      {asset.mic && (
-                        <span className="font-mono text-[9px] opacity-65 px-1 py-0.5 rounded border border-current/15">
-                          {asset.mic}
-                        </span>
-                      )}
+                      <span className="font-mono text-[9px] opacity-70 px-1 py-0.5 rounded border border-current/15">
+                        {asset.category === 'crypto' ? 'CRYPTO' : asset.mic || 'BANK'}
+                      </span>
                       <span className="text-[10px] opacity-65 truncate max-w-[100px]">{asset.name}</span>
                     </div>
                     <div className="text-[10px] opacity-55 mt-0.5">
@@ -1062,11 +1164,24 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
       {/* Collapsible Asset Dataset Editor (includes MIC column) */}
       {showAssetTable && (
         <div className="p-3 rounded-lg bg-[var(--canvas)] border border-[var(--border)] space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--ink)]">Tracked Bank &amp; Crypto Assets</span>
-            <button type="button" onClick={addCustomAsset} className="btn-primary px-2.5 py-1 text-[11px]">
-              <Plus className="w-3 h-3" /> Add Custom Row
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => addCustomAsset('crypto')}
+                className="btn-secondary px-2.5 py-1 text-[11px]"
+              >
+                <Plus className="w-3 h-3" /> Add Crypto Token
+              </button>
+              <button
+                type="button"
+                onClick={() => addCustomAsset('bank-equity')}
+                className="btn-primary px-2.5 py-1 text-[11px]"
+              >
+                <Plus className="w-3 h-3" /> Add Bank Equity
+              </button>
+            </div>
           </div>
           <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
             {cfg.assets.map((asset) => (
@@ -1080,12 +1195,23 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                   placeholder="Ticker"
                   className="input-base text-xs font-mono"
                 />
-                <input
-                  value={asset.mic || ''}
-                  onChange={(e) => updateAsset(asset.id, { mic: e.target.value.toUpperCase().slice(0, 8) })}
-                  placeholder="MIC (XNYS)"
-                  className="input-base text-xs font-mono"
-                />
+                {asset.category === 'crypto' ? (
+                  <input
+                    value={asset.coingeckoId || ''}
+                    onChange={(e) => updateAsset(asset.id, { coingeckoId: e.target.value.toLowerCase() })}
+                    placeholder="CoinGecko ID (proton)"
+                    title="CoinGecko Token ID for live crypto quotes"
+                    className="input-base text-xs font-mono"
+                  />
+                ) : (
+                  <input
+                    value={asset.mic || ''}
+                    onChange={(e) => updateAsset(asset.id, { mic: e.target.value.toUpperCase().slice(0, 8) })}
+                    placeholder="ISO MIC (XNYS)"
+                    title="ISO 10383 Bank Market Identifier Code"
+                    className="input-base text-xs font-mono"
+                  />
+                )}
                 <input
                   value={asset.name}
                   onChange={(e) => updateAsset(asset.id, { name: e.target.value })}

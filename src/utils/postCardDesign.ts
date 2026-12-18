@@ -9,12 +9,59 @@ import type {
   PostCardShadowOrientation,
   PostCardSize,
   PostCardTitleStyle,
+  PostCardVideoAlign,
+  PostCardVideoBackgroundConfig,
+  PostCardVideoFontFamily,
+  PostCardVideoOverlayStyle,
+  PostCardVideoPosition,
   PostEntry,
   ThemeConfig,
 } from '../types/cms';
-import { sanitizeCssColor } from './security';
+import { sanitizeCssColor, sanitizeMediaUrl } from './security';
 
 const MAX_VOTERS_PER_POST = 2000;
+
+export const DEFAULT_VIDEO_BACKGROUND_CONFIG: PostCardVideoBackgroundConfig = {
+  enabled: false,
+  videoUrl: '',
+  posterUrl: '',
+  objectFit: 'cover',
+  playbackRate: 1,
+  minHeightPx: 360,
+  overlayStyle: 'gradient-bottom',
+  overlayColor: '#020617',
+  overlayOpacity: 0.56,
+  contentAlign: 'left',
+  contentPosition: 'bottom',
+  paddingX: 24,
+  paddingY: 24,
+  contentGapPx: 10,
+  fontFamily: 'sans',
+  showTitle: true,
+  titleSizePx: 24,
+  titleWeight: '800',
+  titleColor: '#ffffff',
+  titleMarginTopPx: 0,
+  titleMarginBottomPx: 4,
+  titleShadow: true,
+  showContent: true,
+  contentSizePx: 14,
+  contentColor: '#e2e8f0',
+  contentMarginTopPx: 0,
+  contentMarginBottomPx: 6,
+  contentMaxLines: 3,
+  showTags: true,
+  tagsSizePx: 11,
+  tagsMarginTopPx: 4,
+  tagsMarginBottomPx: 0,
+  tagTextColor: '#f8fafc',
+  tagBgColor: 'rgba(15, 23, 42, 0.58)',
+  tagBorderColor: 'rgba(255, 255, 255, 0.28)',
+  tagRadiusPx: 999,
+  showMeta: true,
+  metaColor: '#cbd5e1',
+  showFooterActions: true,
+};
 
 export const DEFAULT_POST_CARD_DESIGN: PostCardDesignConfig = {
   preset: 'swiss-editorial',
@@ -214,11 +261,145 @@ export const POST_CARD_PRESETS: PostCardPresetDefinition[] = [
   },
 ];
 
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function sanitizePostCardVideoUrl(raw: unknown): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  const safe = sanitizeMediaUrl(trimmed);
+  return safe === '#' ? '' : safe;
+}
+
+export function normalizeVideoBackgroundConfig(
+  raw?: Partial<PostCardVideoBackgroundConfig>
+): PostCardVideoBackgroundConfig {
+  const v = raw || {};
+  const allowedAlign: PostCardVideoAlign[] = ['left', 'center', 'right'];
+  const allowedPosition: PostCardVideoPosition[] = ['top', 'center', 'bottom', 'space-between'];
+  const allowedOverlay: PostCardVideoOverlayStyle[] = ['solid', 'gradient-bottom', 'gradient-top', 'vignette'];
+  const allowedFonts: PostCardVideoFontFamily[] = ['sans', 'serif', 'mono', 'display', 'condensed'];
+  const allowedWeights: PostCardVideoBackgroundConfig['titleWeight'][] = ['500', '600', '700', '800', '900'];
+  const allowedLines: PostCardVideoBackgroundConfig['contentMaxLines'][] = [2, 3, 4, 6];
+
+  const contentAlign = allowedAlign.includes(v.contentAlign as PostCardVideoAlign)
+    ? (v.contentAlign as PostCardVideoAlign)
+    : DEFAULT_VIDEO_BACKGROUND_CONFIG.contentAlign;
+  const contentPosition = allowedPosition.includes(v.contentPosition as PostCardVideoPosition)
+    ? (v.contentPosition as PostCardVideoPosition)
+    : DEFAULT_VIDEO_BACKGROUND_CONFIG.contentPosition;
+  const overlayStyle = allowedOverlay.includes(v.overlayStyle as PostCardVideoOverlayStyle)
+    ? (v.overlayStyle as PostCardVideoOverlayStyle)
+    : DEFAULT_VIDEO_BACKGROUND_CONFIG.overlayStyle;
+  const fontFamily = allowedFonts.includes(v.fontFamily as PostCardVideoFontFamily)
+    ? (v.fontFamily as PostCardVideoFontFamily)
+    : DEFAULT_VIDEO_BACKGROUND_CONFIG.fontFamily;
+  const titleWeight = allowedWeights.includes(v.titleWeight as PostCardVideoBackgroundConfig['titleWeight'])
+    ? (v.titleWeight as PostCardVideoBackgroundConfig['titleWeight'])
+    : DEFAULT_VIDEO_BACKGROUND_CONFIG.titleWeight;
+  const contentMaxLines = allowedLines.includes(Number(v.contentMaxLines) as 2 | 3 | 4 | 6)
+    ? (Number(v.contentMaxLines) as 2 | 3 | 4 | 6)
+    : DEFAULT_VIDEO_BACKGROUND_CONFIG.contentMaxLines;
+
+  return {
+    enabled: Boolean(v.enabled),
+    videoUrl: sanitizePostCardVideoUrl(v.videoUrl),
+    posterUrl: sanitizePostCardVideoUrl(v.posterUrl),
+    objectFit: v.objectFit === 'contain' ? 'contain' : 'cover',
+    playbackRate: Math.round(clampNumber(v.playbackRate, 0.4, 2.0, DEFAULT_VIDEO_BACKGROUND_CONFIG.playbackRate) * 100) / 100,
+    minHeightPx: Math.round(clampNumber(v.minHeightPx, 220, 640, DEFAULT_VIDEO_BACKGROUND_CONFIG.minHeightPx)),
+    overlayStyle,
+    overlayColor: sanitizeCssColor(v.overlayColor, DEFAULT_VIDEO_BACKGROUND_CONFIG.overlayColor),
+    overlayOpacity: Math.round(clampNumber(v.overlayOpacity, 0, 0.92, DEFAULT_VIDEO_BACKGROUND_CONFIG.overlayOpacity) * 100) / 100,
+    contentAlign,
+    contentPosition,
+    paddingX: Math.round(clampNumber(v.paddingX, 8, 56, DEFAULT_VIDEO_BACKGROUND_CONFIG.paddingX)),
+    paddingY: Math.round(clampNumber(v.paddingY, 8, 56, DEFAULT_VIDEO_BACKGROUND_CONFIG.paddingY)),
+    contentGapPx: Math.round(clampNumber(v.contentGapPx, 2, 32, DEFAULT_VIDEO_BACKGROUND_CONFIG.contentGapPx)),
+    fontFamily,
+    showTitle: v.showTitle !== false,
+    titleSizePx: Math.round(clampNumber(v.titleSizePx, 14, 44, DEFAULT_VIDEO_BACKGROUND_CONFIG.titleSizePx)),
+    titleWeight,
+    titleColor: sanitizeCssColor(v.titleColor, DEFAULT_VIDEO_BACKGROUND_CONFIG.titleColor),
+    titleMarginTopPx: Math.round(clampNumber(v.titleMarginTopPx, 0, 48, DEFAULT_VIDEO_BACKGROUND_CONFIG.titleMarginTopPx)),
+    titleMarginBottomPx: Math.round(clampNumber(v.titleMarginBottomPx, 0, 48, DEFAULT_VIDEO_BACKGROUND_CONFIG.titleMarginBottomPx)),
+    titleShadow: v.titleShadow !== false,
+    showContent: v.showContent !== false,
+    contentSizePx: Math.round(clampNumber(v.contentSizePx, 11, 24, DEFAULT_VIDEO_BACKGROUND_CONFIG.contentSizePx)),
+    contentColor: sanitizeCssColor(v.contentColor, DEFAULT_VIDEO_BACKGROUND_CONFIG.contentColor),
+    contentMarginTopPx: Math.round(clampNumber(v.contentMarginTopPx, 0, 40, DEFAULT_VIDEO_BACKGROUND_CONFIG.contentMarginTopPx)),
+    contentMarginBottomPx: Math.round(clampNumber(v.contentMarginBottomPx, 0, 40, DEFAULT_VIDEO_BACKGROUND_CONFIG.contentMarginBottomPx)),
+    contentMaxLines,
+    showTags: v.showTags !== false,
+    tagsSizePx: Math.round(clampNumber(v.tagsSizePx, 9, 18, DEFAULT_VIDEO_BACKGROUND_CONFIG.tagsSizePx)),
+    tagsMarginTopPx: Math.round(clampNumber(v.tagsMarginTopPx, 0, 40, DEFAULT_VIDEO_BACKGROUND_CONFIG.tagsMarginTopPx)),
+    tagsMarginBottomPx: Math.round(clampNumber(v.tagsMarginBottomPx, 0, 40, DEFAULT_VIDEO_BACKGROUND_CONFIG.tagsMarginBottomPx)),
+    tagTextColor: sanitizeCssColor(v.tagTextColor, DEFAULT_VIDEO_BACKGROUND_CONFIG.tagTextColor),
+    tagBgColor: sanitizeCssColor(v.tagBgColor, DEFAULT_VIDEO_BACKGROUND_CONFIG.tagBgColor),
+    tagBorderColor: sanitizeCssColor(v.tagBorderColor, DEFAULT_VIDEO_BACKGROUND_CONFIG.tagBorderColor),
+    tagRadiusPx: Math.round(clampNumber(v.tagRadiusPx, 0, 999, DEFAULT_VIDEO_BACKGROUND_CONFIG.tagRadiusPx)),
+    showMeta: v.showMeta !== false,
+    metaColor: sanitizeCssColor(v.metaColor, DEFAULT_VIDEO_BACKGROUND_CONFIG.metaColor),
+    showFooterActions: v.showFooterActions !== false,
+  };
+}
+
+export function getVideoCardFontStack(fontFamily: PostCardVideoFontFamily): string {
+  switch (fontFamily) {
+    case 'serif':
+      return 'Georgia, "Times New Roman", serif';
+    case 'mono':
+      return 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    case 'display':
+      return '"Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif';
+    case 'condensed':
+      return '"Arial Narrow", "Impact", "Oswald", system-ui, sans-serif';
+    case 'sans':
+    default:
+      return 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  }
+}
+
+export function buildVideoOverlayBackgroundCss(
+  overlayColor: string,
+  overlayOpacity: number,
+  overlayStyle: PostCardVideoOverlayStyle
+): string {
+  const safeColor = sanitizeCssColor(overlayColor, '#020617');
+  const op = Math.max(0, Math.min(0.95, overlayOpacity));
+  const softOp = Math.round(op * 0.28 * 100) / 100;
+  const midOp = Math.round(op * 0.65 * 100) / 100;
+  const strongOp = Math.min(0.96, Math.round(op * 1.15 * 100) / 100);
+
+  const solidRgba = safeColor.startsWith('#') ? hexToRgba(safeColor, op) : safeColor;
+  const softRgba = safeColor.startsWith('#') ? hexToRgba(safeColor, softOp) : safeColor;
+  const midRgba = safeColor.startsWith('#') ? hexToRgba(safeColor, midOp) : safeColor;
+  const strongRgba = safeColor.startsWith('#') ? hexToRgba(safeColor, strongOp) : safeColor;
+
+  switch (overlayStyle) {
+    case 'solid':
+      return solidRgba;
+    case 'gradient-top':
+      return `linear-gradient(180deg, ${strongRgba} 0%, ${midRgba} 46%, ${softRgba} 100%)`;
+    case 'vignette':
+      return `radial-gradient(circle at 50% 45%, ${softRgba} 0%, ${midRgba} 58%, ${strongRgba} 100%)`;
+    case 'gradient-bottom':
+    default:
+      return `linear-gradient(180deg, ${softRgba} 0%, ${midRgba} 52%, ${strongRgba} 100%)`;
+  }
+}
+
 export function normalizePostCardDesign(cfg?: Partial<PostCardDesignConfig>): PostCardDesignConfig {
   return {
     ...DEFAULT_POST_CARD_DESIGN,
     ...(cfg || {}),
     enableCardLink: cfg?.enableCardLink !== false,
+    videoBackground: cfg?.videoBackground
+      ? normalizeVideoBackgroundConfig(cfg.videoBackground)
+      : undefined,
   };
 }
 
@@ -786,6 +967,41 @@ ${imgHover}
 .vsl-copy-link-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:6px;border:1px solid rgba(148,163,184,.35);background:transparent;color:inherit;font:inherit;font-size:.76rem;font-weight:500;cursor:pointer;transition:background 150ms ease,border-color 150ms ease}
 .vsl-copy-link-btn:hover{border-color:var(--vsl-card-accent);color:var(--vsl-card-accent)}
 .vsl-copy-link-btn.copied{border-color:#16a34a;color:#16a34a}
+/* Background Video Post Card (Looping muted ambient video without player controls) */
+${(() => {
+  const vb = normalizeVideoBackgroundConfig(cfg.videoBackground);
+  if (!vb.enabled) return '';
+  const overlayBg = buildVideoOverlayBackgroundCss(vb.overlayColor, vb.overlayOpacity, vb.overlayStyle);
+  const vFont = getVideoCardFontStack(vb.fontFamily);
+  const justify =
+    vb.contentPosition === 'top'
+      ? 'flex-start'
+      : vb.contentPosition === 'center'
+        ? 'center'
+        : vb.contentPosition === 'space-between'
+          ? 'space-between'
+          : 'flex-end';
+  const alignItems =
+    vb.contentAlign === 'center' ? 'center' : vb.contentAlign === 'right' ? 'flex-end' : 'flex-start';
+  const tagsJustify = alignItems;
+  const titleShadowCss = vb.titleShadow ? 'text-shadow:0 2px 14px rgba(2,6,23,.55);' : '';
+  return `
+.vsl-post-card.vsl-video-bg-card{position:relative;min-height:${vb.minHeightPx}px;background:#020617;color:${vb.titleColor};overflow:hidden;isolation:isolate;font-family:${vFont}}
+.vsl-post-card.vsl-video-bg-card .vsl-card-bg-video{position:absolute;inset:0;width:100%;height:100%;object-fit:${vb.objectFit};pointer-events:none;user-select:none;z-index:0;display:block}
+.vsl-post-card.vsl-video-bg-card .vsl-card-bg-video::-webkit-media-controls,.vsl-post-card.vsl-video-bg-card .vsl-card-bg-video::-webkit-media-controls-enclosure,.vsl-post-card.vsl-video-bg-card .vsl-card-bg-video::-webkit-media-controls-panel{display:none!important;-webkit-appearance:none}
+.vsl-post-card.vsl-video-bg-card .vsl-card-video-scrim{position:absolute;inset:0;background:${overlayBg};pointer-events:none;z-index:1}
+.vsl-post-card.vsl-video-bg-card .vsl-card-video-overlay{position:relative;z-index:2;flex:1;min-height:${vb.minHeightPx}px;display:flex;flex-direction:column;justify-content:${justify};align-items:${alignItems};text-align:${vb.contentAlign};padding:${vb.paddingY}px ${vb.paddingX}px;gap:${vb.contentGapPx}px;width:100%;box-sizing:border-box}
+.vsl-post-card.vsl-video-bg-card .vsl-card-video-content-stack{display:flex;flex-direction:column;align-items:${alignItems};gap:${vb.contentGapPx}px;width:100%}
+.vsl-post-card.vsl-video-bg-card .vsl-card-video-meta{color:${vb.metaColor};font-size:.76rem;font-weight:600;letter-spacing:.02em;opacity:.92}
+.vsl-post-card.vsl-video-bg-card .vsl-card-title{margin:${vb.titleMarginTopPx}px 0 ${vb.titleMarginBottomPx}px;font-family:${vFont};font-size:${vb.titleSizePx}px;font-weight:${vb.titleWeight};line-height:1.2;color:${vb.titleColor};${titleShadowCss}}
+.vsl-post-card.vsl-video-bg-card .vsl-card-title a{color:inherit;text-decoration:none}
+.vsl-post-card.vsl-video-bg-card .vsl-card-title a:hover{opacity:.88;color:${vb.titleColor}}
+.vsl-post-card.vsl-video-bg-card .vsl-card-excerpt{margin:${vb.contentMarginTopPx}px 0 ${vb.contentMarginBottomPx}px;font-family:${vFont};font-size:${vb.contentSizePx}px;line-height:1.55;color:${vb.contentColor};opacity:.96;-webkit-line-clamp:${vb.contentMaxLines};max-width:60ch}
+.vsl-post-card.vsl-video-bg-card .vsl-card-tags{display:flex;flex-wrap:wrap;gap:6px;justify-content:${tagsJustify};margin:${vb.tagsMarginTopPx}px 0 ${vb.tagsMarginBottomPx}px}
+.vsl-post-card.vsl-video-bg-card .vsl-tag-chip{font-family:${vFont};font-size:${vb.tagsSizePx}px;color:${vb.tagTextColor};background:${vb.tagBgColor};border:1px solid ${vb.tagBorderColor};border-radius:${vb.tagRadiusPx}px;padding:3px 10px;backdrop-filter:blur(6px)}
+.vsl-post-card.vsl-video-bg-card .vsl-card-footer{width:100%;margin-top:${vb.contentPosition === 'space-between' ? '0' : '6px'};padding-top:10px;border-top:1px solid rgba(255,255,255,.18);color:${vb.titleColor}}
+.vsl-post-card.vsl-video-bg-card .vsl-heart-btn,.vsl-post-card.vsl-video-bg-card .vsl-copy-link-btn{border-color:rgba(255,255,255,.28);color:${vb.titleColor};background:rgba(15,23,42,.35)}`.trim();
+})()}
 @media(max-width:680px){.vsl-post-card.vsl-layout-horizontal-left,.vsl-post-card.vsl-layout-horizontal-right,.vsl-post-card.vsl-layout-diagonal-split,.vsl-post-card.vsl-layout-diagonal-dark,.vsl-post-card.vsl-alt-reverse{flex-direction:column}.vsl-post-card.vsl-layout-horizontal-left .vsl-card-media,.vsl-post-card.vsl-layout-horizontal-right .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-split .vsl-card-media,.vsl-post-card.vsl-layout-diagonal-dark .vsl-card-media{width:100%;clip-path:none}.vsl-post-card.vsl-layout-inset-knockout .vsl-knockout-panel{width:100%;min-width:0}}
 @media(prefers-reduced-motion:reduce){.vsl-post-card,.vsl-card-media img,.vsl-flip-inner{transition:none!important;animation:none!important;transform:none!important}}`.trim();
 }

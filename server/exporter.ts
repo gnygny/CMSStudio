@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { DEMO_AUDIO_SPECS, getDemoAudioBuffer, resolveDemoAudioIdFromUrl } from './demoAudio';
+import { SAMPLE_LOTTIE_ORBIT_JSON } from '../src/utils/lottieRenderer';
 import type { CmsStateBundle, EpubExportOptions, MenuItemNode, PageEntry, PostEntry } from '../src/types/cms';
 import { escapeHtml, markdownToSafeHtml, renderEntryBodyHtml, sanitizeUrl } from '../src/utils/content';
 import {
@@ -18,6 +19,7 @@ import {
   estimateReadingMinutes,
   isFlipFlopAnimation,
   normalizePostCardDesign,
+  normalizeVideoBackgroundConfig,
   sortPostsByOrder,
 } from '../src/utils/postCardDesign';
 import { getEnabledGatewayList, sanitizeShopifyVariantId } from '../src/utils/store';
@@ -96,10 +98,16 @@ function safeInlineJson(data: unknown): string {
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
     .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
     .replace(/<\/script/gi, '<\\/script');
 }
 
-function resolveDiskMediaPath(url: string): string | null {
+function stripXmlCtrl(str: string): string {
+  return String(str ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
+function resolveDiskMediaPath(url: string, extraMediaDirs: string[] = []): string | null {
   if (!url) return null;
   if (url.startsWith('/src/assets/images/')) {
     const rel = url.replace(/^\//, '');
@@ -121,11 +129,16 @@ function resolveDiskMediaPath(url: string): string | null {
     }
     const fname = path.basename(rawName);
     if (!fname || fname === '.' || fname === '..') return null;
-    const mediaDirs = [
-      process.env.VERSELIO_DATA_DIR ? path.resolve(process.env.VERSELIO_DATA_DIR, 'data', 'media') : '',
-      path.resolve(process.cwd(), 'verselio-store', 'data', 'media'),
-      path.resolve(process.cwd(), 'verselio-vault', 'media'),
-    ].filter(Boolean);
+    const mediaDirs = Array.from(
+      new Set(
+        [
+          ...extraMediaDirs.map((d) => (d ? path.resolve(d) : '')),
+          process.env.VERSELIO_DATA_DIR ? path.resolve(process.env.VERSELIO_DATA_DIR, 'data', 'media') : '',
+          path.resolve(process.cwd(), 'verselio-store', 'data', 'media'),
+          path.resolve(process.cwd(), 'verselio-vault', 'media'),
+        ].filter(Boolean)
+      )
+    );
     for (const dir of mediaDirs) {
       const candidate = path.resolve(dir, fname);
       if (candidate.startsWith(dir + path.sep) && fs.existsSync(candidate)) {
@@ -146,11 +159,15 @@ function guessImageMime(filename: string): string {
   if (ext === '.mp4' || ext === '.m4v') return 'video/mp4';
   if (ext === '.webm') return 'video/webm';
   if (ext === '.ogg' || ext === '.ogv') return 'video/ogg';
+  if (ext === '.json') return 'application/json';
+  if (ext === '.lottie') return 'application/octet-stream';
   return 'image/jpeg';
 }
 
 export function generateRssXml(state: CmsStateBundle): string {
   const { siteSettings, posts, authors } = state;
+  const safeSiteUrl = sanitizeUrl(siteSettings.siteUrl || 'https://example.com');
+  const baseUrl = safeSiteUrl === '#' ? 'https://example.com' : safeSiteUrl.replace(/\/$/, '');
   const published = sortPostsByOrder(posts)
     .filter((p) => p.status === 'published' && !p.hidden)
     .slice(0, siteSettings.rssItemLimit || 20);
@@ -158,22 +175,24 @@ export function generateRssXml(state: CmsStateBundle): string {
   const itemsXml = published
     .map((post) => {
       const author = authors.find((a) => a.id === post.authorId);
-      const link = `${siteSettings.siteUrl.replace(/\/$/, '')}/posts/${encodeURIComponent(post.slug)}.html`;
-      const heroUrl = post.heroImage
-        ? post.heroImage.startsWith('http')
-          ? post.heroImage
-          : `${siteSettings.siteUrl.replace(/\/$/, '')}${post.heroImage}`
-        : '';
+      const link = `${baseUrl}/posts/${encodeURIComponent(post.slug)}.html`;
+      const rawHero = post.heroImage ? sanitizeMediaUrl(post.heroImage) : '';
+      const heroUrl =
+        rawHero && rawHero !== '#'
+          ? rawHero.startsWith('http')
+            ? rawHero
+            : `${baseUrl}${rawHero.startsWith('/') ? '' : '/'}${rawHero}`
+          : '';
       const enclosure = heroUrl
-        ? `\n      <media:content url="${escapeHtml(heroUrl)}" medium="image" width="${siteSettings.rssImageWidth}" height="${siteSettings.rssImageHeight}" />\n      <enclosure url="${escapeHtml(heroUrl)}" type="image/jpeg" length="0" />`
+        ? `\n      <media:content url="${escapeHtml(stripXmlCtrl(heroUrl))}" medium="image" width="${siteSettings.rssImageWidth}" height="${siteSettings.rssImageHeight}" />\n      <enclosure url="${escapeHtml(stripXmlCtrl(heroUrl))}" type="image/jpeg" length="0" />`
         : '';
       return `    <item>
-      <title>${escapeHtml(post.title)}</title>
-      <link>${escapeHtml(link)}</link>
-      <guid isPermaLink="true">${escapeHtml(link)}</guid>
+      <title>${escapeHtml(stripXmlCtrl(post.title))}</title>
+      <link>${escapeHtml(stripXmlCtrl(link))}</link>
+      <guid isPermaLink="true">${escapeHtml(stripXmlCtrl(link))}</guid>
       <pubDate>${new Date(post.updatedAt).toUTCString()}</pubDate>
-      <author>${escapeHtml(author?.email || 'editorial@verselio.studio')} (${escapeHtml(author?.name || 'Verselio')})</author>
-      <description>${escapeHtml(post.excerpt || post.seo.metaDescription)}</description>${enclosure}
+      <author>${escapeHtml(stripXmlCtrl(author?.email || 'editorial@verselio.studio'))} (${escapeHtml(stripXmlCtrl(author?.name || 'Verselio'))})</author>
+      <description>${escapeHtml(stripXmlCtrl(post.excerpt || post.seo.metaDescription))}</description>${enclosure}
     </item>`;
     })
     .join('\n');
@@ -181,10 +200,10 @@ export function generateRssXml(state: CmsStateBundle): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
   <channel>
-    <title>${escapeHtml(siteSettings.siteName)}</title>
-    <link>${escapeHtml(siteSettings.siteUrl)}</link>
-    <description>${escapeHtml(siteSettings.tagline)}</description>
-    <language>${escapeHtml(siteSettings.language)}</language>
+    <title>${escapeHtml(stripXmlCtrl(siteSettings.siteName))}</title>
+    <link>${escapeHtml(stripXmlCtrl(baseUrl))}</link>
+    <description>${escapeHtml(stripXmlCtrl(siteSettings.tagline))}</description>
+    <language>${escapeHtml(stripXmlCtrl(siteSettings.language))}</language>
     <generator>Verselio Flat-File CMS</generator>
     <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
 ${itemsXml}
@@ -228,7 +247,7 @@ ${body}
 }
 
 const EXPORTED_STRICT_CSP =
-  "default-src 'self'; img-src 'self' data: https:; media-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' https://www.openstreetmap.org; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+  "default-src 'self'; img-src 'self' data: https:; media-src 'self' data: https:; font-src 'self' data: https:; connect-src 'self' https://api.coingecko.com; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' https://www.openstreetmap.org; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 
 function escapeNginxRegex(pathStr: string): string {
   return pathStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -279,6 +298,9 @@ export function generateWebServerConfigs(state: CmsStateBundle): Record<string, 
             { key: 'X-Content-Type-Options', value: 'nosniff' },
             { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
             { key: 'Referrer-Policy', value: 'no-referrer' },
+            { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+            { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
+            { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
             {
               key: 'Permissions-Policy',
               value: 'interest-cohort=(), camera=(), microphone=(), geolocation=()',
@@ -324,6 +346,9 @@ ErrorDocument 404 /404.html
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "no-referrer"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Cross-Origin-Resource-Policy "same-origin"
+  Header always set X-Permitted-Cross-Domain-Policies "none"
   Header always set Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
   Header always set Content-Security-Policy "${EXPORTED_STRICT_CSP}"
   <FilesMatch "\\.(css|js|svg|webp|avif|png|jpe?g|gif|woff2)$">
@@ -372,6 +397,9 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header Referrer-Policy "no-referrer" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header X-Permitted-Cross-Domain-Policies "none" always;
     add_header Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()" always;
     add_header Content-Security-Policy "${EXPORTED_STRICT_CSP}" always;
 
@@ -399,6 +427,9 @@ ${aliasRulesNginx || '    # No aliases configured'}
         X-Content-Type-Options "nosniff"
         X-Frame-Options "SAMEORIGIN"
         Referrer-Policy "no-referrer"
+        Cross-Origin-Opener-Policy "same-origin"
+        Cross-Origin-Resource-Policy "same-origin"
+        X-Permitted-Cross-Domain-Policies "none"
         Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
         Content-Security-Policy "${EXPORTED_STRICT_CSP}"
     }
@@ -440,6 +471,9 @@ ${aliasRulesCaddy || '    # No aliases configured'}
         <add name="X-Content-Type-Options" value="nosniff" />
         <add name="X-Frame-Options" value="SAMEORIGIN" />
         <add name="Referrer-Policy" value="no-referrer" />
+        <add name="Cross-Origin-Opener-Policy" value="same-origin" />
+        <add name="Cross-Origin-Resource-Policy" value="same-origin" />
+        <add name="X-Permitted-Cross-Domain-Policies" value="none" />
         <add name="Permissions-Policy" value="interest-cohort=(), camera=(), microphone=(), geolocation=()" />
         <add name="Content-Security-Policy" value="${escapeHtml(EXPORTED_STRICT_CSP)}" />
       </customHeaders>
@@ -456,6 +490,9 @@ ${aliasRulesCaddy || '    # No aliases configured'}
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN
   Referrer-Policy: no-referrer
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  X-Permitted-Cross-Domain-Policies: none
   Permissions-Policy: interest-cohort=(), camera=(), microphone=(), geolocation=()
   Content-Security-Policy: ${EXPORTED_STRICT_CSP}
 
@@ -817,6 +854,23 @@ pre{padding:16px;background:#0f172a;color:#f8fafc;border-radius:var(--radius);ov
 .vsl-array-list{display:grid;gap:8px;padding:16px;background:var(--surface);border-radius:var(--radius);border:var(--border)}
 .vsl-array-list>div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid rgba(15,23,42,.06);padding-bottom:6px}
 .vsl-array-list dt{font-weight:600}
+.vsl-callout{margin:20px 0;padding:16px 20px;border-radius:var(--radius);border:var(--border);border-left:4px solid var(--accent);background:var(--surface);color:var(--ink)}
+.vsl-callout>:first-child{margin-top:0}
+.vsl-callout>:last-child{margin-bottom:0}
+.vsl-attachment{margin:18px 0;padding:14px 18px;border-radius:var(--radius);border:var(--border);background:var(--surface);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.vsl-attachment a{font-weight:600;color:var(--accent);text-decoration:none}
+.vsl-attachment a:hover{text-decoration:underline}
+.vsl-plyr-wrap{margin:22px 0;border-radius:var(--radius);overflow:hidden;border:var(--border);background:var(--surface)}
+.vsl-plyr-wrap video,.vsl-plyr-wrap audio{display:block;width:100%;max-width:100%}
+.vsl-plyr-wrap figcaption{padding:10px 14px;font-size:.82rem;opacity:.78;border-top:var(--border)}
+.vsl-figure{margin:22px 0}
+.vsl-figure img{display:block;max-width:100%;height:auto;border-radius:var(--radius)}
+.vsl-figure figcaption{margin-top:8px;font-size:.84rem;opacity:.75;text-align:center}
+.vsl-animation{margin:22px 0;text-align:center}
+.vsl-animation svg{max-width:100%;height:auto;display:inline-block}
+.vsl-theme-label{font-size:.78rem;line-height:1}
+.vsl-post-nav-step{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.68;display:block;margin-bottom:4px}
+.vsl-lightbox-item{cursor:zoom-in}
 footer.site-footer{margin-top:${sectionGap};padding:48px 0;background:#0f172a;color:#e2e8f0}
 footer a{color:#cbd5e1;text-decoration:none}
 /* Interactive Store, Cart Drawer & Payment Modal */
@@ -1007,8 +1061,8 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
 
   const runtimeJs = `(function(){
   /*vsl-tree-shaken:v6*/
-  var vslSiteName = ${JSON.stringify(state.siteSettings.siteName || 'Verselio Store')};
-  var cfg = ${JSON.stringify(scroll)};
+  var vslSiteName = ${safeInlineJson(state.siteSettings.siteName || 'Verselio Store')};
+  var cfg = ${safeInlineJson(scroll)};
   var depth = document.documentElement.getAttribute('data-depth') || '';
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var raf = window.requestAnimationFrame || function(fn){ return setTimeout(fn, 16); };
@@ -1075,7 +1129,7 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
 
   // 0. Generated Website Light & Dark Theme Switcher (with Customizable Switch Animation)
   var themeToggleBtns = document.querySelectorAll('[data-vsl-site-theme-toggle]');
-  var themeSwitchAnim = ${JSON.stringify(theme?.themeSwitchAnimation || 'circle-reveal')};
+  var themeSwitchAnim = ${safeInlineJson(theme?.themeSwitchAnimation || 'circle-reveal')};
   var themeSwitchMs = ${Math.max(150, Math.min(1400, Math.round(Number(theme?.themeSwitchDurationMs) || 520)))};
   function syncThemeToggleUI(mode){
     each(themeToggleBtns, function(btn){
@@ -2584,7 +2638,10 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     var mode = gate.getAttribute('data-captcha-mode') || 'math';
     var diff = gate.getAttribute('data-captcha-difficulty') || 'medium';
     var remember = gate.getAttribute('data-captcha-remember') === 'true';
-    var target = document.querySelector('[data-vsl-captcha-target="' + cid + '"]');
+    var target = null;
+    each(document.querySelectorAll('[data-vsl-captcha-target]'), function(node){
+      if (!target && node.getAttribute('data-vsl-captcha-target') === cid) target = node;
+    });
     var payloadEl = gate.querySelector('.vsl-captcha-payload');
     var form = gate.querySelector('[data-vsl-captcha-form]');
     var promptEl = gate.querySelector('[data-vsl-captcha-prompt]');
@@ -2594,11 +2651,34 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
     var statusEl = gate.querySelector('[data-vsl-captcha-status]');
     if (!target || !payloadEl) return;
 
+    function sanitizeDecodedNodeTree(root){
+      var blocked = root.querySelectorAll('script,iframe,object,embed,applet,meta,base,link,form,template');
+      each(blocked, function(el){ if (el.parentNode) el.parentNode.removeChild(el); });
+      each(root.querySelectorAll('*'), function(el){
+        if (!el.attributes) return;
+        var toRemove = [];
+        for (var i = 0; i < el.attributes.length; i++) {
+          var attr = el.attributes[i];
+          var name = attr.name.toLowerCase();
+          var val = String(attr.value || '').trim();
+          if (name.indexOf('on') === 0 || name === 'srcdoc' || name === 'formaction') {
+            toRemove.push(attr.name);
+          } else if ((name === 'href' || name === 'src' || name === 'xlink:href' || name === 'poster') && /^(?:javascript|vbscript|data:text\/html)/i.test(val.replace(/[\u0000-\u0020]+/g, ''))) {
+            toRemove.push(attr.name);
+          }
+        }
+        for (var j = 0; j < toRemove.length; j++) el.removeAttribute(toRemove[j]);
+      });
+    }
+
     function unlockGate(){
       try {
         var parsed = JSON.parse(payloadEl.textContent || '{}');
         var html = parsed && parsed.htmlB64 ? decodeBase64Utf8(parsed.htmlB64) : '';
-        var frag = document.createRange().createContextualFragment(html);
+        var parsedDoc = new DOMParser().parseFromString(html, 'text/html');
+        sanitizeDecodedNodeTree(parsedDoc.body);
+        var frag = document.createDocumentFragment();
+        while (parsedDoc.body.firstChild) frag.appendChild(parsedDoc.body.firstChild);
         target.replaceChildren(frag);
         target.hidden = false;
         gate.hidden = true;
@@ -3653,6 +3733,7 @@ function buildHtmlDocument(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="${escapeHtml(modes.light.canvas)}" />
   <title>${escapeHtml(title)}</title>
@@ -3768,7 +3849,24 @@ export async function buildStaticSiteZip(
       }
       return `${depthPrefix}assets/media/${spec.filename}`;
     }
-    const diskPath = resolveDiskMediaPath(url);
+    if (url.trim() === '/api/media/demo-lottie') {
+      const fname = 'orbital-pulse.lottie.json';
+      if (!copiedMedia.has(fname)) {
+        const jsonBuf = Buffer.from(JSON.stringify(SAMPLE_LOTTIE_ORBIT_JSON), 'utf8');
+        zip.file(`assets/media/${fname}`, jsonBuf);
+        if (publicBuildDir) {
+          const outLottie = path.resolve(publicBuildDir, 'assets', 'media', fname);
+          fs.mkdirSync(path.dirname(outLottie), { recursive: true });
+          fs.writeFileSync(outLottie, jsonBuf);
+        }
+        copiedMedia.add(fname);
+      }
+      return `${depthPrefix}assets/media/${fname}`;
+    }
+    const workspaceMediaDirs = publicBuildDir
+      ? [path.resolve(publicBuildDir, '..', 'data', 'media')]
+      : [];
+    const diskPath = resolveDiskMediaPath(url, workspaceMediaDirs);
     if (diskPath) {
       const fname = path.basename(diskPath);
       if (!copiedMedia.has(fname)) {
@@ -4057,6 +4155,50 @@ export async function buildStaticSiteZip(
         cardCfg.showTags && cleanCardTags.length > 0
           ? `<div class="vsl-card-tags" aria-label="Post tags">${cleanCardTags.map(renderCardTagChip).join('')}</div>`
           : '';
+
+      // Special mode: Customizable Background Video Post Card (looping muted video, zero player controls)
+      const videoBg = cardCfg.videoBackground?.enabled
+        ? normalizeVideoBackgroundConfig(cardCfg.videoBackground)
+        : null;
+      if (videoBg?.enabled) {
+        const mappedVideoSrc = videoBg.videoUrl ? sanitizeMediaUrl(mapAssetUrl(videoBg.videoUrl, '')) : '';
+        const mappedPoster = videoBg.posterUrl
+          ? sanitizeMediaUrl(mapAssetUrl(videoBg.posterUrl, ''))
+          : mappedHero
+            ? sanitizeMediaUrl(mappedHero)
+            : '';
+        const posterAttr = mappedPoster && mappedPoster !== '#' ? ` poster="${escapeHtml(mappedPoster)}"` : '';
+        const bgMediaHtml =
+          mappedVideoSrc && mappedVideoSrc !== '#'
+            ? `<video class="vsl-card-bg-video" src="${escapeHtml(mappedVideoSrc)}"${posterAttr} autoplay loop muted playsinline disablepictureinpicture tabindex="-1" aria-hidden="true"></video>`
+            : mappedPoster && mappedPoster !== '#'
+              ? `<img class="vsl-card-bg-video" src="${escapeHtml(mappedPoster)}" alt="" aria-hidden="true" loading="lazy" decoding="async" />`
+              : '';
+        const vMetaHtml =
+          videoBg.showMeta && metaParts.length > 0
+            ? `<div class="vsl-card-video-meta">${metaParts.join(' · ')}</div>`
+            : '';
+        const vTitleHtml = videoBg.showTitle
+          ? cardLinkEnabled
+            ? `<h3 class="vsl-card-title"><a href="posts/${escapeHtml(pSlug)}.html">${escapeHtml(p.title)}</a></h3>`
+            : `<h3 class="vsl-card-title">${escapeHtml(p.title)}</h3>`
+          : '';
+        const vContentHtml = videoBg.showContent
+          ? `<p class="vsl-card-excerpt">${escapeHtml(p.excerpt)}</p>`
+          : '';
+        const vTagsHtml =
+          videoBg.showTags && cleanCardTags.length > 0
+            ? `<div class="vsl-card-tags" aria-label="Post tags">${cleanCardTags.map(renderCardTagChip).join('')}</div>`
+            : '';
+        const vFooterHtml = videoBg.showFooterActions
+          ? `<div class="vsl-card-footer">${starsHtml}${rightWrap}</div>`
+          : '';
+        const vOverlayBody =
+          videoBg.contentPosition === 'space-between'
+            ? `<div class="vsl-card-video-content-stack">${vMetaHtml}${vTagsHtml}</div><div class="vsl-card-video-content-stack">${vTitleHtml}${vContentHtml}${vFooterHtml}</div>`
+            : `${vMetaHtml}${vTitleHtml}${vContentHtml}${vTagsHtml}${vFooterHtml}`;
+        return `<article class="vsl-post-card vsl-video-bg-card${parallaxCardCls}"${tiltAttr}${revealAttr}${delayAttr}>${bgMediaHtml}<div class="vsl-card-video-scrim" aria-hidden="true"></div>${glareHtml}<div class="vsl-card-video-overlay">${vOverlayBody}</div></article>`;
+      }
 
       // Special layout: Inset Knockout Panel
       let cardInnerHtml: string;
@@ -4484,7 +4626,8 @@ function sanitizeHtmlForEpubXhtml(html: string): string {
 
 export async function generateEpubBuffer(
   state: CmsStateBundle,
-  rawOptions?: Partial<EpubExportOptions>
+  rawOptions?: Partial<EpubExportOptions>,
+  extraMediaDirs: string[] = []
 ): Promise<Buffer> {
   const activeTheme =
     state.themes.find((t) => t.id === state.cmsSettings.activeThemeId) || state.themes[0];
@@ -4525,7 +4668,7 @@ export async function generateEpubBuffer(
   let mediaSeq = 1;
   const resolveEpubAsset = (url: string): string => {
     if (!url) return '';
-    const diskPath = resolveDiskMediaPath(url);
+    const diskPath = resolveDiskMediaPath(url, extraMediaDirs);
     if (!diskPath) return url;
     const existing = epubMediaMap.get(diskPath);
     if (existing) return existing;
@@ -4713,18 +4856,42 @@ export function exportAsPlainText(state: CmsStateBundle): string {
 }
 
 export function exportAsSingleHtml(state: CmsStateBundle): string {
-  const articles = sortPostsByOrder(state.posts)
+  const visiblePublishedPosts = sortPostsByOrder(state.posts).filter(
+    (p) => p.status === 'published' && !p.hidden
+  );
+  const visiblePublishedPages = state.pages.filter(
+    (p) => p.status === 'published' && !p.hidden && !p.is404
+  );
+  const renderOpts = {
+    publishedPosts: visiblePublishedPosts,
+    authors: state.authors,
+    categories: state.categories,
+    pollLedger: state.pollLedger,
+    relativePrefix: '',
+  };
+  const articles = visiblePublishedPosts
     .map(
       (p) =>
-        `<article style="margin-bottom:48px;padding-bottom:32px;border-bottom:1px solid #e2e8f0"><h2>${escapeHtml(p.title)}</h2><p class="meta">${escapeHtml(p.monthFolder)} · ${escapeHtml(p.status)}</p>${renderEntryBodyHtml(p, state.animations, state.galleries, state.media, { publishedPosts: state.posts.filter((x) => x.status === 'published'), authors: state.authors, categories: state.categories, pollLedger: state.pollLedger, relativePrefix: '' })}</article>`
+        `<article style="margin-bottom:48px;padding-bottom:32px;border-bottom:1px solid rgba(148,163,184,.28)"><h2>${escapeHtml(p.title)}</h2><p class="meta">${escapeHtml(p.monthFolder)}</p>${renderEntryBodyHtml(p, state.animations, state.galleries, state.media, renderOpts)}</article>`
+    )
+    .join('');
+  const pageSections = visiblePublishedPages
+    .map(
+      (pg) =>
+        `<section style="margin-bottom:48px;padding-bottom:32px;border-bottom:1px solid rgba(148,163,184,.28)"><h2>${escapeHtml(pg.title)}</h2>${renderEntryBodyHtml(pg, state.animations, state.galleries, state.media, renderOpts)}</section>`
     )
     .join('');
 
-  return buildHtmlDocument(
+  const embeddedCss = buildStaticStylesheet(state).replace(/<\/style/gi, '<\\/style');
+  const html = buildHtmlDocument(
     state,
     `${state.siteSettings.siteName} — Single HTML Archive`,
     state.siteSettings.seoDefaultDescription,
-    `<h1>${escapeHtml(state.siteSettings.siteName)} — Complete Archive</h1>${articles}`
+    `<h1>${escapeHtml(state.siteSettings.siteName)} — Complete Archive</h1>${articles}${pageSections}`
+  );
+  return html.replace(
+    /<link rel="stylesheet" href="[^"]*assets\/style\.css(?:\?[^"]*)?"\s*\/?>/i,
+    `<style>${embeddedCss}</style>`
   );
 }
 

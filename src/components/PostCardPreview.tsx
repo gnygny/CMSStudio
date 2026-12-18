@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Anchor, Check, Heart, Lock, Repeat2, Star } from 'lucide-react';
 import type { AuthorItem, MediaItem, PostCardDesignConfig, PostEntry, ThemeConfig } from '../types/cms';
 import { buildImageFilterCss } from '../utils/effects';
 import {
   applyUniqueStarVote,
+  buildVideoOverlayBackgroundCss,
   estimateReadingMinutes,
   getCardBorderWidthPx,
   getCardPaddingPx,
@@ -12,9 +13,11 @@ import {
   getImageAspectCss,
   getImageShapeStyle,
   getTitleFontStyle,
+  getVideoCardFontStack,
   hexToRgba,
   isFlipFlopAnimation,
   normalizePostCardDesign,
+  normalizeVideoBackgroundConfig,
   resolveCardColors,
   toggleUniqueHeartLike,
 } from '../utils/postCardDesign';
@@ -78,6 +81,11 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
   const [hoverStar, setHoverStar] = useState<number>(0);
   const [copied, setCopied] = useState(false);
 
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoBg = cfg.videoBackground?.enabled
+    ? normalizeVideoBackgroundConfig(cfg.videoBackground)
+    : null;
+
   useEffect(() => {
     setUserVote(post.starVotes?.[voterId] ?? null);
     setRatingAvg(post.ratingAvg ?? 4.7);
@@ -85,6 +93,24 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
     setUserLiked(Boolean(post.likeVoters?.includes(voterId)));
     setLikesCount(post.likesCount ?? 0);
   }, [post.id, post.ratingAvg, post.ratingCount, post.likesCount, post.starVotes, post.likeVoters, voterId]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !videoBg?.enabled || !videoBg.videoUrl) return;
+    el.muted = true;
+    el.loop = true;
+    try {
+      el.playbackRate = videoBg.playbackRate;
+    } catch {
+      // ignore unsupported playbackRate in headless engines
+    }
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        // autoplay may be deferred until media loads
+      });
+    }
+  }, [videoBg?.enabled, videoBg?.videoUrl, videoBg?.playbackRate]);
 
   const handleStarVote = async (star: number) => {
     const simulated = applyUniqueStarVote(
@@ -1173,6 +1199,256 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
           />
         )}
       </div>
+    );
+  }
+
+  // Background Video Post Card (Continuous silent loop with zero visible player controls)
+  if (videoBg?.enabled) {
+    const overlayBg = buildVideoOverlayBackgroundCss(
+      videoBg.overlayColor,
+      videoBg.overlayOpacity,
+      videoBg.overlayStyle
+    );
+    const vFont = getVideoCardFontStack(videoBg.fontFamily);
+    const justifyContent: React.CSSProperties['justifyContent'] =
+      videoBg.contentPosition === 'top'
+        ? 'flex-start'
+        : videoBg.contentPosition === 'center'
+          ? 'center'
+          : videoBg.contentPosition === 'space-between'
+            ? 'space-between'
+            : 'flex-end';
+    const alignItems: React.CSSProperties['alignItems'] =
+      videoBg.contentAlign === 'center'
+        ? 'center'
+        : videoBg.contentAlign === 'right'
+          ? 'flex-end'
+          : 'flex-start';
+    const scale = compactPreview ? 0.72 : 1;
+    const effectiveMinHeight = Math.round(videoBg.minHeightPx * scale);
+    const effectivePadX = Math.max(10, Math.round(videoBg.paddingX * scale));
+    const effectivePadY = Math.max(10, Math.round(videoBg.paddingY * scale));
+    const effectiveGap = Math.max(4, Math.round(videoBg.contentGapPx * scale));
+    const effectiveTitleSize = Math.max(13, Math.round(videoBg.titleSizePx * scale));
+    const effectiveContentSize = Math.max(11, Math.round(videoBg.contentSizePx * scale));
+    const effectiveTagSize = Math.max(9, Math.round(videoBg.tagsSizePx * scale));
+    const fallbackBackdrop = videoBg.posterUrl || post.heroImage || '';
+
+    const renderTagsBlock = () =>
+      videoBg.showTags && post.tags.length > 0 ? (
+        <div
+          data-testid="video-card-tags"
+          className="flex flex-wrap gap-1.5 w-full"
+          style={{
+            justifyContent: alignItems,
+            marginTop: `${Math.round(videoBg.tagsMarginTopPx * scale)}px`,
+            marginBottom: `${Math.round(videoBg.tagsMarginBottomPx * scale)}px`,
+          }}
+        >
+          {post.tags.slice(0, compactPreview ? 3 : 6).map((t) => (
+            <span
+              key={t}
+              style={{
+                fontFamily: vFont,
+                fontSize: `${effectiveTagSize}px`,
+                color: videoBg.tagTextColor,
+                backgroundColor: videoBg.tagBgColor,
+                border: `1px solid ${videoBg.tagBorderColor}`,
+                borderRadius: `${videoBg.tagRadiusPx}px`,
+                backdropFilter: 'blur(6px)',
+              }}
+              className="px-2.5 py-0.5 font-semibold leading-snug"
+            >
+              #{t}
+            </span>
+          ))}
+        </div>
+      ) : null;
+
+    const renderTitleBlock = () =>
+      videoBg.showTitle ? (
+        <h3
+          data-testid="video-card-title"
+          onClick={() => {
+            if (cfg.enableCardLink !== false && onOpen && !compactPreview) onOpen(post);
+          }}
+          style={{
+            fontFamily: vFont,
+            fontSize: `${effectiveTitleSize}px`,
+            fontWeight: Number(videoBg.titleWeight),
+            color: videoBg.titleColor,
+            marginTop: `${Math.round(videoBg.titleMarginTopPx * scale)}px`,
+            marginBottom: `${Math.round(videoBg.titleMarginBottomPx * scale)}px`,
+            lineHeight: 1.2,
+            textShadow: videoBg.titleShadow ? '0 2px 14px rgba(2, 6, 23, 0.58)' : 'none',
+          }}
+          className={cfg.enableCardLink !== false && onOpen && !compactPreview ? 'cursor-pointer hover:opacity-90' : ''}
+        >
+          {post.title || 'Untitled publication'}
+        </h3>
+      ) : null;
+
+    const renderContentBlock = () =>
+      videoBg.showContent ? (
+        <p
+          data-testid="video-card-content"
+          style={{
+            fontFamily: vFont,
+            fontSize: `${effectiveContentSize}px`,
+            color: videoBg.contentColor,
+            marginTop: `${Math.round(videoBg.contentMarginTopPx * scale)}px`,
+            marginBottom: `${Math.round(videoBg.contentMarginBottomPx * scale)}px`,
+            lineHeight: 1.55,
+            display: '-webkit-box',
+            WebkitLineClamp: compactPreview ? 2 : videoBg.contentMaxLines,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+            maxWidth: '58ch',
+          }}
+        >
+          {post.excerpt || 'Editorial story rendered directly over a seamless looping background video.'}
+        </p>
+      ) : null;
+
+    const isSplitLayout = videoBg.contentPosition === 'space-between';
+
+    return (
+      <article
+        data-testid="video-bg-post-card"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
+        style={{
+          borderRadius: radius,
+          borderWidth: `${borderWidth}px`,
+          borderStyle: 'solid',
+          borderColor: colors.border,
+          boxShadow: hoverBoxShadow,
+          transform: hoverTransform,
+          minHeight: `${effectiveMinHeight}px`,
+          fontFamily: vFont,
+          transition: 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 240ms ease',
+        }}
+        className="relative overflow-hidden flex flex-col bg-slate-950 isolate"
+      >
+        {/* Background Video Layer — Strictly looping, muted, zero player commands */}
+        {videoBg.videoUrl ? (
+          <video
+            ref={videoRef}
+            key={videoBg.videoUrl}
+            src={videoBg.videoUrl}
+            poster={fallbackBackdrop || undefined}
+            autoPlay
+            loop
+            muted
+            playsInline
+            disablePictureInPicture
+            tabIndex={-1}
+            aria-hidden="true"
+            data-testid="video-card-bg-video"
+            style={{
+              objectFit: videoBg.objectFit,
+              pointerEvents: 'none',
+            }}
+            className="absolute inset-0 w-full h-full z-0 select-none"
+          />
+        ) : fallbackBackdrop ? (
+          <img
+            src={fallbackBackdrop}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            style={{ objectFit: videoBg.objectFit }}
+            className="absolute inset-0 w-full h-full z-0 pointer-events-none select-none opacity-85"
+          />
+        ) : (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 z-0 pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle at 22% 24%, rgba(56,189,248,0.45), transparent 52%), radial-gradient(circle at 80% 78%, rgba(37,99,235,0.52), transparent 55%), linear-gradient(135deg, #020617 0%, #0f172a 55%, #172554 100%)',
+            }}
+          />
+        )}
+
+        {/* Customizable Overlay Scrim */}
+        <div
+          aria-hidden="true"
+          data-testid="video-card-scrim"
+          className="absolute inset-0 z-[1] pointer-events-none"
+          style={{ background: overlayBg }}
+        />
+
+        {/* Optional Specular Glare */}
+        {cfg.specularGlare && cfg.effect3d !== 'none' && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 z-[2] pointer-events-none transition-opacity duration-200"
+            style={{
+              opacity: tilt.hovered ? 1 : 0,
+              background: `radial-gradient(circle at ${tilt.mx}% ${tilt.my}%, rgba(255,255,255,0.22), transparent 62%)`,
+            }}
+          />
+        )}
+
+        {/* Overlaid Content Layer: Title, Content & Tags */}
+        <div
+          data-testid="video-card-overlay"
+          style={{
+            padding: `${effectivePadY}px ${effectivePadX}px`,
+            gap: `${effectiveGap}px`,
+            justifyContent,
+            alignItems,
+            textAlign: videoBg.contentAlign,
+            minHeight: `${effectiveMinHeight}px`,
+          }}
+          className="relative z-10 flex-1 flex flex-col w-full box-border"
+        >
+          {isSplitLayout ? (
+            <>
+              <div className="flex flex-col w-full" style={{ alignItems, gap: `${effectiveGap}px` }}>
+                {videoBg.showMeta && metaItems.length > 0 && (
+                  <div
+                    className="text-[11px] font-semibold tracking-wide"
+                    style={{ color: videoBg.metaColor }}
+                  >
+                    {metaItems.join(' · ')}
+                  </div>
+                )}
+                {renderTagsBlock()}
+              </div>
+              <div className="flex flex-col w-full" style={{ alignItems, gap: `${effectiveGap}px` }}>
+                {renderTitleBlock()}
+                {renderContentBlock()}
+                {videoBg.showFooterActions && !compactPreview && (
+                  <div className="w-full" style={{ color: videoBg.titleColor }}>
+                    {renderFooter(true)}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {videoBg.showMeta && metaItems.length > 0 && (
+                <div
+                  className="text-[11px] font-semibold tracking-wide"
+                  style={{ color: videoBg.metaColor }}
+                >
+                  {metaItems.join(' · ')}
+                </div>
+              )}
+              {renderTitleBlock()}
+              {renderContentBlock()}
+              {renderTagsBlock()}
+              {videoBg.showFooterActions && !compactPreview && (
+                <div className="w-full" style={{ color: videoBg.titleColor }}>
+                  {renderFooter(true)}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </article>
     );
   }
 

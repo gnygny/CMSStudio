@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Upload,
   Maximize2,
@@ -19,6 +19,8 @@ import {
   FolderPlus,
   Sliders,
   Play,
+  Sparkles,
+  GripVertical,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, GalleryCollection, ImageEffectsConfig, MediaItem, MediaKind } from '../types/cms';
@@ -28,13 +30,88 @@ import { buildGeometricClipPath } from '../utils/masks';
 import { ImageEffectsModal } from './ImageEffectsModal';
 import { CoreLightboxGallery, PlyrMediaPlayer, type LightboxSlide } from './PlyrMediaPlayer';
 import { computeMediaStorageBreakdown, formatByteSize } from '../utils/mediaUsage';
+import { AnimatedLottieIcon } from './AnimatedLottieIcon';
+import { isSupportedMediaDropFile, reorderArrayByIndex } from '../utils/dragReorder';
+import {
+  isValidLottieJsonObject,
+  parseLottieArrayBuffer,
+  renderLottieDocFrame,
+  type LottieJsonDoc,
+} from '../utils/lottieRenderer';
 
 interface MediaViewProps {
   state: CmsStateBundle;
   onStateChange: (next: CmsStateBundle) => void;
 }
 
-type MediaFilterTab = 'all' | 'image' | 'vector' | 'animated' | 'audio' | 'video' | 'gallery';
+type MediaFilterTab = 'all' | 'image' | 'vector' | 'animated' | 'lottie' | 'audio' | 'video' | 'gallery';
+
+const MediaLottieCardPreview: React.FC<{ url: string; title: string }> = ({ url, title }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let rafId = 0;
+    (async () => {
+      let doc: LottieJsonDoc | null = null;
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          doc = await parseLottieArrayBuffer(await res.arrayBuffer());
+        }
+      } catch {
+        doc = null;
+      }
+      if (cancelled || !canvasRef.current) return;
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const startTs = performance.now();
+      const step = (now: number) => {
+        if (cancelled) return;
+        const sec = (now - startTs) / 1000;
+        if (doc) {
+          const fr = Number(doc.fr) || 30;
+          const ip = Number(doc.ip) || 0;
+          const op = Number(doc.op) || 60;
+          const frame = ip + ((sec * fr) % Math.max(1, op - ip));
+          renderLottieDocFrame(ctx, doc, frame);
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.strokeStyle = 'rgba(6,182,212,0.4)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(canvas.width / 2, canvas.height / 2, 34, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#06b6d4';
+          ctx.beginPath();
+          ctx.arc(
+            canvas.width / 2 + Math.cos(sec * 2) * 34,
+            canvas.height / 2 + Math.sin(sec * 2) * 34,
+            7,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
+        rafId = requestAnimationFrame(step);
+      };
+      rafId = requestAnimationFrame(step);
+    })();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [url]);
+
+  return (
+    <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-cyan-950/90 to-slate-950 p-3">
+      <canvas ref={canvasRef} width={160} height={116} aria-label={`${title} Lottie preview`} />
+      <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-cyan-300">
+        <Sparkles className="w-3 h-3" /> Lottie Vector
+      </span>
+    </div>
+  );
+};
 
 interface GalleryDraft {
   id: string | null;
@@ -77,6 +154,10 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
   const [feedback, setFeedback] = useState<string | null>(null);
   const [effectsTarget, setEffectsTarget] = useState<MediaItem | null>(null);
   const [savingEffects, setSavingEffects] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [dragSlideIdx, setDragSlideIdx] = useState<number | null>(null);
+  const [dropSlideIdx, setDropSlideIdx] = useState<number | null>(null);
+  const dropzoneInputRef = useRef<HTMLInputElement | null>(null);
 
   const galleries = useMemo(() => state.galleries || [], [state.galleries]);
 
@@ -169,46 +250,81 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
     setLightboxOpen(true);
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadFiles = async (rawFiles: File[]) => {
+    const supported = rawFiles.filter((f) => isSupportedMediaDropFile(f.name, f.type));
+    if (supported.length === 0) {
+      if (rawFiles.length > 0) {
+        showToast('Unsupported file format. Drop images, video, audio, PDF, or Lottie (.json/.lottie).');
+      }
+      return;
+    }
     setUploading(true);
+    let uploadedCount = 0;
+    let lastKind: MediaKind = 'image';
+    let lastName = supported[0].name;
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Failed to read file'));
-        reader.readAsDataURL(file);
-      });
-      const mime = file.type || 'application/octet-stream';
-      const kind: MediaKind = mime.includes('svg')
-        ? 'vector'
-        : mime.includes('gif')
-          ? 'animated'
-          : mime.startsWith('image/')
-            ? 'image'
-            : mime.startsWith('audio/')
-              ? 'audio'
-              : mime.startsWith('video/')
-                ? 'video'
-                : 'document';
-      const res = await api.uploadMedia({
-        filename: file.name,
-        base64Data: dataUrl,
-        title: file.name.replace(/\.[^.]+$/, ''),
-        kind,
-        mimeType: mime,
-        category: 'Uploads',
-        tags: [kind],
-        alt: file.name,
-        caption: '',
-      });
-      onStateChange(res.state);
-      showToast(`Uploaded "${file.name}" to Media Library`);
+      for (const file of supported) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+        const mime = file.type || 'application/octet-stream';
+        const lowerName = file.name.toLowerCase();
+        let isLottieFile = lowerName.endsWith('.lottie');
+        if (!isLottieFile && (lowerName.endsWith('.json') || mime.includes('json'))) {
+          try {
+            const text = await file.text();
+            isLottieFile = isValidLottieJsonObject(JSON.parse(text)).valid;
+          } catch {
+            isLottieFile = false;
+          }
+        }
+        const kind: MediaKind = isLottieFile
+          ? 'lottie'
+          : mime.includes('svg')
+            ? 'vector'
+            : mime.includes('gif')
+              ? 'animated'
+              : mime.startsWith('image/')
+                ? 'image'
+                : mime.startsWith('audio/')
+                  ? 'audio'
+                  : mime.startsWith('video/')
+                    ? 'video'
+                    : 'document';
+        const res = await api.uploadMedia({
+          filename: file.name,
+          base64Data: dataUrl,
+          title: file.name.replace(/\.[^.]+$/, ''),
+          kind,
+          mimeType: isLottieFile && lowerName.endsWith('.json') ? 'application/json' : mime,
+          category: isLottieFile ? 'Animations' : 'Uploads',
+          tags: isLottieFile ? ['lottie', 'animation'] : [kind],
+          alt: file.name,
+          caption: isLottieFile ? 'Lottie vector animation' : '',
+        });
+        onStateChange(res.state);
+        uploadedCount += 1;
+        lastKind = kind;
+        lastName = file.name;
+      }
+      if (uploadedCount === 1) {
+        showToast(`Uploaded "${lastName}" (${lastKind}) to Media Library`);
+      } else if (uploadedCount > 1) {
+        showToast(`Uploaded ${uploadedCount} files to Media Library`);
+      }
     } finally {
       setUploading(false);
-      e.target.value = '';
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
+    await uploadFiles(files);
   };
 
   const applyBulkEdit = async (deleteItems = false) => {
@@ -294,10 +410,15 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
       if (!prev) return prev;
       const target = index + delta;
       if (target < 0 || target >= prev.mediaIds.length) return prev;
-      const next = [...prev.mediaIds];
-      const [moved] = next.splice(index, 1);
-      next.splice(target, 0, moved);
-      return { ...prev, mediaIds: next };
+      return { ...prev, mediaIds: reorderArrayByIndex(prev.mediaIds, index, target) };
+    });
+  };
+
+  const reorderDraftImage = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setGalleryDraft((prev) => {
+      if (!prev) return prev;
+      return { ...prev, mediaIds: reorderArrayByIndex(prev.mediaIds, fromIdx, toIdx) };
     });
   };
 
@@ -398,6 +519,7 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
     { id: 'image', label: 'Image' },
     { id: 'vector', label: 'Vector' },
     { id: 'animated', label: 'Animated' },
+    { id: 'lottie', label: 'Lottie', count: state.media.filter((m) => m.kind === 'lottie').length },
     { id: 'audio', label: 'Audio' },
     { id: 'video', label: 'Video' },
     { id: 'gallery', label: 'Gallery', count: galleries.length },
@@ -408,17 +530,22 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Media Library &amp; Galleries
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Images, vectors, animations, Plyr audio/video assets, curated galleries, and Core Lightbox
-          </p>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200/80 dark:border-sky-800/70 flex items-center justify-center text-sky-600 dark:text-sky-400 shrink-0">
+            <Images className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Media Library &amp; Galleries
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Images, vectors, Lottie (.json / .lottie) animations, Plyr audio/video assets, curated galleries, and Core Lightbox
+            </p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => startNewGallery(selectedVisualIds)}
@@ -437,12 +564,80 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
               <span>Open Core Lightbox</span>
             </button>
           )}
-          <label className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white whitespace-nowrap shrink-0 cursor-pointer shadow-sm">
             <Upload className="w-3.5 h-3.5" />
             <span>{uploading ? 'Uploading...' : 'Upload Media'}</span>
-            <input type="file" onChange={handleFileUpload} className="hidden" />
+            <input type="file" multiple onChange={handleFileUpload} className="hidden" />
           </label>
         </div>
+      </div>
+
+      {/* Drag-and-Drop Multi-File Upload Zone */}
+      <div
+        data-testid="media-dropzone"
+        onDragEnter={(e) => {
+          e.preventDefault();
+          setIsDraggingFiles(true);
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!isDraggingFiles) setIsDraggingFiles(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setIsDraggingFiles(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingFiles(false);
+          const dropped = Array.from(e.dataTransfer.files || []);
+          if (dropped.length > 0) void uploadFiles(dropped);
+        }}
+        onClick={() => dropzoneInputRef.current?.click()}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            dropzoneInputRef.current?.click();
+          }
+        }}
+        className={`group rounded-2xl border-2 border-dashed px-5 py-4 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-4 ${
+          isDraggingFiles
+            ? 'border-sky-500 bg-sky-50/90 dark:bg-sky-950/50 ring-2 ring-sky-400/40'
+            : 'border-slate-200 dark:border-slate-800 bg-gradient-to-r from-sky-50/50 via-white to-indigo-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-sky-950/30 hover:border-sky-400/80 dark:hover:border-sky-600/80'
+        }`}
+      >
+        <input
+          ref={dropzoneInputRef}
+          type="file"
+          multiple
+          onChange={handleFileUpload}
+          className="hidden"
+          aria-label="Drop or select media files to upload"
+        />
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-950 border border-sky-200/80 dark:border-sky-800/70 flex items-center justify-center shadow-xs shrink-0">
+            <AnimatedLottieIcon name="upload" size={34} />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-slate-900 dark:text-white">
+              {uploading
+                ? 'Encrypting & saving media to vault…'
+                : isDraggingFiles
+                  ? 'Release to upload files into Media Library'
+                  : 'Drag & drop media files here, or click to browse'}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Supports multi-file upload: Images, SVG vectors, GIFs, Video, Audio, PDF, and Lottie (.json / .lottie)
+            </p>
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 shrink-0 group-hover:bg-sky-100 dark:group-hover:bg-sky-900/60 transition-colors">
+          <Upload className="w-3.5 h-3.5" />
+          <span>Browse Files</span>
+        </span>
       </div>
 
       {/* Storage Usage Meter (UIArc segmented breakdown by media type) */}
@@ -756,7 +951,33 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                     {resolveGalleryItems(galleryDraft.mediaIds).map((item, idx) => (
                       <div
                         key={`${item.id}-${idx}`}
-                        className="w-36 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 overflow-hidden"
+                        draggable
+                        onDragStart={(e) => {
+                          setDragSlideIdx(idx);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', String(idx));
+                        }}
+                        onDragOver={(e) => {
+                          if (dragSlideIdx === null) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dropSlideIdx !== idx) setDropSlideIdx(idx);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (dragSlideIdx !== null && dragSlideIdx !== idx) {
+                            reorderDraftImage(dragSlideIdx, idx);
+                          }
+                          setDragSlideIdx(null);
+                          setDropSlideIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragSlideIdx(null);
+                          setDropSlideIdx(null);
+                        }}
+                        className={`vsl-dnd-row w-36 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 overflow-hidden ${
+                          dragSlideIdx === idx ? 'is-dragging' : ''
+                        } ${dropSlideIdx === idx && dragSlideIdx !== idx ? 'is-drop-target' : ''}`}
                       >
                         <div className="relative h-20 bg-slate-100 dark:bg-slate-900">
                           {item.kind === 'video' ? (
@@ -780,8 +1001,8 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                               className={`w-full h-full ${item.kind === 'vector' ? 'object-contain p-2' : 'object-cover'}`}
                             />
                           )}
-                          <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-slate-900/85 text-white font-mono text-[10px] font-semibold">
-                            #{idx + 1}
+                          <span className="vsl-dnd-handle absolute top-1 left-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-900/85 text-white font-mono text-[10px] font-semibold">
+                            <GripVertical className="w-2.5 h-2.5" />#{idx + 1}
                           </span>
                           <button
                             type="button"
@@ -1282,6 +1503,8 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                           />
                         )}
                       </>
+                    ) : item.kind === 'lottie' ? (
+                      <MediaLottieCardPreview url={item.url} title={item.title} />
                     ) : item.kind === 'audio' || item.kind === 'video' ? (
                       <div className="w-full p-3">
                         <PlyrMediaPlayer

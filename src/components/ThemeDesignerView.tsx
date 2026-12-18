@@ -14,6 +14,7 @@ import {
   Sun,
   Moon,
   Dices,
+  GripVertical,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, GeneratedSiteColorMode, ThemeBlock, ThemeConfig } from '../types/cms';
@@ -23,6 +24,8 @@ import {
   THEME_STYLE_PRESETS,
   type ThemeStylePreset,
 } from '../utils/effects';
+import { AnimatedLottieIcon } from './AnimatedLottieIcon';
+import { reorderArrayByIndex } from '../utils/dragReorder';
 
 interface ThemeDesignerViewProps {
   state: CmsStateBundle;
@@ -39,6 +42,8 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
   );
   const [presetCategory, setPresetCategory] = useState<'All' | 'Editorial' | 'Dark' | 'Modern' | 'Creative'>('All');
   const [notice, setNotice] = useState<string | null>(null);
+  const [dragBlockIdx, setDragBlockIdx] = useState<number | null>(null);
+  const [dropBlockIdx, setDropBlockIdx] = useState<number | null>(null);
 
   useEffect(() => {
     if (!state.themes.some((t) => t.id === draft.id)) {
@@ -142,10 +147,12 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
   const moveBlock = (idx: number, delta: number) => {
     const to = idx + delta;
     if (to < 0 || to >= draft.blocks.length) return;
-    const copy = [...draft.blocks];
-    const [moved] = copy.splice(idx, 1);
-    copy.splice(to, 0, moved);
-    setDraft((prev) => ({ ...prev, blocks: copy }));
+    setDraft((prev) => ({ ...prev, blocks: reorderArrayByIndex(prev.blocks, idx, to) }));
+  };
+
+  const reorderThemeBlock = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setDraft((prev) => ({ ...prev, blocks: reorderArrayByIndex(prev.blocks, fromIdx, toIdx) }));
   };
 
   const updateBlockField = <K extends keyof ThemeBlock>(
@@ -247,13 +254,18 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Block-Based Theme Designer
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Choose curated design systems, customize palette, shadows, borders, typography, and preview across screen sizes
-          </p>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-fuchsia-50 dark:bg-fuchsia-950/50 border border-fuchsia-200/80 dark:border-fuchsia-800/70 flex items-center justify-center shrink-0">
+            <AnimatedLottieIcon name="palette" size={34} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Block-Based Theme Designer
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Choose curated design systems, drag layout sections to reorder, and preview across screen sizes
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -792,22 +804,66 @@ export const ThemeDesignerView: React.FC<ThemeDesignerViewProps> = ({ state, onS
           </div>
 
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Layout Sections ({draft.blocks.filter((b) => b.enabled).length} enabled)
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Layout Sections ({draft.blocks.filter((b) => b.enabled).length} enabled)
+              </h2>
+              <span className="text-[10px] font-medium text-slate-400">Drag to reorder</span>
+            </div>
             {draft.blocks.map((blk, idx) => (
               <div
                 key={blk.id}
-                className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
+                draggable
+                data-theme-block-index={idx}
+                onDragStart={(e) => {
+                  const tag = (e.target as HTMLElement | null)?.tagName;
+                  if (tag === 'SELECT' || tag === 'INPUT') {
+                    e.preventDefault();
+                    return;
+                  }
+                  setDragBlockIdx(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(idx));
+                }}
+                onDragOver={(e) => {
+                  if (dragBlockIdx === null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dropBlockIdx !== idx) setDropBlockIdx(idx);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragBlockIdx !== null && dragBlockIdx !== idx) {
+                    reorderThemeBlock(dragBlockIdx, idx);
+                  }
+                  setDragBlockIdx(null);
+                  setDropBlockIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDragBlockIdx(null);
+                  setDropBlockIdx(null);
+                }}
+                className={`vsl-dnd-row p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs ${
+                  dragBlockIdx === idx ? 'is-dragging' : ''
+                } ${dropBlockIdx === idx && dragBlockIdx !== idx ? 'is-drop-target' : ''}`}
               >
-                <label className="flex items-center gap-2 cursor-pointer min-w-0">
-                  <input
-                    type="checkbox"
-                    checked={blk.enabled}
-                    onChange={(e) => updateBlockField(blk.id, 'enabled', e.target.checked)}
-                  />
-                  <span className="truncate font-medium">{blk.label}</span>
-                </label>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="vsl-dnd-handle text-slate-400 hover:text-fuchsia-600 shrink-0"
+                    title="Drag to reorder section"
+                    aria-label={`Drag ${blk.label}`}
+                  >
+                    <GripVertical className="w-3.5 h-3.5" />
+                  </span>
+                  <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={blk.enabled}
+                      onChange={(e) => updateBlockField(blk.id, 'enabled', e.target.checked)}
+                    />
+                    <span className="truncate font-medium">{blk.label}</span>
+                  </label>
+                </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <select
                     aria-label={`${blk.label} surface`}

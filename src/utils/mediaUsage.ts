@@ -1,11 +1,11 @@
 import type { MediaItem } from '../types/cms';
 
-export type MediaUsageBucketId = 'image' | 'video' | 'audio' | 'vector_animated' | 'document';
+export type MediaUsageBucketId = 'image' | 'video' | 'audio' | 'lottie' | 'vector_animated' | 'document';
 
 export interface MediaUsageSegment {
   id: MediaUsageBucketId;
   label: string;
-  filterKind: 'image' | 'video' | 'audio' | 'vector' | 'all';
+  filterKind: 'image' | 'video' | 'audio' | 'lottie' | 'vector' | 'all';
   bytes: number;
   count: number;
   sharePct: number;
@@ -41,6 +41,7 @@ export function computeMediaStorageBreakdown(
     image: { bytes: 0, count: 0 },
     video: { bytes: 0, count: 0 },
     audio: { bytes: 0, count: 0 },
+    lottie: { bytes: 0, count: 0 },
     vector_animated: { bytes: 0, count: 0 },
     document: { bytes: 0, count: 0 },
   };
@@ -56,6 +57,9 @@ export function computeMediaStorageBreakdown(
     } else if (item.kind === 'audio') {
       buckets.audio.bytes += size;
       buckets.audio.count += 1;
+    } else if (item.kind === 'lottie') {
+      buckets.lottie.bytes += size;
+      buckets.lottie.count += 1;
     } else if (item.kind === 'vector' || item.kind === 'animated') {
       buckets.vector_animated.bytes += size;
       buckets.vector_animated.count += 1;
@@ -86,6 +90,7 @@ export function computeMediaStorageBreakdown(
     { id: 'image', label: 'Images', filterKind: 'image', color: '#2563eb' },
     { id: 'video', label: 'Video', filterKind: 'video', color: '#8b5cf6' },
     { id: 'audio', label: 'Audio', filterKind: 'audio', color: '#10b981' },
+    { id: 'lottie', label: 'Lottie', filterKind: 'lottie', color: '#06b6d4' },
     { id: 'vector_animated', label: 'Vectors & Animated', filterKind: 'vector', color: '#f59e0b' },
     { id: 'document', label: 'Documents & Other', filterKind: 'all', color: '#64748b' },
   ];

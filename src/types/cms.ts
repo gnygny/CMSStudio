@@ -377,6 +377,7 @@ export interface SplitButtonConfig {
   primaryUrl: string;
   primaryOpenInNewTab: boolean;
   primaryIcon: string;
+  selectionMode?: 'navigate' | 'select-primary';
   variant: 'solid' | 'outline' | 'soft' | 'glass';
   size: 'sm' | 'md' | 'lg';
   radius: 'sm' | 'md' | 'lg' | 'full';
@@ -420,6 +421,7 @@ export interface ExpandableCardItem {
   expandedContent: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  ctaOpenInNewTab?: boolean;
   accentColor?: string;
 }
 
@@ -447,21 +449,39 @@ export interface BubblePlanItem {
   icon?: string;
 }
 
+export type BubbleMascotMood = 'idle' | 'wave' | 'think' | 'happy' | 'talk';
+
 export interface BubbleAnimationConfig {
-  heading: string;
-  subtitle: string;
-  bubbleCount: number; // 6 - 36
-  minSizePx: number; // 10 - 40
-  maxSizePx: number; // 30 - 110
+  // Standalone Floating Little Bubble (pamelys.com/tarifs animated bubble only — no plans/content)
+  bubbleSizePx?: number; // 56 - 220
+  mood?: BubbleMascotMood;
+  sphereColor?: string;
+  accentColor?: string;
+  eyeColor?: string;
   speed: number; // 0.3 - 3
-  opacity: number; // 0.15 - 0.9
-  blurPx: number; // 0 - 18
-  interactiveRepel: boolean;
+  pointerFollow?: boolean;
+  showEyes?: boolean;
+  showCrest?: boolean;
+  showShadow?: boolean;
+  showSpeechBubble?: boolean;
+  speechText?: string;
+  speechSide?: 'right' | 'left';
+  align?: 'left' | 'center' | 'right';
+  bgTransparent?: boolean;
   bgColor: string;
   textColor: string;
-  bubbleColors: string[];
-  showPricingCards: boolean;
-  plans: BubblePlanItem[];
+  // Legacy optional fields kept for backward compatibility with older saved drafts
+  heading?: string;
+  subtitle?: string;
+  bubbleCount?: number;
+  minSizePx?: number;
+  maxSizePx?: number;
+  opacity?: number;
+  blurPx?: number;
+  interactiveRepel?: boolean;
+  bubbleColors?: string[];
+  showPricingCards?: boolean;
+  plans?: BubblePlanItem[];
 }
 
 export type LottiePresetId =
@@ -474,7 +494,9 @@ export type LottiePresetId =
   | 'signal-radar';
 
 export interface LottieBlockConfig {
-  sourceMode: 'preset' | 'url' | 'json';
+  sourceMode: 'media' | 'preset' | 'url' | 'json';
+  mediaId?: string;
+  mediaTitle?: string;
   presetId: LottiePresetId;
   srcUrl: string;
   lottieJson?: string;
@@ -1018,7 +1040,8 @@ export type AssetHistoryPeriod = '24H' | '7D' | '1M' | '3M' | 'YTD' | '1Y' | 'MA
 export interface AssetTickerItem {
   id: string;
   symbol: string;
-  mic?: string; // ISO 10383 Market Identifier Code (e.g., XNYS, XPAR, XLON, XCRY, XSTB)
+  mic?: string; // ISO 10383 Market Identifier Code for bank equities/stablecoins (XNYS, XPAR, XLON...)
+  coingeckoId?: string; // CoinGecko token ID for crypto assets (e.g., bitcoin, proton, ripple)
   exchangeLabel?: string;
   name: string;
   category: AssetTickerCategory;
@@ -1438,7 +1461,7 @@ export interface UrlAlias {
   createdAt: string;
 }
 
-export type MediaKind = 'image' | 'animated' | 'vector' | 'audio' | 'video' | 'document';
+export type MediaKind = 'image' | 'animated' | 'vector' | 'lottie' | 'audio' | 'video' | 'document';
 
 export type ImageEffectPreset =
   | 'none'
@@ -1949,6 +1972,53 @@ export type PostCardSeparatorStyle =
   | 'gradient-fade'
   | 'notched-wave';
 
+export type PostCardVideoFontFamily = 'sans' | 'serif' | 'mono' | 'display' | 'condensed';
+export type PostCardVideoAlign = 'left' | 'center' | 'right';
+export type PostCardVideoPosition = 'top' | 'center' | 'bottom' | 'space-between';
+export type PostCardVideoOverlayStyle = 'solid' | 'gradient-bottom' | 'gradient-top' | 'vignette';
+
+export interface PostCardVideoBackgroundConfig {
+  enabled: boolean;
+  videoUrl: string;
+  posterUrl?: string;
+  objectFit: 'cover' | 'contain';
+  playbackRate: number;
+  minHeightPx: number;
+  overlayStyle: PostCardVideoOverlayStyle;
+  overlayColor: string;
+  overlayOpacity: number;
+  contentAlign: PostCardVideoAlign;
+  contentPosition: PostCardVideoPosition;
+  paddingX: number;
+  paddingY: number;
+  contentGapPx: number;
+  fontFamily: PostCardVideoFontFamily;
+  showTitle: boolean;
+  titleSizePx: number;
+  titleWeight: '500' | '600' | '700' | '800' | '900';
+  titleColor: string;
+  titleMarginTopPx: number;
+  titleMarginBottomPx: number;
+  titleShadow: boolean;
+  showContent: boolean;
+  contentSizePx: number;
+  contentColor: string;
+  contentMarginTopPx: number;
+  contentMarginBottomPx: number;
+  contentMaxLines: 2 | 3 | 4 | 6;
+  showTags: boolean;
+  tagsSizePx: number;
+  tagsMarginTopPx: number;
+  tagsMarginBottomPx: number;
+  tagTextColor: string;
+  tagBgColor: string;
+  tagBorderColor: string;
+  tagRadiusPx: number;
+  showMeta: boolean;
+  metaColor: string;
+  showFooterActions: boolean;
+}
+
 export interface PostCardDesignConfig {
   preset: PostCardPresetId;
   layout: PostCardLayout;
@@ -1988,6 +2058,7 @@ export interface PostCardDesignConfig {
   showFullContent?: boolean;
   enableCardLink?: boolean;
   excerptLines: 2 | 3 | 4;
+  videoBackground?: PostCardVideoBackgroundConfig;
 }
 
 export interface PostCardTemplate {

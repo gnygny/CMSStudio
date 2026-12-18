@@ -27,6 +27,8 @@ import {
 import { api, type AuthStatusResponse, type CmsWorkspaceSummary } from './api/client';
 import type { CmsStateBundle, UserAccount, UserGroup } from './types/cms';
 import { AuthGate } from './components/AuthGate';
+import { AnimatedLottieIcon } from './components/AnimatedLottieIcon';
+import { VerselioLogo } from './components/VerselioLogo';
 import { ConnectionDiagnosticsPanel, SystemAuditLogView } from './components/SystemAuditLogView';
 import { OfflineIndicator, PWAInstallButton } from './components/CrossPlatformInstall';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -151,6 +153,86 @@ const SECTION_LABELS: Record<SectionId, string> = {
   system: 'Security, Users, Plugins & Settings',
   audit: 'System Audit Log & Server Responses',
 };
+
+const SECTION_ICON_STYLES: Record<
+  SectionId,
+  { badge: string; activeRow: string; activeBadge: string; mobileActive: string }
+> = {
+  dashboard: {
+    badge: 'bg-indigo-100/90 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300',
+    activeRow: 'bg-indigo-50/90 text-indigo-950 ring-1 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-white dark:ring-indigo-400/30',
+    activeBadge: 'bg-indigo-600 text-white shadow-xs',
+    mobileActive: 'text-indigo-600 dark:text-indigo-400',
+  },
+  posts: {
+    badge: 'bg-sky-100/90 text-sky-600 dark:bg-sky-500/20 dark:text-sky-300',
+    activeRow: 'bg-sky-50/90 text-sky-950 ring-1 ring-sky-200/80 dark:bg-sky-500/15 dark:text-white dark:ring-sky-400/30',
+    activeBadge: 'bg-sky-600 text-white shadow-xs',
+    mobileActive: 'text-sky-600 dark:text-sky-400',
+  },
+  pages: {
+    badge: 'bg-violet-100/90 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300',
+    activeRow: 'bg-violet-50/90 text-violet-950 ring-1 ring-violet-200/80 dark:bg-violet-500/15 dark:text-white dark:ring-violet-400/30',
+    activeBadge: 'bg-violet-600 text-white shadow-xs',
+    mobileActive: 'text-violet-600 dark:text-violet-400',
+  },
+  media: {
+    badge: 'bg-cyan-100/90 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300',
+    activeRow: 'bg-cyan-50/90 text-cyan-950 ring-1 ring-cyan-200/80 dark:bg-cyan-500/15 dark:text-white dark:ring-cyan-400/30',
+    activeBadge: 'bg-cyan-600 text-white shadow-xs',
+    mobileActive: 'text-cyan-600 dark:text-cyan-400',
+  },
+  taxonomies: {
+    badge: 'bg-amber-100/90 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300',
+    activeRow: 'bg-amber-50/90 text-amber-950 ring-1 ring-amber-200/80 dark:bg-amber-500/15 dark:text-white dark:ring-amber-400/30',
+    activeBadge: 'bg-amber-500 text-white shadow-xs',
+    mobileActive: 'text-amber-600 dark:text-amber-400',
+  },
+  structure: {
+    badge: 'bg-emerald-100/90 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300',
+    activeRow: 'bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-white dark:ring-emerald-400/30',
+    activeBadge: 'bg-emerald-600 text-white shadow-xs',
+    mobileActive: 'text-emerald-600 dark:text-emerald-400',
+  },
+  store: {
+    badge: 'bg-rose-100/90 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300',
+    activeRow: 'bg-rose-50/90 text-rose-950 ring-1 ring-rose-200/80 dark:bg-rose-500/15 dark:text-white dark:ring-rose-400/30',
+    activeBadge: 'bg-rose-600 text-white shadow-xs',
+    mobileActive: 'text-rose-600 dark:text-rose-400',
+  },
+  themes: {
+    badge: 'bg-fuchsia-100/90 text-fuchsia-600 dark:bg-fuchsia-500/20 dark:text-fuchsia-300',
+    activeRow: 'bg-fuchsia-50/90 text-fuchsia-950 ring-1 ring-fuchsia-200/80 dark:bg-fuchsia-500/15 dark:text-white dark:ring-fuchsia-400/30',
+    activeBadge: 'bg-fuchsia-600 text-white shadow-xs',
+    mobileActive: 'text-fuchsia-600 dark:text-fuchsia-400',
+  },
+  animator: {
+    badge: 'bg-orange-100/90 text-orange-600 dark:bg-orange-500/20 dark:text-orange-300',
+    activeRow: 'bg-orange-50/90 text-orange-950 ring-1 ring-orange-200/80 dark:bg-orange-500/15 dark:text-white dark:ring-orange-400/30',
+    activeBadge: 'bg-orange-500 text-white shadow-xs',
+    mobileActive: 'text-orange-600 dark:text-orange-400',
+  },
+  tools: {
+    badge: 'bg-teal-100/90 text-teal-600 dark:bg-teal-500/20 dark:text-teal-300',
+    activeRow: 'bg-teal-50/90 text-teal-950 ring-1 ring-teal-200/80 dark:bg-teal-500/15 dark:text-white dark:ring-teal-400/30',
+    activeBadge: 'bg-teal-600 text-white shadow-xs',
+    mobileActive: 'text-teal-600 dark:text-teal-400',
+  },
+  system: {
+    badge: 'bg-green-100/90 text-green-700 dark:bg-green-500/20 dark:text-green-300',
+    activeRow: 'bg-green-50/90 text-green-950 ring-1 ring-green-200/80 dark:bg-green-500/15 dark:text-white dark:ring-green-400/30',
+    activeBadge: 'bg-green-600 text-white shadow-xs',
+    mobileActive: 'text-green-600 dark:text-green-400',
+  },
+  audit: {
+    badge: 'bg-blue-100/90 text-blue-600 dark:bg-blue-500/20 dark:text-blue-300',
+    activeRow: 'bg-blue-50/90 text-blue-950 ring-1 ring-blue-200/80 dark:bg-blue-500/15 dark:text-white dark:ring-blue-400/30',
+    activeBadge: 'bg-blue-600 text-white shadow-xs',
+    mobileActive: 'text-blue-600 dark:text-blue-400',
+  },
+};
+
+const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 
 export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -435,8 +517,11 @@ export default function App() {
 
   if (loadingAuth) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500">
-        Initializing Verselio Post-Quantum Vault...
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 text-sm text-slate-600 dark:text-slate-300">
+        <div className="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+          <AnimatedLottieIcon name="vault" size={48} label="Loading Verselio Vault" />
+        </div>
+        <span className="font-medium">Initializing Verselio Post-Quantum Vault...</span>
       </div>
     );
   }
@@ -501,28 +586,28 @@ export default function App() {
 
   if (!cmsState) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500">
-        Decrypting flat-file workspace...
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 text-sm text-slate-600 dark:text-slate-300">
+        <div className="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+          <AnimatedLottieIcon name="layers" size={48} label="Decrypting workspace" />
+        </div>
+        <span className="font-medium">Decrypting flat-file workspace...</span>
       </div>
     );
   }
 
+  const ActiveSectionIcon =
+    ALL_NAV_ITEMS.find((i) => i.id === section)?.icon || LayoutDashboard;
+  const activeSectionStyle = SECTION_ICON_STYLES[section];
+
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
-      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200/90 dark:border-slate-800">
+      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 shrink-0">
         <button
           type="button"
           onClick={() => handleNavigate('dashboard')}
           className="inline-flex items-center gap-2.5 font-display text-[17px] font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <span
-            aria-hidden="true"
-            className="w-6 h-6 rounded-md bg-slate-900 dark:bg-blue-600 text-white inline-flex items-center justify-center shrink-0"
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-              <path d="M2.5 3.5L8 13L13.5 3.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
+          <VerselioLogo size={30} label="Verselio" className="drop-shadow-xs" />
           <span>Verselio</span>
         </button>
         <div className="flex items-center gap-1">
@@ -531,7 +616,7 @@ export default function App() {
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
             onClick={() => setSidebarCollapsed(true)}
-            className="hidden lg:inline-flex p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <PanelLeftClose className="w-4 h-4" />
           </button>
@@ -549,26 +634,33 @@ export default function App() {
       <nav aria-label="Control panel navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.heading}>
-            <div className="px-3 mb-1.5 text-[11px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
+            <div className="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               {group.heading}
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {group.items.map((item) => {
                 const active = section === item.id;
                 const Icon = item.icon;
+                const tone = SECTION_ICON_STYLES[item.id];
                 return (
                   <button
                     key={item.id}
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => handleNavigate(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 sm:py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`group w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl transition-all whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-slate-900 text-white dark:bg-blue-600 dark:text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                        ? tone.activeRow
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-950 dark:hover:text-white'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
+                    <span
+                      className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${
+                        active ? tone.activeBadge : tone.badge
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </span>
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
@@ -578,20 +670,30 @@ export default function App() {
         ))}
       </nav>
 
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0 pb-safe">
-        <div className="px-2.5 py-1 text-xs">
-          <div className="font-medium text-slate-900 dark:text-white truncate">{sessionUser.displayName}</div>
-          <div className="text-[11px] text-slate-500 truncate">
-            {sessionGroup?.name || 'Admin'}
-            {authStatus?.activeWorkspace?.folderName ? ` · ${authStatus.activeWorkspace.folderName}` : ''}
+      <div className="p-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2 shrink-0 pb-safe bg-slate-50/70 dark:bg-slate-950/40">
+        <div className="flex items-center gap-2.5 px-2 py-1 text-xs">
+          <span
+            aria-hidden="true"
+            className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-display font-bold text-xs inline-flex items-center justify-center shrink-0 shadow-xs"
+          >
+            {(sessionUser.displayName || 'A').slice(0, 1).toUpperCase()}
+          </span>
+          <div className="min-w-0">
+            <div className="font-semibold text-slate-900 dark:text-white truncate">
+              {sessionUser.displayName}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {sessionGroup?.name || 'Admin'}
+              {authStatus?.activeWorkspace?.folderName ? ` · ${authStatus.activeWorkspace.folderName}` : ''}
+            </div>
           </div>
         </div>
         <button
           type="button"
           onClick={() => void handleLogout(true)}
-          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 transition-colors cursor-pointer"
         >
-          <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <FolderOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
           <span>Switch / Create CMS</span>
         </button>
         <PWAInstallButton compact />
@@ -600,16 +702,20 @@ export default function App() {
             type="button"
             onClick={(e) => void toggleDarkTheme(e)}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
           >
-            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            {isDark ? (
+              <Sun className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-indigo-500" />
+            )}
             <span>{isDark ? 'Light' : 'Dark'}</span>
           </button>
           <button
             type="button"
             onClick={() => void handleLogout(false)}
             aria-label="Sign out"
-            className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
             title="Sign out"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -643,8 +749,8 @@ export default function App() {
       {/* Main Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean Single-Row Top Bar (solid surface eliminates sticky GPU backdrop-filter readback) */}
-        <header className="h-12 md:h-14 pt-safe sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <header className="h-12 md:h-14 pt-safe sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200/90 dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
               type="button"
               aria-label="Open navigation menu"
@@ -659,15 +765,30 @@ export default function App() {
                 aria-label="Expand sidebar"
                 title="Expand sidebar"
                 onClick={() => setSidebarCollapsed(false)}
-                className="hidden lg:inline-flex p-2 -ml-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="hidden lg:inline-flex items-center gap-2 p-1.5 -ml-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <PanelLeftOpen className="w-4 h-4" />
+                <VerselioLogo size={24} label="Verselio" />
               </button>
             )}
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 truncate">
-              <span className="hidden sm:inline">{cmsState.siteSettings.siteName}</span>
-              <span className="hidden sm:inline">/</span>
-              <span className="font-medium text-slate-900 dark:text-white truncate">
+            <button
+              type="button"
+              onClick={() => handleNavigate('dashboard')}
+              aria-label="Go to Dashboard"
+              className="lg:hidden inline-flex items-center shrink-0 cursor-pointer"
+            >
+              <VerselioLogo size={26} label="Verselio" />
+            </button>
+            <span
+              aria-hidden="true"
+              className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 ${activeSectionStyle.badge}`}
+            >
+              <ActiveSectionIcon className="w-3.5 h-3.5" />
+            </span>
+            <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+              <span className="hidden sm:inline truncate max-w-[160px]">{cmsState.siteSettings.siteName}</span>
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">/</span>
+              <span className="font-semibold text-slate-900 dark:text-white truncate">
                 {SECTION_LABELS[section]}
               </span>
             </div>
@@ -678,9 +799,9 @@ export default function App() {
               type="button"
               onClick={() => setPaletteOpen(true)}
               aria-label="Fast global search"
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-sky-300 dark:hover:border-sky-700 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
               <span className="hidden sm:inline">Search</span>
               <kbd className="hidden md:inline font-mono text-[10px] text-slate-400">{shortcutLabel}</kbd>
             </button>
@@ -691,9 +812,9 @@ export default function App() {
               aria-label={isDark ? 'Switch CMS to Light Mode' : 'Switch CMS to Dark Mode'}
               title={isDark ? 'Switch CMS to Light Mode' : 'Switch CMS to Dark Mode'}
               data-vsl-theme-toggle="true"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
-              {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-600" />}
+              {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />}
               <span className="hidden md:inline">{isDark ? 'Light' : 'Dark'}</span>
             </button>
 
@@ -701,9 +822,9 @@ export default function App() {
               type="button"
               onClick={() => openPreview('index.html')}
               aria-label="Preview Site"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
-              <Eye className="w-3.5 h-3.5" />
+              <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span className="hidden sm:inline">Preview Site</span>
             </button>
 
@@ -711,7 +832,7 @@ export default function App() {
               type="button"
               onClick={lockNow}
               aria-label="Lock vault session"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white shadow-xs whitespace-nowrap shrink-0 cursor-pointer transition-all"
             >
               <Lock className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Lock Vault</span>
@@ -727,6 +848,7 @@ export default function App() {
                 state={cmsState}
                 onNavigate={handleNavigate}
                 onExportZip={() => api.downloadProtectedFile('/api/export/zip', 'verselio-static-site.zip')}
+                onStateChange={setCmsState}
               />
             )}
             {section === 'posts' && (
@@ -786,10 +908,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Thumb-Zone Bottom Bar (44px+ hitboxes, solid surface for zero GPU blur) */}
+      {/* Mobile Thumb-Zone Bottom Bar (44px+ hitboxes, colorful section accents) */}
       <nav
         aria-label="Mobile quick navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 pb-safe bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-4"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 pb-safe bg-white dark:bg-slate-900 border-t border-slate-200/90 dark:border-slate-800 grid grid-cols-4"
       >
         {(
           [
@@ -800,19 +922,26 @@ export default function App() {
         ).map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
+          const tone = SECTION_ICON_STYLES[item.id];
           return (
             <button
               key={item.id}
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => handleNavigate(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
                 active
-                  ? 'text-blue-600 dark:text-blue-400'
+                  ? tone.mobileActive
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <span
+                className={`w-7 h-6 rounded-lg inline-flex items-center justify-center transition-colors ${
+                  active ? tone.badge : ''
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </span>
               <span>{item.label}</span>
             </button>
           );
@@ -820,9 +949,11 @@ export default function App() {
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 cursor-pointer"
+          className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400 cursor-pointer"
         >
-          <Menu className="w-4 h-4" />
+          <span className="w-7 h-6 rounded-lg inline-flex items-center justify-center text-violet-600 dark:text-violet-400">
+            <Menu className="w-4 h-4" />
+          </span>
           <span>More</span>
         </button>
       </nav>

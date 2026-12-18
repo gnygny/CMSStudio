@@ -136,7 +136,9 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     ctaRipple: false,
   };
   for (const entry of allPublished) {
-    collectBlocksRecursive(entry.blocks, blockSet, flags);
+    if (entry.editorMode === 'blocks') {
+      collectBlocksRecursive(entry.blocks, blockSet, flags);
+    }
   }
 
   const activeTheme = (state.themes || []).find((t) => t.id === state.cmsSettings?.activeThemeId) || state.themes?.[0];

@@ -517,6 +517,35 @@ html[data-vsl-theme-anim="blur-morph"]::view-transition-new(root) {
   to { opacity: 1; filter: blur(0px); }
 }
 
+/* Friendly drag-and-drop target & grip affordances */
+.vsl-dnd-row {
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.vsl-dnd-row.is-dragging {
+  opacity: 0.55;
+  transform: scale(0.992);
+}
+
+.vsl-dnd-row.is-drop-target {
+  border-color: #4f46e5 !important;
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.28);
+}
+
+.dark .vsl-dnd-row.is-drop-target {
+  border-color: #818cf8 !important;
+  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.32);
+}
+
+.vsl-dnd-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.vsl-dnd-handle:active {
+  cursor: grabbing;
+}
+
 /* Smooth reduced-motion respect */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

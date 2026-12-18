@@ -58,6 +58,7 @@ import {
 } from '../src/utils/sitePlugins';
 import { getInitialPostCardTemplates } from '../src/utils/postCardCatalog';
 import { sortPostsByOrder } from '../src/utils/postCardDesign';
+import { resetStaticDeliveryAnalytics } from '../src/utils/analytics';
 import { sanitizeSvgMarkup } from '../src/utils/security';
 
 export interface AdminVaultAuth {
@@ -1334,6 +1335,21 @@ export class FlatFileCmsStore {
         caption: 'Field Recordings Vol. I',
         uploadedAt: now,
       },
+      {
+        id: 'med-lottie-orbit',
+        title: 'Orbital Pulse Lottie',
+        filename: 'orbital-pulse.lottie.json',
+        url: '/api/media/demo-lottie',
+        kind: 'lottie',
+        mimeType: 'application/json',
+        sizeBytes: 2480,
+        compressedBytes: 1420,
+        category: 'Animations',
+        tags: ['lottie', 'vector', 'animation'],
+        alt: 'Built-in Orbital Pulse Lottie vector animation from the Media Library',
+        caption: 'Ready-to-use Lottie JSON animation for Lottie blocks',
+        uploadedAt: now,
+      },
     ];
 
     const galleries = this.createDefaultGalleries(now, prevDate);
@@ -2556,7 +2572,7 @@ export class FlatFileCmsStore {
     const allowedExtensions = new Set([
       '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg',
       '.mp4', '.webm', '.ogg', '.mp3', '.wav', '.m4a', '.flac',
-      '.pdf', '.txt', '.csv', '.json', '.epub', '.zip',
+      '.pdf', '.txt', '.csv', '.json', '.lottie', '.epub', '.zip',
     ]);
     if (!ext || !allowedExtensions.has(ext)) {
       throw new Error(`Unsupported or unsafe file extension "${ext || '(none)'}".`);
@@ -2570,6 +2586,23 @@ export class FlatFileCmsStore {
     if (ext === '.svg') {
       const sanitizedSvg = sanitizeSvgMarkup(buf.toString('utf8'));
       buf = Buffer.from(sanitizedSvg, 'utf8');
+    } else if (ext === '.json') {
+      // Validate well-formed JSON so malformed payloads are rejected
+      try {
+        JSON.parse(buf.toString('utf8'));
+      } catch {
+        throw new Error('Invalid JSON / Lottie file payload.');
+      }
+    } else if (ext === '.lottie') {
+      // dotLottie (.lottie) is either a ZIP container (PK\x03\x04) or raw Lottie JSON
+      const isZip = buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b;
+      if (!isZip) {
+        try {
+          JSON.parse(buf.toString('utf8'));
+        } catch {
+          throw new Error('Invalid .lottie archive (expected dotLottie ZIP or Lottie JSON).');
+        }
+      }
     }
     const uniqueName = `${Date.now()}_${cleanBase}`;
     const dest = safeResolve(this.dirs.media, uniqueName);
@@ -2578,6 +2611,12 @@ export class FlatFileCmsStore {
       url: `/api/media/file/${encodeURIComponent(uniqueName)}`,
       sizeBytes: buf.length,
     };
+  }
+
+  public resetAnalytics(): CmsStateBundle {
+    return this.updateState((state) => {
+      state.analytics = resetStaticDeliveryAnalytics(state.analytics);
+    });
   }
 
   public resolveMediaFile(filename: string): string {

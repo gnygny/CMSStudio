@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  FileText,
   GripVertical,
   LayoutGrid,
   List,
@@ -244,13 +245,18 @@ export const PostsView: React.FC<PostsViewProps> = ({
     <div className="space-y-6">
       {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Posts
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Drag to set publication order, design interactive 3D post cards, and manage Block, Code &amp; Markdown entries
-          </p>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/70 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+            <FileText className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Posts
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Drag to set publication order, design interactive 3D post cards, and manage Block, Code &amp; Markdown entries
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -263,7 +269,7 @@ export const PostsView: React.FC<PostsViewProps> = ({
           <button
             type="button"
             onClick={() => setEditing({ entry: makeBlankPost(state), isNew: true })}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
           >
             <Plus className="w-4 h-4" />
             <span>New Post</span>

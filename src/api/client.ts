@@ -488,6 +488,10 @@ export class VerselioClient {
     return this.request<CmsStateBundle>('/api/cms/state');
   }
 
+  public resetAnalytics(): Promise<{ ok: boolean; state: CmsStateBundle }> {
+    return this.request('/api/analytics/reset', { method: 'POST' });
+  }
+
   public createPost(
     post: Partial<PostEntry> & { revisionNote?: string }
   ): Promise<{ post: PostEntry; state: CmsStateBundle }> {

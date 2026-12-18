@@ -21,6 +21,7 @@ import { sanitizeJsonFilename } from '../utils/jsonExport';
 import { analyzeDeepVaultExport } from '../utils/exportAnalyzer';
 import { EpubStudioPanel } from './EpubStudioPanel';
 import { JsonExportStudioPanel } from './JsonExportStudioPanel';
+import { AnimatedLottieIcon } from './AnimatedLottieIcon';
 
 interface ToolsAndExportViewProps {
   state: CmsStateBundle;
@@ -160,15 +161,20 @@ export const ToolsAndExportView: React.FC<ToolsAndExportViewProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Static Export, WordPress Import &amp; PQ Backups
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Universal ZIP for Apache, Nginx, Caddy, IIS, Vercel, Netlify, Cloudflare &amp; GitHub Pages · Multi-format export · Encrypted backups
-          </p>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200/80 dark:border-teal-800/70 flex items-center justify-center shrink-0">
+            <AnimatedLottieIcon name="rocket" size={34} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Static Export, WordPress Import &amp; PQ Backups
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Universal ZIP for Apache, Nginx, Caddy, IIS, Vercel, Netlify, Cloudflare &amp; GitHub Pages · Multi-format export · Encrypted backups
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap lg:flex-nowrap shrink-0">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button
             type="button"
             disabled={busy}

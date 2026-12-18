@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { AnimatedLottieIcon } from './AnimatedLottieIcon';
 import type {
   AnimationProject,
   AnimKeyframe,
@@ -65,6 +66,11 @@ import {
   getAnimistaPresetById,
   type AnimistaCategory,
 } from '../utils/animistaPresets';
+import {
+  computeTimelineMsFromPointer,
+  sortLayerKeyframes,
+  updateKeyframeTimeInLayer,
+} from '../utils/animatorTimeline';
 
 interface AnimatorViewProps {
   state: CmsStateBundle;
@@ -135,6 +141,19 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
   const [penSmooth, setPenSmooth] = useState(true);
   const [penBindTargetLayerId, setPenBindTargetLayerId] = useState<string | null>(null);
   const [draggingVertex, setDraggingVertex] = useState<{ layerId: string; pointIdx: number } | null>(null);
+  const [draggingMarker, setDraggingMarker] = useState<{
+    layerId: string;
+    kfIdx: number;
+    trackLeft: number;
+    trackWidth: number;
+    currentMs: number;
+    moved: boolean;
+  } | null>(null);
+  const [draggingPlayhead, setDraggingPlayhead] = useState<{
+    trackLeft: number;
+    trackWidth: number;
+  } | null>(null);
+  const suppressLaneClickRef = useRef(false);
   const stageSvgRef = useRef<SVGSVGElement | null>(null);
 
   // Scroll Animator & Effects state (persisted on active Theme)
@@ -182,6 +201,83 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
   }, [playing, reverse, speedMult, project.durationMs, modeTab]);
+
+  // Drag timeline keyframe markers & playhead scrubber
+  useEffect(() => {
+    if (!draggingMarker && !draggingPlayhead) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (draggingMarker) {
+        const nextMs = computeTimelineMsFromPointer(
+          e.clientX,
+          draggingMarker.trackLeft,
+          draggingMarker.trackWidth,
+          project.durationMs,
+          10
+        );
+        setTimeMs(nextMs);
+        setDraggingMarker((prev) =>
+          prev ? { ...prev, currentMs: nextMs, moved: true } : null
+        );
+        setProject((p) => ({
+          ...p,
+          layers: p.layers.map((l) =>
+            l.id === draggingMarker.layerId
+              ? {
+                  ...l,
+                  keyframes: updateKeyframeTimeInLayer(
+                    l.keyframes,
+                    draggingMarker.kfIdx,
+                    nextMs,
+                    p.durationMs
+                  ),
+                }
+              : l
+          ),
+        }));
+      } else if (draggingPlayhead) {
+        const nextMs = computeTimelineMsFromPointer(
+          e.clientX,
+          draggingPlayhead.trackLeft,
+          draggingPlayhead.trackWidth,
+          project.durationMs,
+          10
+        );
+        setTimeMs(nextMs);
+      }
+    };
+
+    const handlePointerUp = () => {
+      if (draggingMarker) {
+        const targetLayerId = draggingMarker.layerId;
+        suppressLaneClickRef.current = true;
+        window.setTimeout(() => {
+          suppressLaneClickRef.current = false;
+        }, 0);
+        setProject((p) => ({
+          ...p,
+          layers: p.layers.map((l) =>
+            l.id === targetLayerId
+              ? { ...l, keyframes: sortLayerKeyframes(l.keyframes) }
+              : l
+          ),
+        }));
+        setDraggingMarker(null);
+      }
+      if (draggingPlayhead) {
+        setDraggingPlayhead(null);
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [draggingMarker, draggingPlayhead, project.durationMs]);
 
   const activeLayer = project.layers.find((l) => l.id === selectedLayerId) || project.layers[0];
 
@@ -560,13 +656,18 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Animator &amp; Scroll Effects Studio
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Vector keyframe animations and hardware-accelerated HTML5 scroll reveals, parallax &amp; reading progress
-          </p>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-xl bg-orange-50 dark:bg-orange-950/50 border border-orange-200/80 dark:border-orange-800/70 flex items-center justify-center shrink-0">
+            <AnimatedLottieIcon name="motion" size={34} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Animator &amp; Scroll Effects Studio
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Vector keyframe animations and hardware-accelerated HTML5 scroll reveals, parallax &amp; reading progress
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -1422,22 +1523,46 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                 data-testid="animator-timeline"
                 className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-50/70 dark:bg-slate-950/70"
               >
-                {/* Time Ruler */}
-                <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900 text-[10px] font-mono text-slate-500">
-                  <div className="col-span-4 px-3 py-1.5 font-sans font-semibold text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800">
-                    Timeline Tracks ({project.layers.length})
+                {/* Time Ruler (draggable playhead scrubber) */}
+                <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900 text-[10px] font-mono text-slate-500 select-none">
+                  <div className="col-span-4 px-3 py-1.5 font-sans font-semibold text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1">
+                    <span>Timeline Tracks ({project.layers.length})</span>
+                    <span className="text-[10px] font-normal text-slate-400">Drag markers</span>
                   </div>
-                  <div className="col-span-8 relative px-2 py-1.5 flex justify-between tabular-nums">
+                  <div
+                    className="col-span-8 relative px-2 py-1.5 flex justify-between tabular-nums cursor-ew-resize touch-none"
+                    title="Drag along ruler to scrub playhead"
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const nextMs = computeTimelineMsFromPointer(
+                        e.clientX,
+                        rect.left,
+                        rect.width,
+                        project.durationMs,
+                        10
+                      );
+                      setPlaying(false);
+                      setTimeMs(nextMs);
+                      setDraggingPlayhead({ trackLeft: rect.left, trackWidth: rect.width });
+                    }}
+                  >
                     <span>0ms</span>
                     <span>{Math.round(project.durationMs * 0.25)}ms</span>
                     <span>{Math.round(project.durationMs * 0.5)}ms</span>
                     <span>{Math.round(project.durationMs * 0.75)}ms</span>
                     <span>{project.durationMs}ms</span>
+                    <div
+                      className="absolute bottom-0 -translate-x-1/2 w-2.5 h-2 bg-rose-500 rounded-t-sm pointer-events-none"
+                      style={{
+                        left: `${Math.max(0, Math.min(100, (timeMs / Math.max(1, project.durationMs)) * 100))}%`,
+                      }}
+                    />
                   </div>
                 </div>
 
                 {/* Track Rows */}
-                <div className="divide-y divide-slate-200/80 dark:divide-slate-800 max-h-52 overflow-y-auto">
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800 max-h-56 overflow-y-auto select-none">
                   {project.layers.map((layer) => {
                     const isSel = activeLayer?.id === layer.id;
                     const playheadPct = Math.max(
@@ -1496,13 +1621,21 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
 
                         {/* Interactive Keyframe Lane */}
                         <div
-                          className="col-span-8 relative h-9 px-2 flex items-center cursor-crosshair"
+                          data-testid={`timeline-lane-${layer.id}`}
+                          className="col-span-8 relative h-10 px-2 flex items-center cursor-crosshair"
                           onClick={(e) => {
+                            if (suppressLaneClickRef.current) return;
                             const rect = e.currentTarget.getBoundingClientRect();
-                            const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                            const nextMs = computeTimelineMsFromPointer(
+                              e.clientX,
+                              rect.left,
+                              rect.width,
+                              project.durationMs,
+                              10
+                            );
                             setSelectedLayerId(layer.id);
                             setPlaying(false);
-                            setTimeMs(Math.round(pct * project.durationMs));
+                            setTimeMs(nextMs);
                           }}
                         >
                           {/* Track Bar */}
@@ -1517,31 +1650,93 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                             className="absolute top-0 bottom-0 w-0.5 bg-rose-500 pointer-events-none z-10"
                             style={{ left: `${playheadPct}%` }}
                           />
-                          {/* Keyframe Diamonds */}
+                          {/* Draggable Keyframe Diamonds */}
                           {layer.keyframes.map((kf, kfIdx) => {
                             const pct = Math.max(
                               1,
                               Math.min(99, (kf.timeMs / Math.max(1, project.durationMs)) * 100)
                             );
+                            const isDraggingThis =
+                              draggingMarker?.layerId === layer.id &&
+                              draggingMarker?.kfIdx === kfIdx;
                             return (
-                              <button
+                              <div
                                 key={kfIdx}
-                                type="button"
-                                title={`${layer.name} @ ${kf.timeMs}ms (x:${kf.x}, y:${kf.y}, op:${Math.round(kf.opacity * 100)}%)`}
-                                aria-label={`Jump to keyframe ${kfIdx + 1} on ${layer.name}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedLayerId(layer.id);
-                                  setPlaying(false);
-                                  setTimeMs(kf.timeMs);
-                                }}
-                                className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rotate-45 border cursor-pointer z-20 transition-transform hover:scale-125 ${
-                                  isSel
-                                    ? 'bg-blue-600 border-white dark:border-slate-900'
-                                    : 'bg-slate-500 border-white dark:border-slate-900'
-                                }`}
+                                className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-20"
                                 style={{ left: `${pct}%` }}
-                              />
+                              >
+                                {isDraggingThis && (
+                                  <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-slate-900 dark:bg-amber-400 text-white dark:text-slate-950 font-mono text-[10px] font-bold shadow whitespace-nowrap pointer-events-none">
+                                    {draggingMarker.currentMs}ms
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  data-testid="timeline-marker"
+                                  data-layer-id={layer.id}
+                                  data-kf-index={kfIdx}
+                                  data-time-ms={kf.timeMs}
+                                  title={`Drag to move · ${layer.name} @ ${kf.timeMs}ms (x:${kf.x}, y:${kf.y}, op:${Math.round(kf.opacity * 100)}%) · Arrow keys nudge`}
+                                  aria-label={`Move keyframe ${kfIdx + 1} on ${layer.name} (${kf.timeMs}ms)`}
+                                  onPointerDown={(e) => {
+                                    if (e.button !== 0) return;
+                                    e.stopPropagation();
+                                    const laneEl = e.currentTarget.closest('[data-testid^="timeline-lane-"]') as HTMLElement | null;
+                                    const rect = laneEl?.getBoundingClientRect();
+                                    setSelectedLayerId(layer.id);
+                                    setPlaying(false);
+                                    setTimeMs(kf.timeMs);
+                                    if (rect && rect.width > 0) {
+                                      setDraggingMarker({
+                                        layerId: layer.id,
+                                        kfIdx,
+                                        trackLeft: rect.left,
+                                        trackWidth: rect.width,
+                                        currentMs: kf.timeMs,
+                                        moved: false,
+                                      });
+                                    }
+                                  }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedLayerId(layer.id);
+                                    setPlaying(false);
+                                    setTimeMs(kf.timeMs);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    const step = e.shiftKey ? 100 : 25;
+                                    const delta = e.key === 'ArrowRight' ? step : -step;
+                                    const nextMs = Math.max(
+                                      0,
+                                      Math.min(project.durationMs, kf.timeMs + delta)
+                                    );
+                                    setSelectedLayerId(layer.id);
+                                    setPlaying(false);
+                                    setTimeMs(nextMs);
+                                    updateLayer(layer.id, (l) => ({
+                                      ...l,
+                                      keyframes: sortLayerKeyframes(
+                                        updateKeyframeTimeInLayer(
+                                          l.keyframes,
+                                          kfIdx,
+                                          nextMs,
+                                          project.durationMs
+                                        )
+                                      ),
+                                    }));
+                                  }}
+                                  className={`block w-3.5 h-3.5 rotate-45 border touch-none transition-transform ${
+                                    isDraggingThis
+                                      ? 'bg-amber-400 border-slate-900 scale-125 cursor-grabbing ring-2 ring-amber-400/50'
+                                      : isSel
+                                        ? 'bg-blue-600 border-white dark:border-slate-900 cursor-grab hover:scale-125'
+                                        : 'bg-slate-500 border-white dark:border-slate-900 cursor-grab hover:scale-125'
+                                  }`}
+                                />
+                              </div>
                             );
                           })}
                         </div>

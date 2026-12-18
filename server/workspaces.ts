@@ -242,6 +242,10 @@ export class WorkspaceManager {
     rawName: string,
     rawSlug?: string
   ): { workspace: WorkspaceRecord; store: FlatFileCmsStore } {
+    const MAX_WORKSPACES = 25;
+    if (this.registry.workspaces.length >= MAX_WORKSPACES) {
+      throw new Error(`Maximum of ${MAX_WORKSPACES} isolated CMS workspaces reached.`);
+    }
     const name = String(rawName || '').trim().slice(0, 64);
     if (name.length < 2) {
       throw new Error('CMS name must be at least 2 characters.');

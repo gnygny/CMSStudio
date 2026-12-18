@@ -12,6 +12,26 @@ export function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Safely serializes JSON for embedding inside <script type="application/json"> or inline JS.
+ * Escapes HTML/script breakout sequences (<, >, &, </script, <!--) and JS line terminators (\u2028, \u2029).
+ */
+export function safeInlineJsonString(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+/**
+ * Strips illegal XML 1.0 control characters so RSS/Atom/Sitemap feeds cannot be broken or injected.
+ */
+export function stripXmlControlChars(str: string): string {
+  return String(str ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
 export function sanitizeCssColor(raw: unknown, fallback = '#2563eb'): string {
   const val = String(raw ?? '').trim();
   if (!val || val.length > 64) return fallback;

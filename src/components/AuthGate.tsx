@@ -16,6 +16,7 @@ import {
   Layers,
 } from 'lucide-react';
 import type { AuthStatusResponse, CmsWorkspaceSummary } from '../api/client';
+import { VerselioLogo } from './VerselioLogo';
 import { PWAInstallButton } from './CrossPlatformInstall';
 import { ConnectionDiagnosticsPanel } from './SystemAuditLogView';
 
@@ -185,46 +186,35 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   const computedSlugPreview = previewFolderSlug(newCmsSlug || newCmsName) || 'my-cms';
 
+  const workspaceIconTones = [
+    'bg-indigo-100/90 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300',
+    'bg-sky-100/90 text-sky-600 dark:bg-sky-500/20 dark:text-sky-300',
+    'bg-emerald-100/90 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300',
+    'bg-violet-100/90 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300',
+    'bg-amber-100/90 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300',
+    'bg-rose-100/90 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300',
+  ];
+
   return (
-    <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6 pt-safe pb-safe">
+    <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-indigo-50/40 to-cyan-50/30 dark:from-slate-950 dark:via-slate-950 dark:to-indigo-950/30 flex items-center justify-center p-4 sm:p-6 pt-safe pb-safe">
       <div
         className={`w-full ${
           step === 'workspace' ? 'max-w-xl' : 'max-w-md'
-        } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-8`}
+        } bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 sm:p-8 shadow-sm`}
       >
         <div className="flex items-center justify-between gap-3 mb-5">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-slate-900 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
-              {mode === 'locked' ? (
-                <Lock className="w-5 h-5" />
-              ) : step === 'workspace' ? (
-                <Layers className="w-5 h-5" />
-              ) : (
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M4.5 6.5L12 18.5L19.5 6.5"
-                    stroke="currentColor"
-                    strokeWidth="2.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M9.5 6.5L12 11L14.5 6.5"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    opacity="0.65"
-                  />
-                </svg>
-              )}
-            </div>
+          <div className="flex items-center gap-3.5 min-w-0">
+            <VerselioLogo
+              size={46}
+              label="Verselio"
+              className="drop-shadow-sm"
+            />
             <div className="min-w-0">
               <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white tracking-tight truncate">
                 {title}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Verselio Flat-File CMS
+              <p className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">
+                Verselio Flat-File Studio
               </p>
             </div>
           </div>
@@ -234,9 +224,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               onClick={(e) => onToggleTheme(e)}
               data-vsl-theme-toggle="true"
               aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
             >
-              {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+              {isDark ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-indigo-500" />
+              )}
               <span>{isDark ? 'Light' : 'Dark'}</span>
             </button>
           )}
@@ -337,24 +331,27 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </form>
             )}
 
-            <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
-              {workspaces.map((ws) => {
+            <div className="space-y-2.5 max-h-72 overflow-y-auto pr-0.5">
+              {workspaces.map((ws, wsIdx) => {
                 const isSelected = ws.id === (activeWorkspaceId || activeWorkspace?.id);
                 const busy = workspaceBusyId === ws.id;
+                const folderTone = workspaceIconTones[wsIdx % workspaceIconTones.length];
                 return (
                   <button
                     key={ws.id}
                     type="button"
                     disabled={workspaceBusyId !== null}
                     onClick={() => void handleChooseWorkspace(ws.id)}
-                    className={`w-full text-left p-3.5 rounded-xl border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:opacity-60 ${
+                    className={`group w-full text-left p-3.5 rounded-xl border transition-all flex items-center justify-between gap-3 cursor-pointer disabled:opacity-60 ${
                       isSelected
-                        ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 hover:border-slate-300 dark:hover:border-slate-700'
+                        ? 'border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/30 shadow-xs'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-white dark:hover:bg-slate-900'
                     }`}
                   >
                     <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 text-blue-600 dark:text-blue-400">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${folderTone}`}
+                      >
                         <FolderOpen className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
@@ -363,13 +360,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                             {ws.name}
                           </span>
                           {ws.isDefault && (
-                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                              Primary
+                            <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                              · Primary
                             </span>
                           )}
                           {isSelected && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                              <CheckCircle2 className="w-3 h-3" />
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
                               Active
                             </span>
                           )}
@@ -380,9 +377,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         </div>
                       </div>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 shrink-0">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
                       <span>{busy ? 'Opening...' : 'Open'}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                     </span>
                   </button>
                 );
@@ -524,7 +521,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
               >
                 <KeyRound className="w-4 h-4" />
                 <span>
