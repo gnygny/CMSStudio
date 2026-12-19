@@ -68,6 +68,13 @@ import {
 } from '../src/utils/uiArcExportAssets';
 import { renderIconSvg } from '../src/utils/iconLibrary';
 import { renderCardStackStaticHtml } from '../src/utils/uiArcBlocks';
+import { buildStaticInteractionSoundsRuntimeJs } from '../src/utils/interactionSounds';
+import { buildThreeJsStaticModuleJs } from '../src/utils/threeJsScene';
+import { wrapImgWithAutoParallax } from '../src/utils/imgAutoParallax';
+import {
+  buildCustomPointerStaticCss,
+  buildCustomPointerStaticJs,
+} from '../src/utils/customPointer';
 
 function resolveUiArcExportFlags(
   state: CmsStateBundle,
@@ -87,6 +94,11 @@ function resolveUiArcExportFlags(
     metricCard: manifest.hasMetricCard,
     imageCompare: manifest.hasImageCompare,
     cardStack: manifest.hasCardStack,
+    videoHero: manifest.hasVideoHero,
+    fullscreenMedia: manifest.hasFullscreenMedia,
+    threeJsScene: manifest.hasThreeJsScene,
+    imgAutoParallax: manifest.hasImgAutoParallax,
+    fullWidthMedia: manifest.hasFullWidthMedia,
     megaMenuMorph: manifest.hasMegaMenuMorph,
     themeSwitchAnimation: theme?.themeSwitchAnimation || 'circle-reveal',
     themeSwitchDurationMs: theme?.themeSwitchDurationMs || 520,
@@ -1046,12 +1058,16 @@ ${buildSitePluginsCss(state.plugins)}
 ${buildModernBlocksStaticCss(manifest)}
 ${manifest.hasStockTicker ? `.vsl-stock-ticker.is-metric-ticker .vsl-st-item{padding:4px 12px;border-radius:10px;background:rgba(148,163,184,.11);border:1px solid rgba(148,163,184,.2);gap:8px}.vsl-st-spark{display:inline-flex;align-items:center;vertical-align:middle}.vsl-st-sep.is-divider{display:inline-block;width:1px;height:18px;background:currentColor;opacity:.22;margin:0 8px}` : ''}
 ${buildUiArcStaticCss(resolveUiArcExportFlags(state, manifest))}
+${buildCustomPointerStaticCss(state.siteSettings.customPointer)}
 @media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-mp-shell.is-wide .vsl-mp-layout{grid-template-columns:1fr}.vsl-mp-shell.is-wide .vsl-mp-queue{border-left:0;padding-left:0;margin-top:14px;padding-top:14px;border-top:1px solid var(--mp-border)}.vsl-mp-glass{padding:16px 16px 34px}.vsl-mp-vol-slider{width:54px}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
   return `/*vsl-tree-shaken:v6*/\n${optimizeCss(rawCss)}`;
 }
 
-function buildStaticRuntimeScript(state: CmsStateBundle): string {
+function buildStaticRuntimeScript(
+  state: CmsStateBundle,
+  resolveAssetUrl: (url: string) => string = (u) => u
+): string {
   const manifest = analyzeExportFeatures(state);
   const searchEnabled = state.siteSettings.searchEnabled !== false;
   const storeVisible = !state.siteSettings.storeHidden;
@@ -3318,6 +3334,8 @@ function buildStaticRuntimeScript(state: CmsStateBundle): string {
   });` : ''}
   ${buildModernBlocksRuntimeJs(manifest)}
   ${buildUiArcStaticJs(resolveUiArcExportFlags(state, manifest))}
+  ${buildStaticInteractionSoundsRuntimeJs(state.siteSettings.interactionSounds, resolveAssetUrl)}
+  ${buildCustomPointerStaticJs(state.siteSettings.customPointer)}
 })();`;
   return `/*vsl-tree-shaken:v6*/\n${optimizeJs(runtimeJs)}`;
 }
@@ -3494,6 +3512,7 @@ function buildHtmlDocument(
     buildStamp?: string;
     pageContext?: PageRenderContext;
     mapAssetUrl?: (url: string, depth?: string) => string;
+    hasThreeJsScene?: boolean;
   }
 ): string {
   const theme =
@@ -3783,7 +3802,11 @@ function buildHtmlDocument(
   ${pluginInjections.topToPageHtml}
   ${pluginInjections.popupsHtml}
   ${searchBootstrapTag}
-  <script src="${depthPrefix}assets/site-fx.js${vQuery}" defer></script>
+  <script src="${depthPrefix}assets/site-fx.js${vQuery}" defer></script>${
+    docOpts?.hasThreeJsScene
+      ? `\n  <script type="module" src="${depthPrefix}assets/three-scenes.js${vQuery}"></script>`
+      : ''
+  }
 </body>
 </html>`;
 
@@ -3887,7 +3910,27 @@ export async function buildStaticSiteZip(
   const buildStamp = Date.now().toString(36);
   addText('assets/theme-init.js', buildThemeInitScript());
   addText('assets/style.css', buildStaticStylesheet(state));
-  addText('assets/site-fx.js', buildStaticRuntimeScript(state));
+  addText('assets/site-fx.js', buildStaticRuntimeScript(state, (u) => mapAssetUrl(u, '')));
+
+  // Bundle self-hosted Three.js ES modules ONLY when published content uses threejs_scene
+  if (deepAudit.manifest.hasThreeJsScene) {
+    const threeDir = path.resolve(process.cwd(), 'node_modules', 'three', 'build');
+    const threeFiles = ['three.module.js', 'three.core.js'];
+    for (const fname of threeFiles) {
+      const srcPath = path.join(threeDir, fname);
+      if (fs.existsSync(srcPath)) {
+        const bin = fs.readFileSync(srcPath);
+        zip.file(`assets/${fname}`, bin);
+        files[`assets/${fname}`] = '[three-esm-module]';
+        if (publicBuildDir) {
+          const outPath = path.resolve(publicBuildDir, 'assets', fname);
+          fs.mkdirSync(path.dirname(outPath), { recursive: true });
+          fs.writeFileSync(outPath, bin);
+        }
+      }
+    }
+    addText('assets/three-scenes.js', buildThreeJsStaticModuleJs());
+  }
 
   // Webserver compatibility configs (Apache, Nginx, Caddy, IIS, Netlify/Cloudflare)
   const serverConfigs = generateWebServerConfigs(state);
@@ -3954,7 +3997,12 @@ export async function buildStaticSiteZip(
     addText('search-index.json', JSON.stringify(searchIndex));
   }
   const searchIndexInlineJson = searchEnabled ? safeInlineJson(searchIndex) : undefined;
-  const docOpts = { searchIndexJson: searchIndexInlineJson, buildStamp, mapAssetUrl };
+  const docOpts = {
+    searchIndexJson: searchIndexInlineJson,
+    buildStamp,
+    mapAssetUrl,
+    hasThreeJsScene: deepAudit.manifest.hasThreeJsScene,
+  };
   const searchIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 
   // Dedicated Website Search Page (only emitted when search feature is enabled)
@@ -4081,11 +4129,18 @@ export async function buildStaticSiteZip(
           ? `<div class="vsl-card-glare" aria-hidden="true"></div>`
           : '';
       const cardLinkEnabled = cardCfg.enableCardLink !== false;
+      const cardImgRaw = mappedHero
+        ? `<img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} />`
+        : '';
+      const cardImgRendered =
+        cardImgRaw && cardCfg.autoParallax?.enabled
+          ? wrapImgWithAutoParallax(cardImgRaw, cardCfg.autoParallax)
+          : cardImgRaw;
       const mediaHtml =
         mappedHero && !isTeaserThumbCard
           ? cardLinkEnabled
-            ? `<a class="vsl-card-media" href="posts/${escapeHtml(pSlug)}.html"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></a>`
-            : `<div class="vsl-card-media"><img src="${escapeHtml(mappedHero)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async"${imgStyle ? ` style="${escapeHtml(imgStyle)}"` : ''} /></div>`
+            ? `<a class="vsl-card-media" href="posts/${escapeHtml(pSlug)}.html">${cardImgRendered}</a>`
+            : `<div class="vsl-card-media">${cardImgRendered}</div>`
           : '';
       const sepHtml =
         cardCfg.separatorStyle !== 'none' &&

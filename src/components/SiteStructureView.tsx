@@ -23,6 +23,8 @@ import { slugify } from '../utils/blueprints';
 import { IconPicker, InlineIconSvg } from './IconPicker';
 import { AnimatedLottieIcon } from './AnimatedLottieIcon';
 import { reorderArrayByIndex, reorderSubItemByIndex } from '../utils/dragReorder';
+import { InteractionSoundsPanel } from './InteractionSoundsPanel';
+import { CustomPointerStudio } from './CustomPointerStudio';
 
 interface SiteStructureViewProps {
   state: CmsStateBundle;
@@ -30,7 +32,7 @@ interface SiteStructureViewProps {
 }
 
 export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onStateChange }) => {
-  const [tab, setTab] = useState<'menus' | 'authors' | 'footer' | 'fonts'>('menus');
+  const [tab, setTab] = useState<'menus' | 'sounds' | 'pointer' | 'authors' | 'footer' | 'fonts'>('menus');
 
   // Header Identity & Site Feature quick controls
   const [blogTitleDraft, setBlogTitleDraft] = useState(state.siteSettings.siteName || 'Verselio Studio');
@@ -372,6 +374,8 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
       <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
         {[
           { id: 'menus', label: 'Menus' },
+          { id: 'sounds', label: 'Click Sounds' },
+          { id: 'pointer', label: 'Custom Pointer' },
           { id: 'authors', label: `Authors (${state.authors.length})` },
           { id: 'footer', label: 'Footer & Map Globals' },
           { id: 'fonts', label: 'Fonts' },
@@ -379,6 +383,7 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
           <button
             key={t.id}
             type="button"
+            data-testid={`site-structure-tab-${t.id}`}
             onClick={() => setTab(t.id as typeof tab)}
             className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
               tab === t.id
@@ -1673,6 +1678,14 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
             Save Font Settings
           </button>
         </div>
+      )}
+
+      {tab === 'sounds' && (
+        <InteractionSoundsPanel state={state} onStateChange={onStateChange} />
+      )}
+
+      {tab === 'pointer' && (
+        <CustomPointerStudio state={state} onStateChange={onStateChange} />
       )}
     </div>
   );

@@ -13,6 +13,11 @@ import type {
   PostEntry,
   SplitButtonConfig,
 } from '../types/cms';
+import {
+  getFloatingPetPreset,
+  normalizeFloatingPetType,
+  renderFloatingPetSvgMarkup,
+} from './floatingPets';
 import { renderIconSvg } from './iconLibrary';
 import { sanitizeCssColor, sanitizeMediaUrl, sanitizeUrl } from './security';
 
@@ -367,11 +372,12 @@ export function renderExpandableCardStaticHtml(raw?: Partial<ExpandableCardConfi
 }
 
 // ============================================================================
-// 4. FLOATING LITTLE BUBBLE ANIMATION (pamelys.com/tarifs bubble animation ONLY — no plans/content)
+// 4. FLOATING PETS ANIMATION (6 animated customizable pets — no plans/content)
 // ============================================================================
 
 export function createDefaultBubbleAnimationConfig(): BubbleAnimationConfig {
   return {
+    petType: 'bubble',
     bubbleSizePx: 104,
     mood: 'idle',
     sphereColor: '#f8fafc',
@@ -396,8 +402,11 @@ export function createDefaultBubbleAnimationConfig(): BubbleAnimationConfig {
 
 export function normalizeBubbleAnimationConfig(raw?: Partial<BubbleAnimationConfig>): BubbleAnimationConfig {
   const def = createDefaultBubbleAnimationConfig();
+  const petType = normalizeFloatingPetType(raw?.petType);
+  const rawMood = String(raw?.mood || '');
+  const mappedMood = rawMood === 'thinking' ? 'think' : rawMood === 'talking' ? 'talk' : rawMood;
   const validMoods = new Set(['idle', 'wave', 'think', 'happy', 'talk']);
-  const mood = validMoods.has(String(raw?.mood)) ? (raw!.mood as BubbleAnimationConfig['mood']) : def.mood;
+  const mood = validMoods.has(mappedMood) ? (mappedMood as BubbleAnimationConfig['mood']) : def.mood;
   const align =
     raw?.align === 'left' || raw?.align === 'right' || raw?.align === 'center' ? raw.align : def.align;
   const speechSide = raw?.speechSide === 'left' ? 'left' : 'right';
@@ -405,6 +414,7 @@ export function normalizeBubbleAnimationConfig(raw?: Partial<BubbleAnimationConf
   return {
     ...def,
     ...raw,
+    petType,
     bubbleSizePx: clamp(Math.round(Number(raw?.bubbleSizePx ?? def.bubbleSizePx)), 56, 220),
     mood,
     sphereColor: safeColor(raw?.sphereColor, def.sphereColor!),
@@ -422,7 +432,7 @@ export function normalizeBubbleAnimationConfig(raw?: Partial<BubbleAnimationConf
     bgTransparent: raw?.bgTransparent !== false,
     bgColor: safeColor(raw?.bgColor, def.bgColor),
     textColor: safeColor(raw?.textColor, def.textColor),
-    // Never render legacy pricing cards inside Floating Little Bubble
+    // Never render legacy pricing cards inside Floating Pets Animation
     showPricingCards: false,
     plans: [],
   };
@@ -430,66 +440,26 @@ export function normalizeBubbleAnimationConfig(raw?: Partial<BubbleAnimationConf
 
 export function renderBubbleAnimationStaticHtml(raw?: Partial<BubbleAnimationConfig>): string {
   const cfg = normalizeBubbleAnimationConfig(raw);
+  const pet = normalizeFloatingPetType(cfg.petType);
+  const preset = getFloatingPetPreset(pet);
   const size = cfg.bubbleSizePx || 104;
   const floatDur = (3.4 / (cfg.speed || 1)).toFixed(2);
-  const uid = `pam${Math.abs(size * 31 + (cfg.accentColor || '').charCodeAt(1) * 17)}`;
+  const uid = `pet_${pet}_${Math.abs(size * 31 + (cfg.accentColor || '').charCodeAt(1) * 17 + (cfg.sphereColor || '').charCodeAt(1) * 13)}`;
   const bgStyle = cfg.bgTransparent
     ? 'background:transparent;'
     : `background:${esc(cfg.bgColor)};padding:1.5rem;border-radius:16px;`;
 
-  const eyesSvg = cfg.showEyes
-    ? cfg.mood === 'happy'
-      ? `<g class="vsl-pam-eyes vsl-pam-eyes-happy" stroke="${esc(cfg.eyeColor)}" stroke-width="2.8" fill="none" stroke-linecap="round">
-          <path d="M 35 48 Q 41 41 47 48" />
-          <path d="M 57 48 Q 63 41 69 48" />
-        </g>`
-      : `<g class="vsl-pam-eyes">
-          <ellipse cx="41" cy="47" rx="5.2" ry="6.2" fill="#ffffff" stroke="${esc(cfg.eyeColor)}" stroke-opacity="0.16" stroke-width="1" />
-          <ellipse cx="63" cy="47" rx="5.2" ry="6.2" fill="#ffffff" stroke="${esc(cfg.eyeColor)}" stroke-opacity="0.16" stroke-width="1" />
-          <circle class="vsl-pam-pupil" data-cx="41" data-cy="47" cx="41" cy="47" r="3" fill="${esc(cfg.eyeColor)}" />
-          <circle class="vsl-pam-pupil" data-cx="63" data-cy="47" cx="63" cy="47" r="3" fill="${esc(cfg.eyeColor)}" />
-          <circle class="vsl-pam-glint" data-cx="42.4" data-cy="45.2" cx="42.4" cy="45.2" r="1.15" fill="#ffffff" />
-          <circle class="vsl-pam-glint" data-cx="64.4" data-cy="45.2" cx="64.4" cy="45.2" r="1.15" fill="#ffffff" />
-        </g>`
-    : '';
-
-  const crestSvg = cfg.showCrest
-    ? `<g class="vsl-pam-crest">
-        <path d="M 52 17 C 52 9, 60 6, 65 9 C 60 12, 57 14, 55 18 Z" fill="${esc(cfg.accentColor)}" />
-        <circle cx="65.5" cy="8.5" r="2.6" fill="${esc(cfg.accentColor)}" opacity="0.85" />
-      </g>`
-    : '';
-
+  const svgHtml = renderFloatingPetSvgMarkup(cfg, uid, size);
   const shadowHtml = cfg.showShadow ? `<div class="vsl-pam-shadow" aria-hidden="true"></div>` : '';
   const speechHtml =
     cfg.showSpeechBubble && cfg.speechText && cfg.speechText.trim()
       ? `<div class="vsl-pam-speech vsl-pam-speech-${esc(cfg.speechSide || 'right')}">${esc(cfg.speechText.trim())}</div>`
       : '';
 
-  return `<div class="vsl-bub-wrap vsl-bub-align-${esc(cfg.align || 'center')} vsl-bub-mood-${esc(cfg.mood || 'idle')}" data-vsl-bubbles="true" data-follow="${cfg.pointerFollow ? '1' : '0'}" data-mood="${esc(cfg.mood || 'idle')}" style="${bgStyle}--vsl-pam-size:${size}px;--vsl-pam-dur:${floatDur}s;--vsl-pam-accent:${esc(cfg.accentColor)};--vsl-pam-fg:${esc(cfg.textColor)};">
+  return `<div class="vsl-bub-wrap vsl-bub-align-${esc(cfg.align || 'center')} vsl-bub-mood-${esc(cfg.mood || 'idle')}" data-vsl-bubbles="true" data-pet="${esc(pet)}" data-follow="${cfg.pointerFollow ? '1' : '0'}" data-mood="${esc(cfg.mood || 'idle')}" style="${bgStyle}--vsl-pam-size:${size}px;--vsl-pam-dur:${floatDur}s;--vsl-pam-accent:${esc(cfg.accentColor)};--vsl-pam-fg:${esc(cfg.textColor)};">
     <div class="vsl-pam-stage vsl-pam-dir-${esc(cfg.speechSide || 'right')}">
-      <div class="vsl-pam-actor" role="img" aria-label="Animated floating bubble">
-        <svg class="vsl-pam-svg" viewBox="0 0 104 104" width="${size}" height="${size}" aria-hidden="true">
-          <defs>
-            <radialGradient id="${uid}_sphere" cx="34%" cy="28%" r="72%">
-              <stop offset="0%" stop-color="#ffffff" />
-              <stop offset="56%" stop-color="${esc(cfg.sphereColor)}" />
-              <stop offset="100%" stop-color="${esc(cfg.accentColor)}" stop-opacity="0.32" />
-            </radialGradient>
-            <radialGradient id="${uid}_rim" cx="68%" cy="76%" r="55%">
-              <stop offset="0%" stop-color="${esc(cfg.accentColor)}" stop-opacity="0.28" />
-              <stop offset="100%" stop-color="${esc(cfg.accentColor)}" stop-opacity="0" />
-            </radialGradient>
-          </defs>
-          ${crestSvg}
-          <g class="vsl-pam-body">
-            <circle cx="52" cy="54" r="36" fill="url(#${uid}_sphere)" stroke="${esc(cfg.accentColor)}" stroke-opacity="0.28" stroke-width="1.4" />
-            <circle cx="52" cy="54" r="36" fill="url(#${uid}_rim)" />
-            <ellipse cx="38" cy="34" rx="13" ry="7" transform="rotate(-24 38 34)" fill="#ffffff" opacity="0.72" />
-            <circle cx="29" cy="44" r="2.6" fill="#ffffff" opacity="0.6" />
-            ${eyesSvg}
-          </g>
-        </svg>
+      <div class="vsl-pam-actor" role="img" aria-label="Animated ${esc(preset.label)}">
+        ${svgHtml}
         ${shadowHtml}
       </div>
       ${speechHtml}

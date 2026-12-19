@@ -48,7 +48,10 @@ export type ContentBlockType =
   | 'countdown'
   | 'metric_card'
   | 'image_compare'
-  | 'card_stack';
+  | 'card_stack'
+  | 'video_hero'
+  | 'fullscreen_media'
+  | 'threejs_scene';
 
 export interface FlexGallerySlide {
   id: string;
@@ -257,6 +260,8 @@ export interface ContentBlock {
     alt?: string;
     caption?: string;
     mediaType?: 'audio' | 'video';
+    fullWidth?: boolean;
+    autoParallax?: ImgAutoParallaxConfig;
     images?: GallerySlideItem[];
     galleryId?: string;
     columns?: 2 | 3 | 4;
@@ -354,9 +359,86 @@ export interface ContentBlock {
     metricCard?: MetricCardConfig;
     imageCompare?: ImageCompareConfig;
     cardStack?: CardStackConfig;
+    videoHero?: VideoHeroConfig;
+    fullscreenMedia?: FullscreenMediaConfig;
+    threeJsScene?: ThreeJsSceneConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
+}
+
+export type ImgAutoParallaxTrigger = 'auto' | 'hover' | 'scroll' | 'gyro';
+export type ImgAutoParallaxZoom = 'auto' | 'fixed' | 'none';
+export type ImgAutoParallaxIdle = 'none' | 'sway';
+
+export interface ImgAutoParallaxConfig {
+  enabled: boolean;
+  strength: number; // 0.01 - 0.30 (default 0.08)
+  smoothing: number; // 0 - 500 ms (default 140)
+  trigger: ImgAutoParallaxTrigger;
+  zoom: ImgAutoParallaxZoom;
+  idle: ImgAutoParallaxIdle;
+  focusDepth: number; // 0 - 1 (default 0.5)
+  focusBlur: number; // 0 - 1 (default 0)
+  multiplier: number; // -2 to 2 (default 1)
+}
+
+export type FullscreenMediaType = 'video' | 'image';
+export type FullscreenMediaBackdropMode = 'section' | 'fixed-page';
+
+export interface FullscreenMediaConfig {
+  mediaType: FullscreenMediaType;
+  mediaUrl: string;
+  posterUrl?: string;
+  mediaOpacity: number; // 0.05 - 1
+  overlayColor: string;
+  overlayOpacity: number; // 0 - 0.95
+  backdropMode: FullscreenMediaBackdropMode;
+  contentSurfaceColor: string;
+  contentSurfaceOpacity: number; // 0 - 0.95
+  contentTextColor: string;
+  contentMaxWidthPx: number; // 560 - 1400
+  contentAlign: 'left' | 'center' | 'right';
+  verticalAlign: 'top' | 'center' | 'bottom';
+  minHeightVh: number; // 40 - 100
+  objectFit: 'cover' | 'contain';
+  loop: boolean;
+  playbackRate: number; // 0.4 - 2.0
+  blocks: ContentBlock[];
+}
+
+export type ThreeJsScenePreset =
+  | 'architectural-pavilion'
+  | 'orbital-orrery'
+  | 'kinetic-sculpture'
+  | 'crystalline-monolith'
+  | 'topographic-waves';
+
+export type ThreeJsLightingPreset = 'studio' | 'sunset' | 'noir' | 'arctic';
+export type ThreeJsBgMode = 'solid' | 'gradient' | 'transparent';
+
+export interface ThreeJsSceneConfig {
+  preset: ThreeJsScenePreset;
+  fullWidth: boolean;
+  heightPx: number; // 280 - 860
+  bgMode: ThreeJsBgMode;
+  bgColor: string;
+  bgSecondaryColor: string;
+  primaryColor: string;
+  accentColor: string;
+  metalness: number; // 0 - 1
+  roughness: number; // 0.05 - 1
+  wireframe: boolean;
+  autoRotate: boolean;
+  rotateSpeed: number; // 0 - 3
+  enableOrbit: boolean;
+  enableZoom: boolean;
+  cameraFov: number; // 28 - 75
+  lightingPreset: ThreeJsLightingPreset;
+  fogDensity: number; // 0 - 0.12
+  showHudBadge: boolean;
+  title: string;
+  subtitle: string;
 }
 
 // ============================================================================
@@ -451,8 +533,11 @@ export interface BubblePlanItem {
 
 export type BubbleMascotMood = 'idle' | 'wave' | 'think' | 'happy' | 'talk';
 
+export type FloatingPetType = 'bubble' | 'cat' | 'fox' | 'owl' | 'bot' | 'axolotl';
+
 export interface BubbleAnimationConfig {
-  // Standalone Floating Little Bubble (pamelys.com/tarifs animated bubble only — no plans/content)
+  // Standalone Floating Pets Animation (6 animated customizable pets — no plans/content)
+  petType?: FloatingPetType;
   bubbleSizePx?: number; // 56 - 220
   mood?: BubbleMascotMood;
   sphereColor?: string;
@@ -2059,6 +2144,7 @@ export interface PostCardDesignConfig {
   enableCardLink?: boolean;
   excerptLines: 2 | 3 | 4;
   videoBackground?: PostCardVideoBackgroundConfig;
+  autoParallax?: ImgAutoParallaxConfig;
 }
 
 export interface PostCardTemplate {
@@ -2335,6 +2421,136 @@ export interface UserAccount {
   createdAt: string;
 }
 
+export type InteractionSoundTarget = 'menu' | 'submenu' | 'link' | 'button' | 'search';
+
+export interface InteractionSoundEffectConfig {
+  enabled: boolean;
+  audioUrl: string;
+  audioTitle?: string;
+  volume: number; // 0 - 100
+}
+
+export interface InteractionSoundsConfig {
+  enabled: boolean;
+  applyInAdmin?: boolean;
+  menu: InteractionSoundEffectConfig;
+  submenu: InteractionSoundEffectConfig;
+  link: InteractionSoundEffectConfig;
+  button: InteractionSoundEffectConfig;
+  search: InteractionSoundEffectConfig;
+}
+
+export type CustomPointerShape =
+  | 'arrow'
+  | 'circle'
+  | 'ring'
+  | 'square'
+  | 'triangle'
+  | 'diamond'
+  | 'crosshair'
+  | 'star'
+  | 'hexagon'
+  | 'chevron';
+
+export type CustomPointerBlendMode = 'normal' | 'difference' | 'exclusion' | 'screen';
+
+export type CustomPointerTrailFadeCurve = 'linear' | 'ease-out' | 'exponential';
+
+export type CustomPointerTrailShapeMode =
+  | 'match-pointer'
+  | 'circle'
+  | 'square'
+  | 'triangle'
+  | 'diamond'
+  | 'ring';
+
+export type CustomPointerTrailColorMode = 'match-pointer' | 'custom' | 'rainbow';
+
+export type CustomPointerParticleEffect =
+  | 'none'
+  | 'sparkles'
+  | 'confetti'
+  | 'fireflies'
+  | 'snowflakes'
+  | 'bubbles'
+  | 'embers'
+  | 'neon-sparks'
+  | 'petals'
+  | 'hearts'
+  | 'stars'
+  | 'geometric-shards'
+  | 'ink-splatter'
+  | 'ripple-rings'
+  | 'pixel-bits'
+  | 'matrix-glyphs'
+  | 'music-notes'
+  | 'aurora-ribbons'
+  | 'lightning-arcs'
+  | 'orbiting-satellites'
+  | 'cosmic-comet';
+
+export type CustomPointerParticleTrigger = 'move' | 'click' | 'both';
+
+export type CustomPointerParticleColorMode = 'palette' | 'single' | 'rainbow';
+
+export type CustomPointerTouchMode = 'tap-ripple' | 'touch-follow' | 'tap-and-drag';
+
+export interface CustomPointerTrailConfig {
+  enabled: boolean;
+  count: number; // 1 - 36
+  opacityStart: number; // 5 - 100
+  opacityEnd: number; // 0 - 90
+  fadeCurve: CustomPointerTrailFadeCurve;
+  sizeScaleEnd: number; // 10 - 120 (%)
+  lag: number; // 0.12 - 0.85
+  shapeMode: CustomPointerTrailShapeMode;
+  colorMode: CustomPointerTrailColorMode;
+  customColor: string;
+}
+
+export interface CustomPointerParticlesConfig {
+  effect: CustomPointerParticleEffect;
+  count: number; // 1 - 12 per spawn impulse
+  opacity: number; // 10 - 100
+  size: number; // 4 - 24 px
+  speed: number; // 0.3 - 2.5
+  lifetimeMs: number; // 300 - 2200
+  trigger: CustomPointerParticleTrigger;
+  colorMode: CustomPointerParticleColorMode;
+  customColor: string;
+}
+
+export interface CustomPointerTouchConfig {
+  enabled: boolean;
+  mode: CustomPointerTouchMode;
+  showPointerOnTouch: boolean;
+  rippleOnTap: boolean;
+  spawnParticlesOnTouch: boolean;
+  fadeOutMs: number; // 200 - 1500
+}
+
+export interface CustomPointerConfig {
+  enabled: boolean;
+  applyInAdmin: boolean;
+  hideNativeCursor: boolean;
+  shape: CustomPointerShape;
+  sizePx: number; // 12 - 72
+  fillColor: string;
+  fillOpacity: number; // 0 - 100 (0 = fully transparent fill)
+  strokeColor: string;
+  strokeOpacity: number; // 0 - 100
+  strokeWidth: number; // 0 - 6
+  pointerOpacity: number; // 10 - 100
+  blendMode: CustomPointerBlendMode;
+  hoverScale: number; // 1.0 - 2.4
+  clickScale: number; // 0.5 - 1.3
+  rotationFollow: boolean;
+  smoothness: number; // 0 - 90
+  trail: CustomPointerTrailConfig;
+  particles: CustomPointerParticlesConfig;
+  touchscreen: CustomPointerTouchConfig;
+}
+
 export interface SiteSettings {
   siteName: string;
   tagline: string;
@@ -2369,6 +2585,8 @@ export interface SiteSettings {
   scrollProgressPosition?: 'top' | 'bottom';
   scrollProgressStyle?: 'solid' | 'gradient' | 'glow';
   scrollProgressShowPercent?: boolean;
+  interactionSounds?: InteractionSoundsConfig;
+  customPointer?: CustomPointerConfig;
   plyrConfig: {
     version: string;
     controls: string[];
@@ -2531,3 +2749,93 @@ export interface CmsStateBundle {
   analytics: AnalyticsSnapshot;
   pollLedger?: Record<string, PollLedgerEntry>;
 }
+
+export type VideoHeroTransitionEffect =
+  | 'none'
+  | 'fade'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'blur-dissolve'
+  | 'curtain-reveal'
+  | 'iris-reveal'
+  | 'slide-up'
+  | 'pan-drift'
+  | 'crossfade-loop';
+
+export type VideoHeroEasing = 'cinematic' | 'ease-out' | 'ease-in-out' | 'linear';
+
+export type VideoHeroHeightPreset = 'compact' | 'cinematic' | 'tall' | 'viewport' | 'custom';
+
+export type VideoHeroOverlayStyle =
+  | 'none'
+  | 'gradient-bottom'
+  | 'gradient-top'
+  | 'vignette'
+  | 'solid-tint';
+
+export type VideoHeroTextAnimation =
+  | 'none'
+  | 'fade-up'
+  | 'fade-down'
+  | 'blur-reveal'
+  | 'letter-expand'
+  | 'mask-slide'
+  | 'scale-pop'
+  | 'typewriter-glow'
+  | 'word-stagger';
+
+export type VideoHeroTextAlign = 'left' | 'center' | 'right';
+export type VideoHeroTextPosition = 'top' | 'center' | 'bottom';
+export type VideoHeroTextFont = 'display' | 'sans' | 'serif' | 'mono';
+
+export interface VideoHeroTextOverlayConfig {
+  enabled: boolean;
+  kicker: string;
+  headline: string;
+  subtitle: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  ctaOpenInNewTab: boolean;
+  animation: VideoHeroTextAnimation;
+  animationDelayMs: number;
+  animationDurationMs: number;
+  staggerMs: number;
+  loopTextAnimation: boolean;
+  align: VideoHeroTextAlign;
+  position: VideoHeroTextPosition;
+  fontFamily: VideoHeroTextFont;
+  headlineSizePx: number;
+  headlineWeight: '400' | '600' | '700' | '800';
+  subtitleSizePx: number;
+  titleColor: string;
+  subtitleColor: string;
+  accentColor: string;
+  textShadow: boolean;
+  paddingX: number;
+  paddingY: number;
+  maxWidthPx: number;
+}
+
+export interface VideoHeroConfig {
+  videoUrl: string;
+  posterUrl: string;
+  loop: boolean;
+  fadeIn: boolean;
+  fadeInDurationMs: number;
+  fadeOut: boolean;
+  fadeOutDurationMs: number;
+  transitionEffect: VideoHeroTransitionEffect;
+  transitionDurationMs: number;
+  transitionEasing: VideoHeroEasing;
+  playbackRate: number;
+  heightPreset: VideoHeroHeightPreset;
+  customHeightPx: number;
+  objectFit: 'cover' | 'contain';
+  borderRadiusPx: number;
+  fullBleed: boolean;
+  overlayStyle: VideoHeroOverlayStyle;
+  overlayColor: string;
+  overlayOpacity: number;
+  textOverlay: VideoHeroTextOverlayConfig;
+}
+

@@ -53,6 +53,12 @@ import {
   renderLottieDocFrame,
   type LottieJsonDoc,
 } from '../utils/lottieRenderer';
+import {
+  FLOATING_PET_PRESETS,
+  getFloatingPetPreset,
+  normalizeFloatingPetType,
+} from '../utils/floatingPets';
+import { FloatingPetSvg } from './FloatingPetSvg';
 import { IconPicker, InlineIconSvg } from './IconPicker';
 import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
@@ -877,7 +883,7 @@ export const ExpandableCardBlockEditor: React.FC<{
 };
 
 /* ============================================================================
- * 4. Floating Little Bubble Animation Block Editor (pamelys.com/tarifs bubble only)
+ * 4. Floating Pets Animation Block Editor (6 animated customizable pets)
  * ==========================================================================*/
 export const BubbleAnimationBlockEditor: React.FC<{
   value?: Partial<BubbleAnimationConfig>;
@@ -885,29 +891,101 @@ export const BubbleAnimationBlockEditor: React.FC<{
 }> = ({ value, onChange }) => {
   const cfg = normalizeBubbleAnimationConfig(value);
   const patch = (p: Partial<BubbleAnimationConfig>) => onChange({ ...cfg, ...p });
-  const gradId = useId().replace(/[^a-zA-Z0-9]/g, '');
 
-  const sphere = cfg.sphereColor || '#38bdf8';
-  const accent = cfg.accentColor || '#6366f1';
-  const eyeColor = cfg.eyeColor || '#0f172a';
-  const size = Math.max(56, Math.min(220, cfg.bubbleSizePx || 116));
-  const previewSize = Math.min(130, Math.max(64, size));
+  const activePet = normalizeFloatingPetType(cfg.petType);
+  const activePreset = getFloatingPetPreset(activePet);
+  const sphere = cfg.sphereColor || activePreset.defaultBodyColor;
+  const accent = cfg.accentColor || activePreset.defaultAccentColor;
+  const eyeColor = cfg.eyeColor || activePreset.defaultEyeColor;
+  const size = Math.max(56, Math.min(220, cfg.bubbleSizePx || 104));
+  const previewSize = Math.min(132, Math.max(64, size));
+
+  const selectPet = (petId: typeof activePet) => {
+    const nextPreset = getFloatingPetPreset(petId);
+    const currentCaption = (cfg.speechText || '').trim();
+    const isDefaultPetCaption =
+      !currentCaption ||
+      FLOATING_PET_PRESETS.some((p) => p.label.toLowerCase() === currentCaption.toLowerCase());
+    patch({
+      petType: petId,
+      sphereColor: nextPreset.defaultBodyColor,
+      accentColor: nextPreset.defaultAccentColor,
+      eyeColor: nextPreset.defaultEyeColor,
+      ...(isDefaultPetCaption ? { speechText: nextPreset.label } : {}),
+    });
+  };
 
   return (
     <div className={cardCls} data-testid="editor-bubble-animation">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-sky-500" />
-          Floating Little Bubble Animation
+          Floating Pets Animation
         </span>
-        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-          Standalone animated bubble · No plans/cards
+        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+          6 animated customizable pets · Pointer-tracking eyes
         </span>
+      </div>
+
+      {/* 6 Animated Pet Picker */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+            Choose Animated Pet
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              patch({
+                sphereColor: activePreset.defaultBodyColor,
+                accentColor: activePreset.defaultAccentColor,
+                eyeColor: activePreset.defaultEyeColor,
+              })
+            }
+            className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+          >
+            Reset Pet Palette
+          </button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          {FLOATING_PET_PRESETS.map((preset) => {
+            const isSelected = activePet === preset.id;
+            const miniCfg: BubbleAnimationConfig = {
+              ...cfg,
+              petType: preset.id,
+              sphereColor: isSelected ? sphere : preset.defaultBodyColor,
+              accentColor: isSelected ? accent : preset.defaultAccentColor,
+              eyeColor: isSelected ? eyeColor : preset.defaultEyeColor,
+              speed: 0.9,
+            };
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`floating-pet-option-${preset.id}`}
+                aria-pressed={isSelected}
+                onClick={() => selectPet(preset.id)}
+                className={`p-2 rounded-xl border text-center flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                  isSelected
+                    ? 'border-indigo-500 bg-indigo-50/80 dark:bg-indigo-500/15 ring-1 ring-indigo-500/40'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-slate-300 dark:hover:border-slate-600'
+                }`}
+              >
+                <div className="h-12 flex items-center justify-center">
+                  <FloatingPetSvg cfg={miniCfg} size={46} />
+                </div>
+                <span className="text-[11px] font-semibold text-slate-900 dark:text-white leading-tight whitespace-nowrap">
+                  {preset.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <label className={labelCls}>
-          Bubble Size ({size}px)
+          Pet Size ({size}px)
           <input
             type="range"
             min={56}
@@ -927,8 +1005,8 @@ export const BubbleAnimationBlockEditor: React.FC<{
             <option value="idle">Idle Gentle Float</option>
             <option value="wave">Wave &amp; Sway</option>
             <option value="happy">Happy Bounce</option>
-            <option value="thinking">Thinking Tilt</option>
-            <option value="talking">Talking Pulse</option>
+            <option value="think">Thinking Tilt</option>
+            <option value="talk">Talking Pulse</option>
           </select>
         </label>
         <label className={labelCls}>
@@ -959,7 +1037,7 @@ export const BubbleAnimationBlockEditor: React.FC<{
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <label className={labelCls}>
-          Bubble Sphere Color
+          Pet Body Color
           <input
             type="color"
             value={sphere}
@@ -968,7 +1046,7 @@ export const BubbleAnimationBlockEditor: React.FC<{
           />
         </label>
         <label className={labelCls}>
-          Rim / Crest Accent
+          Accent / Ears / Crest
           <input
             type="color"
             value={accent}
@@ -1020,7 +1098,7 @@ export const BubbleAnimationBlockEditor: React.FC<{
             checked={cfg.showCrest !== false}
             onChange={(e) => patch({ showCrest: e.target.checked })}
           />
-          Show top crest
+          Show crest / accessory
         </label>
         <label className="inline-flex items-center gap-1.5 cursor-pointer">
           <input
@@ -1070,15 +1148,18 @@ export const BubbleAnimationBlockEditor: React.FC<{
             >
               <option value="right">Right</option>
               <option value="left">Left</option>
-              <option value="top">Top</option>
             </select>
           </label>
         </div>
       )}
 
-      {/* Live Standalone Bubble Preview */}
+      {/* Live Floating Pet Preview */}
       <div
-        className={`rounded-xl p-5 border border-slate-200 dark:border-slate-800 flex items-center gap-3 ${
+        data-testid="floating-pet-live-preview"
+        data-pet={activePet}
+        className={`rounded-xl p-5 border border-slate-200 dark:border-slate-800 flex items-center gap-3 vsl-bub-mood-${cfg.mood || 'idle'} ${
+          cfg.speechSide === 'left' ? 'flex-row-reverse' : ''
+        } ${
           cfg.align === 'left'
             ? 'justify-start'
             : cfg.align === 'right'
@@ -1093,54 +1174,11 @@ export const BubbleAnimationBlockEditor: React.FC<{
         }}
       >
         <div className="flex flex-col items-center">
-          <svg
-            viewBox="0 0 140 140"
-            width={previewSize}
-            height={previewSize}
-            aria-label="Floating little bubble preview"
-            className="animate-bounce"
-            style={{ animationDuration: `${(3.6 / Math.max(0.3, cfg.speed)).toFixed(2)}s` }}
-          >
-            <defs>
-              <radialGradient id={`prevSph_${gradId}`} cx="34%" cy="28%" r="68%">
-                <stop offset="0%" stopColor="#ffffff" stopOpacity="0.92" />
-                <stop offset="28%" stopColor={sphere} stopOpacity="0.96" />
-                <stop offset="82%" stopColor={accent} stopOpacity="0.98" />
-                <stop offset="100%" stopColor={accent} stopOpacity="1" />
-              </radialGradient>
-            </defs>
-            {cfg.showCrest !== false && (
-              <path
-                d="M66 25 C61 11, 76 7, 81 18 C84 24, 77 28, 72 28 Z"
-                fill={accent}
-              />
-            )}
-            <circle cx="70" cy="72" r="46" fill={`url(#prevSph_${gradId})`} />
-            <ellipse
-              cx="53"
-              cy="49"
-              rx="17"
-              ry="10"
-              transform="rotate(-24 53 49)"
-              fill="#ffffff"
-              opacity="0.56"
-            />
-            <circle cx="42" cy="60" r="4" fill="#ffffff" opacity="0.45" />
-            {cfg.showEyes !== false && (
-              <>
-                <ellipse cx="56" cy="73" rx="6.5" ry="7.8" fill="#ffffff" />
-                <ellipse cx="84" cy="73" rx="6.5" ry="7.8" fill="#ffffff" />
-                <circle cx="57" cy="73" r="3.8" fill={eyeColor} />
-                <circle cx="85" cy="73" r="3.8" fill={eyeColor} />
-                <circle cx="58.5" cy="71.2" r="1.4" fill="#ffffff" />
-                <circle cx="86.5" cy="71.2" r="1.4" fill="#ffffff" />
-              </>
-            )}
-          </svg>
+          <FloatingPetSvg cfg={cfg} size={previewSize} />
           {cfg.showShadow !== false && (
             <div
               className="rounded-full bg-slate-900/20 dark:bg-black/45 blur-[2px]"
-              style={{ width: `${Math.round(previewSize * 0.56)}px`, height: '10px', marginTop: '-4px' }}
+              style={{ width: `${Math.round(previewSize * 0.54)}px`, height: '9px', marginTop: '2px' }}
             />
           )}
         </div>

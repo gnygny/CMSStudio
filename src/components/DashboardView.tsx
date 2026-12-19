@@ -31,6 +31,7 @@ import type { CmsStateBundle } from '../types/cms';
 import { api } from '../api/client';
 import { getAnalyticsTrafficTotals } from '../utils/analytics';
 import { AnimatedLottieIcon } from './AnimatedLottieIcon';
+import { VerselioLogo } from './VerselioLogo';
 
 interface DashboardViewProps {
   state: CmsStateBundle;
@@ -149,12 +150,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-7">
-      {/* Friendly Studio Welcome Header with Animated Lottie Icon */}
+      {/* Studio Welcome Header with Common Verselio Logo */}
       <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-r from-white via-indigo-50/40 to-sky-50/40 dark:from-slate-900 dark:via-indigo-950/20 dark:to-slate-900 border border-slate-200/90 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-950 border border-indigo-200/70 dark:border-indigo-500/30 flex items-center justify-center shrink-0 shadow-xs">
-            <AnimatedLottieIcon name="spark" size={38} label="Verselio Studio" />
-          </div>
+          <VerselioLogo size={48} label="Verselio" className="drop-shadow-sm" />
           <div className="min-w-0">
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight truncate">
               {state.siteSettings.siteName}

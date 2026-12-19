@@ -23,6 +23,8 @@ import {
   PanelLeftOpen,
   Activity,
   FolderOpen,
+  Network,
+  MousePointer2,
 } from 'lucide-react';
 import { api, type AuthStatusResponse, type CmsWorkspaceSummary } from './api/client';
 import type { CmsStateBundle, UserAccount, UserGroup } from './types/cms';
@@ -32,6 +34,12 @@ import { VerselioLogo } from './components/VerselioLogo';
 import { ConnectionDiagnosticsPanel, SystemAuditLogView } from './components/SystemAuditLogView';
 import { OfflineIndicator, PWAInstallButton } from './components/CrossPlatformInstall';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  classifyInteractionElement,
+  normalizeInteractionSoundsConfig,
+  playInteractionSound,
+} from './utils/interactionSounds';
+import { CustomPointerOverlay } from './components/CustomPointerOverlay';
 
 // Lazy-loaded studio sections & modals keep initial parse/compile CPU and memory minimal
 const DashboardView = lazy(() =>
@@ -52,6 +60,9 @@ const TaxonomiesView = lazy(() =>
 const SiteStructureView = lazy(() =>
   import('./components/SiteStructureView').then((m) => ({ default: m.SiteStructureView }))
 );
+const StructureCanvasView = lazy(() =>
+  import('./components/StructureCanvasView').then((m) => ({ default: m.StructureCanvasView }))
+);
 const StoreView = lazy(() =>
   import('./components/StoreView').then((m) => ({ default: m.StoreView }))
 );
@@ -60,6 +71,9 @@ const ThemeDesignerView = lazy(() =>
 );
 const AnimatorView = lazy(() =>
   import('./components/AnimatorView').then((m) => ({ default: m.AnimatorView }))
+);
+const CustomPointerStudio = lazy(() =>
+  import('./components/CustomPointerStudio').then((m) => ({ default: m.CustomPointerStudio }))
 );
 const ToolsAndExportView = lazy(() =>
   import('./components/ToolsAndExportView').then((m) => ({ default: m.ToolsAndExportView }))
@@ -95,10 +109,12 @@ type SectionId =
   | 'pages'
   | 'media'
   | 'taxonomies'
+  | 'sitemap'
   | 'structure'
   | 'store'
   | 'themes'
   | 'animator'
+  | 'pointer'
   | 'tools'
   | 'system'
   | 'audit';
@@ -123,10 +139,12 @@ const NAV_GROUPS: Array<{
   {
     heading: 'Site & Commerce',
     items: [
+      { id: 'sitemap', label: 'Structure', icon: Network },
       { id: 'structure', label: 'Menus, Footer & Fonts', icon: Compass },
       { id: 'store', label: 'Store & Checkout', icon: ShoppingBag },
       { id: 'themes', label: 'Theme Designer', icon: Palette },
       { id: 'animator', label: 'Animator', icon: Sparkles },
+      { id: 'pointer', label: 'Custom Pointer', icon: MousePointer2 },
     ],
   },
   {
@@ -145,10 +163,12 @@ const SECTION_LABELS: Record<SectionId, string> = {
   pages: 'Pages & 404',
   media: 'Media Library',
   taxonomies: 'Taxonomies & Blueprints',
+  sitemap: 'Structure',
   structure: 'Menus, Authors, Footer & Fonts',
   store: 'Store & Checkout',
   themes: 'Theme Designer',
   animator: 'Interactive Animator',
+  pointer: 'Global Custom Pointer',
   tools: 'Export ZIP, RSS & Backups',
   system: 'Security, Users, Plugins & Settings',
   audit: 'System Audit Log & Server Responses',
@@ -188,6 +208,12 @@ const SECTION_ICON_STYLES: Record<
     activeBadge: 'bg-amber-500 text-white shadow-xs',
     mobileActive: 'text-amber-600 dark:text-amber-400',
   },
+  sitemap: {
+    badge: 'bg-blue-100/90 text-blue-600 dark:bg-blue-500/20 dark:text-blue-300',
+    activeRow: 'bg-blue-50/90 text-blue-950 ring-1 ring-blue-200/80 dark:bg-blue-500/15 dark:text-white dark:ring-blue-400/30',
+    activeBadge: 'bg-blue-600 text-white shadow-xs',
+    mobileActive: 'text-blue-600 dark:text-blue-400',
+  },
   structure: {
     badge: 'bg-emerald-100/90 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300',
     activeRow: 'bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-white dark:ring-emerald-400/30',
@@ -211,6 +237,12 @@ const SECTION_ICON_STYLES: Record<
     activeRow: 'bg-orange-50/90 text-orange-950 ring-1 ring-orange-200/80 dark:bg-orange-500/15 dark:text-white dark:ring-orange-400/30',
     activeBadge: 'bg-orange-500 text-white shadow-xs',
     mobileActive: 'text-orange-600 dark:text-orange-400',
+  },
+  pointer: {
+    badge: 'bg-sky-100/90 text-sky-600 dark:bg-sky-500/20 dark:text-sky-300',
+    activeRow: 'bg-sky-50/90 text-sky-950 ring-1 ring-sky-200/80 dark:bg-sky-500/15 dark:text-white dark:ring-sky-400/30',
+    activeBadge: 'bg-sky-600 text-white shadow-xs',
+    mobileActive: 'text-sky-600 dark:text-sky-400',
   },
   tools: {
     badge: 'bg-teal-100/90 text-teal-600 dark:bg-teal-500/20 dark:text-teal-300',
@@ -329,6 +361,22 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sessionUser, locked]);
+
+  // Optional UI Interaction Click Sounds inside Verselio Studio
+  useEffect(() => {
+    const cfg = normalizeInteractionSoundsConfig(cmsState?.siteSettings?.interactionSounds);
+    if (!cfg.enabled || !cfg.applyInAdmin) return;
+    const onClick = (ev: MouseEvent) => {
+      const node = ev.target instanceof Element ? ev.target : (ev.target as Node | null)?.parentElement || null;
+      const kind = classifyInteractionElement(node);
+      if (!kind) return;
+      const fx = cfg[kind];
+      if (!fx.enabled || !fx.audioUrl || fx.volume <= 0) return;
+      playInteractionSound(fx.audioUrl, fx.volume);
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, [cmsState?.siteSettings?.interactionSounds]);
 
   // Inactivity Auto-Lock Watcher (zero cookies / zero localStorage)
   const lockNow = useCallback(async () => {
@@ -797,6 +845,7 @@ export default function App() {
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
+              data-vsl-sound="search"
               onClick={() => setPaletteOpen(true)}
               aria-label="Fast global search"
               className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-sky-300 dark:hover:border-sky-700 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
@@ -881,6 +930,14 @@ export default function App() {
             {section === 'taxonomies' && (
               <TaxonomiesView state={cmsState} onStateChange={setCmsState} />
             )}
+            {section === 'sitemap' && (
+              <StructureCanvasView
+                state={cmsState}
+                onStateChange={setCmsState}
+                onOpenPreview={openPreview}
+                registerLeaveGuard={registerLeaveGuard}
+              />
+            )}
             {section === 'structure' && (
               <SiteStructureView state={cmsState} onStateChange={setCmsState} />
             )}
@@ -892,6 +949,9 @@ export default function App() {
             )}
             {section === 'animator' && (
               <AnimatorView state={cmsState} onStateChange={setCmsState} />
+            )}
+            {section === 'pointer' && (
+              <CustomPointerStudio state={cmsState} onStateChange={setCmsState} />
             )}
             {section === 'tools' && (
               <ToolsAndExportView
@@ -983,6 +1043,10 @@ export default function App() {
         </Suspense>
       )}
       <OfflineIndicator />
+      <CustomPointerOverlay
+        config={cmsState.siteSettings.customPointer}
+        scope="global"
+      />
     </div>
   );
 }

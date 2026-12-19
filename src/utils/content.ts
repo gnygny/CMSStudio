@@ -18,6 +18,13 @@ import {
   getImageHoverClass,
 } from './effects';
 import { buildGeometricClipPath } from './masks';
+import { renderVideoHeroStaticHtml } from './videoHero';
+import { renderFullscreenMediaStaticHtml } from './fullscreenMedia';
+import { renderThreeJsSceneStaticHtml } from './threeJsScene';
+import {
+  normalizeImgAutoParallaxConfig,
+  wrapImgWithAutoParallax,
+} from './imgAutoParallax';
 import {
   isAdvancedChartType,
   isUiArcSvgChartType,
@@ -758,6 +765,10 @@ export function renderBlocksToStaticHtml(
               ? `<span style="position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 ${Math.round(fx.vignette * 1.4)}px rgba(0,0,0,${(fx.vignette / 100).toFixed(2)})"></span>`
               : '';
           const imgSrc = escapeHtml(mapUrl(d.url));
+          const figureCls = d.fullWidth ? 'vsl-figure vsl-full-width-media' : 'vsl-figure';
+          const autoParallaxCfg = d.autoParallax?.enabled
+            ? normalizeImgAutoParallaxConfig(d.autoParallax)
+            : null;
           if (chromaticCfg && imgSrc) {
             const rad = (chromaticCfg.angleDeg * Math.PI) / 180;
             const dx = (Math.cos(rad) * chromaticCfg.intensity).toFixed(1);
@@ -767,7 +778,9 @@ export function renderBlocksToStaticHtml(
               `<span class="vsl-chr-layer is-r" aria-hidden="true"><img src="${imgSrc}" alt="" loading="lazy" decoding="async"${imgStyle} /></span>` +
               `<span class="vsl-chr-layer is-g" aria-hidden="true"><img src="${imgSrc}" alt="" loading="lazy" decoding="async"${imgStyle} /></span>` +
               `<span class="vsl-chr-layer is-b" aria-hidden="true"><img src="${imgSrc}" alt="" loading="lazy" decoding="async"${imgStyle} /></span>`;
-            return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}${chrAttrs}><img class="vsl-chr-base" src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${rgbChannels}${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+            const baseImg = `<img class="vsl-chr-base" src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />`;
+            const renderedBase = autoParallaxCfg ? wrapImgWithAutoParallax(baseImg, autoParallaxCfg) : baseImg;
+            return `<figure class="${figureCls}"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}${chrAttrs}>${renderedBase}${rgbChannels}${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
           }
           if (pixelCfg && imgSrc) {
             const tiles = computePixelImageTiles(pixelCfg, block.id || imgSrc);
@@ -779,9 +792,11 @@ export function renderBlocksToStaticHtml(
               .join('');
             const pxDur = Math.max(240, Math.round(pixelCfg.maxDelayMs * 0.65));
             const pxAttrs = ` data-vsl-pixel-img="true" data-pixel-scroll="${pixelCfg.triggerOnScroll ? 'true' : 'false'}" style="--vsl-px-dur:${pxDur}ms;--vsl-px-color-dur:${pixelCfg.colorRevealMs}ms"`;
-            return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}${pxAttrs}><img class="vsl-pixel-base" src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${tilesHtml}${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+            return `<figure class="${figureCls}"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}${pxAttrs}><img class="vsl-pixel-base" src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${tilesHtml}${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
           }
-          return `<figure class="vsl-figure"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}><img src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+          const coreImg = `<img src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />`;
+          const finalImg = autoParallaxCfg ? wrapImgWithAutoParallax(coreImg, autoParallaxCfg) : coreImg;
+          return `<figure class="${figureCls}"${scrollAttr}><span class="${wrapClasses}"${parallaxAttr}>${finalImg}${vig}</span>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
         }
         case 'gallery': {
           const resolved = resolveGallerySlides(d, galleries, media);
@@ -1184,10 +1199,11 @@ export function renderBlocksToStaticHtml(
         }
         case 'media': {
           const safeSrc = escapeHtml(mapUrl(d.url || ''));
+          const mediaCls = d.fullWidth ? 'vsl-plyr-wrap vsl-full-width-media' : 'vsl-plyr-wrap';
           if (d.mediaType === 'audio') {
-            return `<figure class="vsl-plyr-wrap"${scrollAttr}><audio controls preload="metadata" src="${safeSrc}"></audio>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+            return `<figure class="${mediaCls}"${scrollAttr}><audio controls preload="metadata" src="${safeSrc}"></audio>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
           }
-          return `<figure class="vsl-plyr-wrap"${scrollAttr}><video controls playsinline preload="metadata" src="${safeSrc}"></video>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+          return `<figure class="${mediaCls}"${scrollAttr}><video controls playsinline preload="metadata" src="${safeSrc}"></video>${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
         }
         case 'quote':
           return `<blockquote${scrollAttr}><p>${escapeHtml(d.text || '')}</p>${d.author ? `<cite>— ${escapeHtml(d.author)}</cite>` : ''}</blockquote>`;
@@ -2259,6 +2275,36 @@ export function renderBlocksToStaticHtml(
           return renderCardStackStaticHtml(cs, mappedPosts, {
             linkBasePrefix: options.relativePrefix ?? '',
           });
+        }
+
+        case 'video_hero': {
+          const vh = d.videoHero
+            ? {
+                ...d.videoHero,
+                videoUrl: d.videoHero.videoUrl ? mapUrl(d.videoHero.videoUrl) : '',
+                posterUrl: d.videoHero.posterUrl ? mapUrl(d.videoHero.posterUrl) : '',
+              }
+            : undefined;
+          return renderVideoHeroStaticHtml(vh);
+        }
+
+        case 'fullscreen_media': {
+          const fm = d.fullscreenMedia
+            ? {
+                ...d.fullscreenMedia,
+                mediaUrl: d.fullscreenMedia.mediaUrl ? mapUrl(d.fullscreenMedia.mediaUrl) : '',
+                posterUrl: d.fullscreenMedia.posterUrl ? mapUrl(d.fullscreenMedia.posterUrl) : '',
+              }
+            : undefined;
+          return renderFullscreenMediaStaticHtml(
+            fm,
+            (nested) => renderBlocksToStaticHtml(nested, animations, galleries, media, options),
+            scrollAttr
+          );
+        }
+
+        case 'threejs_scene': {
+          return renderThreeJsSceneStaticHtml(d.threeJsScene, scrollAttr);
         }
 
         default:

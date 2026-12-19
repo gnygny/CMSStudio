@@ -324,8 +324,17 @@ export async function startVerselioServer(
     });
   });
 
-  // Public media routes for uploaded assets and built-in Media Library audio samples
-  const demoAudioIds: DemoAudioSpec['id'][] = ['demo-audio', 'demo-audio-2', 'demo-audio-3'];
+  // Public media routes for uploaded assets and built-in Media Library audio & click SFX samples
+  const demoAudioIds: DemoAudioSpec['id'][] = [
+    'demo-audio',
+    'demo-audio-2',
+    'demo-audio-3',
+    'sfx-menu-click',
+    'sfx-submenu-click',
+    'sfx-link-click',
+    'sfx-button-click',
+    'sfx-search-click',
+  ];
   for (const audioId of demoAudioIds) {
     app.get(`/api/media/${audioId}`, (req, res) => {
       sendAudioBufferWithRange(req, res, getDemoAudioBuffer(audioId));
@@ -1756,6 +1765,78 @@ export async function startVerselioServer(
     });
     const buildInfo = await rebuildStaticSiteSafe(nextState, 'page.reorder');
     res.json({ state: nextState, buildInfo });
+  });
+
+  app.put('/api/structure/save', requireAuth('manage_pages'), async (req, res) => {
+    const body = req.body as {
+      menus?: MenuCollection[];
+      pages?: Array<{
+        id: string;
+        parentId?: string | null;
+        order?: number;
+        blocks?: PageEntry['blocks'];
+      }>;
+    };
+
+    const now = new Date().toISOString();
+    const nextState = store.updateState((s) => {
+      if (Array.isArray(body?.menus)) {
+        s.menus = body.menus;
+      }
+      if (Array.isArray(body?.pages)) {
+        for (const patch of body.pages) {
+          if (!patch || typeof patch.id !== 'string') continue;
+          const existing = s.pages.find((p) => p.id === patch.id);
+          if (!existing) continue;
+          if (patch.parentId !== undefined && !existing.is404 && patch.parentId !== existing.id) {
+            existing.parentId = patch.parentId;
+          }
+          if (typeof patch.order === 'number' && Number.isFinite(patch.order)) {
+            existing.order = patch.order;
+          }
+          if (Array.isArray(patch.blocks)) {
+            const changed = JSON.stringify(existing.blocks) !== JSON.stringify(patch.blocks);
+            if (changed) {
+              existing.blocks = cloneBlocksSafe(patch.blocks);
+              if (existing.blocks.length > 0 && existing.editorMode !== 'blocks') {
+                existing.editorMode = 'blocks';
+              }
+              existing.updatedAt = now;
+              existing.revisionCounter = (existing.revisionCounter || existing.revisions.length) + 1;
+              existing.revisions.unshift({
+                id: makeRevisionId(),
+                revNumber: existing.revisionCounter,
+                createdAt: now,
+                authorId: existing.authorId || 'author-1',
+                note: 'Updated via Structure Studio (block moved / layout restructured)',
+                title: existing.title,
+                slug: existing.slug,
+                status: existing.status,
+                editorMode: existing.editorMode,
+                contentMarkdown: existing.contentMarkdown,
+                contentHtml: existing.contentHtml,
+                blocks: cloneBlocksSafe(patch.blocks),
+              });
+              if (existing.revisions.length > 30) {
+                existing.revisions.length = 30;
+              }
+            }
+          }
+        }
+        s.pages.sort((a, b) => a.order - b.order);
+      }
+    }, true);
+
+    auditLog.recordEvent({
+      category: 'content',
+      severity: 'info',
+      actor: 'admin',
+      action: 'structure.save',
+      detail: `Saved site hierarchy (${nextState.menus.length} menu(s), ${nextState.pages.length} page(s)) and rebuilt static CMS`,
+    });
+
+    const buildInfo = await rebuildStaticSiteSafe(nextState, 'structure.save');
+    res.json({ ok: true, state: nextState, buildInfo });
   });
 
   app.put('/api/pages/:id/revisions', requireAuth('manage_pages'), (req, res) => {

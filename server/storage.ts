@@ -1350,6 +1350,7 @@ export class FlatFileCmsStore {
         caption: 'Ready-to-use Lottie JSON animation for Lottie blocks',
         uploadedAt: now,
       },
+      ...this.createBuiltInClickSoundMedia(now),
     ];
 
     const galleries = this.createDefaultGalleries(now, prevDate);
@@ -1790,6 +1791,86 @@ export class FlatFileCmsStore {
     };
   }
 
+  private createBuiltInClickSoundMedia(now = new Date().toISOString()): MediaItem[] {
+    return [
+      {
+        id: 'med-sfx-menu-click',
+        title: 'UI Menu Tap (Warm Wood)',
+        filename: 'sfx-menu-click.wav',
+        url: '/api/media/sfx-menu-click',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 6218,
+        compressedBytes: 3120,
+        category: 'Sound Effects',
+        tags: ['sfx', 'ui', 'menu', 'click'],
+        alt: 'Warm soft-wood tactile click sound effect for top-level navigation menus',
+        caption: 'Built-in Menu Click SFX (140ms)',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-sfx-submenu-click',
+        title: 'UI Sub-Menu Chime (Glass)',
+        filename: 'sfx-submenu-click.wav',
+        url: '/api/media/sfx-submenu-click',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 7100,
+        compressedBytes: 3480,
+        category: 'Sound Effects',
+        tags: ['sfx', 'ui', 'submenu', 'chime'],
+        alt: 'Airy two-step glass harmonic tap for dropdown and mega-menu sub-items',
+        caption: 'Built-in Sub-Menu Click SFX (160ms)',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-sfx-link-click',
+        title: 'UI Link Pluck (Soft Crystal)',
+        filename: 'sfx-link-click.wav',
+        url: '/api/media/sfx-link-click',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 5776,
+        compressedBytes: 2890,
+        category: 'Sound Effects',
+        tags: ['sfx', 'ui', 'link', 'pluck'],
+        alt: 'Subtle crystalline pluck sound effect for editorial links and anchors',
+        caption: 'Built-in Link Click SFX (130ms)',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-sfx-button-click',
+        title: 'UI Button Snap (Tactile)',
+        filename: 'sfx-button-click.wav',
+        url: '/api/media/sfx-button-click',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 7982,
+        compressedBytes: 3920,
+        category: 'Sound Effects',
+        tags: ['sfx', 'ui', 'button', 'snap'],
+        alt: 'Confident mechanical snap-click sound effect for CTA buttons and controls',
+        caption: 'Built-in Button Click SFX (180ms)',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-sfx-search-click',
+        title: 'UI Search Ping (Radar)',
+        filename: 'sfx-search-click.wav',
+        url: '/api/media/sfx-search-click',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 10186,
+        compressedBytes: 4960,
+        category: 'Sound Effects',
+        tags: ['sfx', 'ui', 'search', 'ping'],
+        alt: 'Crisp ascending dual-tone radar ping sound effect for search actions',
+        caption: 'Built-in Search Click SFX (230ms)',
+        uploadedAt: now,
+      },
+    ];
+  }
+
   private createDefaultGalleries(
     now = new Date().toISOString(),
     prevDate = new Date(Date.now() - 86400 * 1000 * 14).toISOString()
@@ -2166,11 +2247,18 @@ export class FlatFileCmsStore {
       return seed;
     }
 
+    const builtInClickSfx = this.createBuiltInClickSoundMedia();
+    const existingMediaUrls = new Set((collections.media || []).map((m) => m.url));
+    const hydratedMedia = [
+      ...(collections.media || []),
+      ...builtInClickSfx.filter((m) => !existingMediaUrls.has(m.url)),
+    ];
+
     const bundle: CmsStateBundle = {
       posts,
       pages,
       aliases: collections.aliases,
-      media: collections.media,
+      media: hydratedMedia,
       galleries: Array.isArray(collections.galleries)
         ? collections.galleries
         : this.createDefaultGalleries(),

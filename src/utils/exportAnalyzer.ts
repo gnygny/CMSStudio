@@ -61,7 +61,13 @@ export interface ExportFeatureManifest {
   hasMetricCard: boolean;
   hasImageCompare: boolean;
   hasCardStack: boolean;
+  hasVideoHero: boolean;
+  hasFullscreenMedia: boolean;
+  hasThreeJsScene: boolean;
+  hasImgAutoParallax: boolean;
+  hasFullWidthMedia: boolean;
   hasMegaMenuMorph: boolean;
+  hasCustomPointer: boolean;
   modules: ExportModuleReport[];
   includedModulesCount: number;
   strippedModulesCount: number;
@@ -79,6 +85,8 @@ function collectBlocksRecursive(
     pixelImage: boolean;
     chromaticImage: boolean;
     ctaRipple: boolean;
+    imgAutoParallax: boolean;
+    fullWidthMedia: boolean;
   }
 ) {
   if (!Array.isArray(blocks)) return;
@@ -86,6 +94,9 @@ function collectBlocksRecursive(
     if (!b || !b.type) continue;
     acc.add(b.type);
     if (b.data?.blockFrame?.enabled) flags.resizable = true;
+    if (b.data?.fullWidth && (b.type === 'image' || b.type === 'media')) {
+      flags.fullWidthMedia = true;
+    }
     if (b.type === 'grid_mosaic' && b.data?.mosaicDraggableMasonry) {
       flags.packeryMasonry = true;
     }
@@ -94,6 +105,9 @@ function collectBlocksRecursive(
     }
     if (b.type === 'image' && b.data?.chromaticEffect?.enabled) {
       flags.chromaticImage = true;
+    }
+    if (b.type === 'image' && b.data?.autoParallax?.enabled) {
+      flags.imgAutoParallax = true;
     }
     if (b.type === 'cta_button' && b.data?.ctaButton?.rippleEffect) {
       flags.ctaRipple = true;
@@ -113,6 +127,9 @@ function collectBlocksRecursive(
       for (const tab of b.data.tabsBlock.tabs) {
         collectBlocksRecursive(tab.blocks, acc, flags);
       }
+    }
+    if (b.type === 'fullscreen_media' && b.data?.fullscreenMedia?.blocks) {
+      collectBlocksRecursive(b.data.fullscreenMedia.blocks, acc, flags);
     }
   }
 }
@@ -134,6 +151,8 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     pixelImage: false,
     chromaticImage: false,
     ctaRipple: false,
+    imgAutoParallax: false,
+    fullWidthMedia: false,
   };
   for (const entry of allPublished) {
     if (entry.editorMode === 'blocks') {
@@ -198,12 +217,19 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const hasCardStack =
     blockSet.has('card_stack') ||
     state.siteSettings?.homepagePostDisplay === 'card-stack-roller';
+  const hasVideoHero = blockSet.has('video_hero');
+  const hasFullscreenMedia = blockSet.has('fullscreen_media');
+  const hasThreeJsScene = blockSet.has('threejs_scene');
+  const hasImgAutoParallax =
+    flags.imgAutoParallax || Boolean(activeTheme?.postCardDesign?.autoParallax?.enabled);
+  const hasFullWidthMedia = flags.fullWidthMedia;
   const hasMegaMenuMorph = (state.menus || []).some(
     (m) =>
       m.position === 'header' &&
       m.subMenuStyle !== 'dropdown' &&
       (m.items || []).some((it) => Array.isArray(it.children) && it.children.length > 0)
   );
+  const hasCustomPointer = Boolean(state.siteSettings?.customPointer?.enabled);
 
   const modules: ExportModuleReport[] = [
     {
@@ -505,7 +531,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     },
     {
       id: 'mod-bubble-animation',
-      label: 'Interactive Floating Bubble Stage',
+      label: 'Floating Pets Animation',
       kind: 'block',
       included: hasBubbleAnimation,
       reason: hasBubbleAnimation ? 'Used in published content' : 'Not used in published entries — omitted',
@@ -578,6 +604,59 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedJsBytes: 2350,
     },
     {
+      id: 'mod-video-hero',
+      label: 'Video Hero (Transitions & Animated Text)',
+      kind: 'block',
+      included: hasVideoHero,
+      reason: hasVideoHero ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 2450,
+      estimatedJsBytes: 1450,
+    },
+    {
+      id: 'mod-fullscreen-media',
+      label: 'Fullscreen Media Background (Video / Photo + Transparency)',
+      kind: 'block',
+      included: hasFullscreenMedia,
+      reason: hasFullscreenMedia
+        ? 'Used in published content'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1480,
+      estimatedJsBytes: 420,
+    },
+    {
+      id: 'mod-threejs-scene',
+      label: 'Three.js Embedded 3D Scene Runtime',
+      kind: 'block',
+      included: hasThreeJsScene,
+      reason: hasThreeJsScene
+        ? 'Used in published content (self-hosted three.module.js + three.core.js)'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1120,
+      estimatedJsBytes: 12800,
+    },
+    {
+      id: 'mod-img-auto-parallax',
+      label: 'Auto-Parallax Image Depth (img-auto-parallax)',
+      kind: 'feature',
+      included: hasImgAutoParallax,
+      reason: hasImgAutoParallax
+        ? 'Enabled on Picture block or Post Card'
+        : 'Not enabled on published images or Post Cards — omitted',
+      estimatedCssBytes: 420,
+      estimatedJsBytes: 5600,
+    },
+    {
+      id: 'mod-fullwidth-media',
+      label: 'Full-Width Edge-to-Edge Picture & Video Layout',
+      kind: 'feature',
+      included: hasFullWidthMedia,
+      reason: hasFullWidthMedia
+        ? 'Enabled on published Picture or Video block'
+        : 'No published Picture/Video uses Full Width — omitted',
+      estimatedCssBytes: 360,
+      estimatedJsBytes: 0,
+    },
+    {
       id: 'mod-mega-menu-morph',
       label: 'Mega-Menu Morph Navigation Engine',
       kind: 'feature',
@@ -587,6 +666,17 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
         : 'No header sub-menus use Mega-Menu Morph — omitted',
       estimatedCssBytes: 2180,
       estimatedJsBytes: 1640,
+    },
+    {
+      id: 'mod-custom-pointer',
+      label: 'Global Custom Pointer, Trail & 20-Effect Particle Engine',
+      kind: 'feature',
+      included: hasCustomPointer,
+      reason: hasCustomPointer
+        ? `Enabled globally (${state.siteSettings?.customPointer?.shape || 'arrow'}, ${state.siteSettings?.customPointer?.particles?.effect || 'none'})`
+        : 'Disabled in Global Custom Pointer settings — CSS & JS omitted',
+      estimatedCssBytes: 760,
+      estimatedJsBytes: 6400,
     },
   ];
 
@@ -661,7 +751,13 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasMetricCard,
     hasImageCompare,
     hasCardStack,
+    hasVideoHero,
+    hasFullscreenMedia,
+    hasThreeJsScene,
+    hasImgAutoParallax,
+    hasFullWidthMedia,
     hasMegaMenuMorph,
+    hasCustomPointer,
     modules,
     includedModulesCount,
     strippedModulesCount,
@@ -730,6 +826,9 @@ function countBlocksDeep(
       for (const tab of b.data.tabsBlock.tabs) {
         countBlocksDeep(tab.blocks, counts, totals, depth + 1);
       }
+    }
+    if (b.type === 'fullscreen_media' && b.data?.fullscreenMedia?.blocks) {
+      countBlocksDeep(b.data.fullscreenMedia.blocks, counts, totals, depth + 1);
     }
   }
 }
@@ -875,7 +974,7 @@ export function analyzeDeepVaultExport(state: CmsStateBundle): DeepExportAudit {
       summary: `${activeTheme?.name || 'Default Theme'} · ${state.cmsSettings?.minifyStaticHtml ? 'Minified HTML5/CSS/JS' : 'Readable HTML5/CSS/JS'}`,
       itemCount: (state.themes || []).length,
       details: [
-        `Post Cards: ${activeTheme?.postCardDesign?.preset || 'editorial'} · Scroll Progress: ${manifest.hasScrollProgressBar ? 'Enabled' : 'Off'}`,
+        `Post Cards: ${activeTheme?.postCardDesign?.preset || 'editorial'} · Scroll Progress: ${manifest.hasScrollProgressBar ? 'Enabled' : 'Off'} · Custom Pointer: ${manifest.hasCustomPointer ? 'Enabled' : 'Off'}`,
         customHeadLines > 0
           ? `Custom <head> HTML: ${customHeadLines} sanitized line(s) injected`
           : 'Custom <head> HTML: None configured',

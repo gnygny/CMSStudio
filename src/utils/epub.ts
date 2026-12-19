@@ -178,6 +178,9 @@ export const ALL_EPUB_BLOCK_TYPES: ContentBlockType[] = [
   'metric_card',
   'image_compare',
   'card_stack',
+  'video_hero',
+  'fullscreen_media',
+  'threejs_scene',
 ];
 
 export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
@@ -220,7 +223,7 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   split_button: 'Split Buttons',
   floating_buttons: 'Floating Button Groups',
   expandable_card: 'Expandable Cards',
-  bubble_animation: 'Floating Bubble Sections',
+  bubble_animation: 'Floating Pets Animation',
   lottie: 'Lottie Animations',
   icon_showcase: 'Icon Showcases',
   announcement_bar: 'Announcement Bars',
@@ -228,6 +231,9 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   metric_card: 'Metric Cards',
   image_compare: 'Image Comparisons',
   card_stack: 'Card Stacks',
+  video_hero: 'Video Heroes',
+  fullscreen_media: 'Fullscreen Media Backgrounds',
+  threejs_scene: 'Three.js 3D Scenes',
 };
 
 export function createDefaultEpubOptions(

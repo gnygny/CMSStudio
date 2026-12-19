@@ -1,4 +1,14 @@
 import type { ThemeSwitchAnimation } from '../types/cms';
+import { buildVideoHeroStaticCss, buildVideoHeroStaticJs } from './videoHero';
+import {
+  buildFullscreenMediaStaticCss,
+  buildFullscreenMediaStaticJs,
+} from './fullscreenMedia';
+import { buildThreeJsSceneStaticCss } from './threeJsScene';
+import {
+  buildImgAutoParallaxStaticCss,
+  buildImgAutoParallaxStaticJs,
+} from './imgAutoParallax';
 
 export interface UiArcExportFeatureFlags {
   splitButton: boolean;
@@ -12,6 +22,11 @@ export interface UiArcExportFeatureFlags {
   metricCard: boolean;
   imageCompare: boolean;
   cardStack: boolean;
+  videoHero?: boolean;
+  fullscreenMedia?: boolean;
+  threeJsScene?: boolean;
+  imgAutoParallax?: boolean;
+  fullWidthMedia?: boolean;
   megaMenuMorph: boolean;
   themeSwitchAnimation: ThemeSwitchAnimation;
   themeSwitchDurationMs: number;
@@ -190,7 +205,7 @@ export function buildUiArcStaticCss(flags: UiArcExportFeatureFlags): string {
 
   if (flags.bubbleAnimation) {
     parts.push(`
-/* Floating Little Bubble Animation (pamelys.com/tarifs animated bubble only) */
+/* Floating Pets Animation (6 animated customizable pets) */
 .vsl-bub-wrap { display: flex; margin: 1.5rem 0; color: var(--vsl-pam-fg, inherit); }
 .vsl-bub-align-left { justify-content: flex-start; }
 .vsl-bub-align-center { justify-content: center; }
@@ -200,8 +215,16 @@ export function buildUiArcStaticCss(flags: UiArcExportFeatureFlags): string {
 .vsl-pam-actor { display: inline-flex; flex-direction: column; align-items: center; position: relative; flex-shrink: 0; }
 .vsl-pam-svg { display: block; width: var(--vsl-pam-size, 104px); height: var(--vsl-pam-size, 104px); overflow: visible; filter: drop-shadow(0 10px 18px color-mix(in srgb, var(--vsl-pam-accent, #3b82f6) 24%, rgba(15,23,42,0.14))); animation: vslPamFloat var(--vsl-pam-dur, 3.4s) ease-in-out infinite; }
 .vsl-pam-shadow { width: calc(var(--vsl-pam-size, 104px) * 0.54); height: max(8px, calc(var(--vsl-pam-size, 104px) * 0.1)); margin-top: 2px; border-radius: 9999px; background: radial-gradient(ellipse at center, rgba(15,23,42,0.22) 0%, transparent 72%); animation: vslPamShadow var(--vsl-pam-dur, 3.4s) ease-in-out infinite; }
-.vsl-pam-eyes { transform-origin: 52px 47px; animation: vslPamBlink 4.6s ease-in-out infinite; }
-.vsl-pam-crest { transform-origin: 52px 18px; animation: vslPamCrest 3.2s ease-in-out infinite; }
+.vsl-pam-eyes { transform-origin: 52px 50px; animation: vslPamBlink 4.6s ease-in-out infinite; }
+.vsl-pam-crest { transform-origin: 52px 24px; animation: vslPamCrest 3.2s ease-in-out infinite; }
+.vsl-pet-ear-l { transform-origin: 32px 38px; animation: vslPetEarL 4.4s ease-in-out infinite; }
+.vsl-pet-ear-r { transform-origin: 72px 38px; animation: vslPetEarR 4.4s ease-in-out infinite; }
+.vsl-pet-tail { transform-origin: 78px 74px; animation: vslPetTail calc(var(--vsl-pam-dur, 3.2s) * 0.7) ease-in-out infinite; }
+.vsl-pet-wing-l { transform-origin: 23px 58px; animation: vslPetWingL calc(var(--vsl-pam-dur, 3.2s) * 0.65) ease-in-out infinite; }
+.vsl-pet-wing-r { transform-origin: 81px 58px; animation: vslPetWingR calc(var(--vsl-pam-dur, 3.2s) * 0.65) ease-in-out infinite; }
+.vsl-pet-gill-l { transform-origin: 24px 53px; animation: vslPetGillL calc(var(--vsl-pam-dur, 3.2s) * 0.85) ease-in-out infinite; }
+.vsl-pet-gill-r { transform-origin: 80px 53px; animation: vslPetGillR calc(var(--vsl-pam-dur, 3.2s) * 0.85) ease-in-out infinite; }
+.vsl-pet-ring { transform-origin: 52px 89px; animation: vslPetRing calc(var(--vsl-pam-dur, 3.2s) * 0.6) ease-in-out infinite; }
 .vsl-bub-mood-wave .vsl-pam-svg { animation: vslPamWave var(--vsl-pam-dur, 2.8s) ease-in-out infinite; }
 .vsl-bub-mood-happy .vsl-pam-svg { animation: vslPamHappy calc(var(--vsl-pam-dur, 3.2s) * 0.75) ease-in-out infinite; }
 .vsl-bub-mood-think .vsl-pam-svg { animation: vslPamThink var(--vsl-pam-dur, 3.8s) ease-in-out infinite; }
@@ -211,11 +234,19 @@ export function buildUiArcStaticCss(flags: UiArcExportFeatureFlags): string {
 @keyframes vslPamShadow { 0%, 100% { transform: scaleX(1); opacity: 0.85; } 50% { transform: scaleX(0.76); opacity: 0.45; } }
 @keyframes vslPamBlink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
 @keyframes vslPamCrest { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(9deg); } }
+@keyframes vslPetEarL { 0%, 84%, 100% { transform: rotate(0deg); } 90% { transform: rotate(-10deg); } 95% { transform: rotate(4deg); } }
+@keyframes vslPetEarR { 0%, 86%, 100% { transform: rotate(0deg); } 92% { transform: rotate(10deg); } 97% { transform: rotate(-4deg); } }
+@keyframes vslPetTail { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(10deg); } }
+@keyframes vslPetWingL { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(15deg); } }
+@keyframes vslPetWingR { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-15deg); } }
+@keyframes vslPetGillL { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-7deg); } }
+@keyframes vslPetGillR { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(7deg); } }
+@keyframes vslPetRing { 0%, 100% { transform: scaleX(0.86); opacity: 0.45; } 50% { transform: scaleX(1.12); opacity: 0.95; } }
 @keyframes vslPamWave { 0%, 100% { transform: translateY(0) rotate(0deg); } 30% { transform: translateY(-10px) rotate(-6deg); } 65% { transform: translateY(-7px) rotate(6deg); } }
 @keyframes vslPamHappy { 0%, 100% { transform: translateY(0) scale(1); } 45% { transform: translateY(-13px) scale(1.04, 0.96); } 70% { transform: translateY(-3px) scale(0.97, 1.03); } }
 @keyframes vslPamThink { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-7px) rotate(-5deg); } }
 @keyframes vslPamTalk { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-6px) scale(1.03, 0.97); } }
-@media (prefers-reduced-motion: reduce) { .vsl-pam-svg, .vsl-pam-shadow, .vsl-pam-eyes, .vsl-pam-crest { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .vsl-pam-svg, .vsl-pam-shadow, .vsl-pam-eyes, .vsl-pam-crest, .vsl-pet-ear-l, .vsl-pet-ear-r, .vsl-pet-tail, .vsl-pet-wing-l, .vsl-pet-wing-r, .vsl-pet-gill-l, .vsl-pet-gill-r, .vsl-pet-ring { animation: none !important; } }
 `);
   }
 
@@ -418,6 +449,35 @@ export function buildUiArcStaticCss(flags: UiArcExportFeatureFlags): string {
 .vsl-cs-controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 1.1rem; }
 .vsl-cs-prev, .vsl-cs-next { padding: 0.42rem 0.9rem; border-radius: 8px; border: 1px solid rgba(148,163,184,0.34); background: var(--canvas, #fff); color: var(--ink, #0f172a); font-size: 0.8rem; font-weight: 600; cursor: pointer; }
 .vsl-cs-counter { font-family: ui-monospace, monospace; font-size: 0.78rem; font-variant-numeric: tabular-nums; opacity: 0.75; }
+`);
+  }
+
+  if (flags.videoHero) {
+    parts.push(buildVideoHeroStaticCss());
+  }
+
+  if (flags.fullscreenMedia) {
+    parts.push(buildFullscreenMediaStaticCss());
+  }
+
+  if (flags.threeJsScene) {
+    parts.push(buildThreeJsSceneStaticCss());
+  }
+
+  if (flags.imgAutoParallax) {
+    parts.push(buildImgAutoParallaxStaticCss());
+  }
+
+  if (flags.fullWidthMedia) {
+    parts.push(`
+/* Full Width Edge-to-Edge Picture & Video Blocks */
+html, body { overflow-x: clip; }
+figure.vsl-full-width-media { width: 100vw; max-width: 100vw; margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); padding: 0; border-radius: 0; }
+figure.vsl-plyr-wrap.vsl-full-width-media { border-left: 0; border-right: 0; padding: 0; border-radius: 0; }
+figure.vsl-full-width-media .vsl-fx-wrap { width: 100%; display: block; border-radius: 0; }
+figure.vsl-full-width-media img,
+figure.vsl-full-width-media video { width: 100%; max-width: 100%; border-radius: 0; display: block; }
+figure.vsl-full-width-media figcaption { max-width: var(--max-w, 1120px); margin: 0.75rem auto 0; padding: 0 1.25rem; text-align: center; }
 `);
   }
 
@@ -1247,6 +1307,18 @@ export function buildUiArcStaticJs(flags: UiArcExportFeatureFlags): string {
     layout();
   });
 `);
+  }
+
+  if (flags.videoHero) {
+    chunks.push(buildVideoHeroStaticJs());
+  }
+
+  if (flags.fullscreenMedia) {
+    chunks.push(buildFullscreenMediaStaticJs());
+  }
+
+  if (flags.imgAutoParallax) {
+    chunks.push(buildImgAutoParallaxStaticJs());
   }
 
   return chunks.join('\n');

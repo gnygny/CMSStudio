@@ -68,6 +68,7 @@ import {
   sortPostsByOrder,
 } from '../utils/postCardDesign';
 import { PostCardPreview } from './PostCardPreview';
+import { ImgAutoParallaxControls } from './ImgAutoParallaxPreview';
 import { VideoPostCardSection } from './VideoPostCardSection';
 
 interface PostCardDesignerProps {
@@ -1037,6 +1038,15 @@ export const PostCardDesigner: React.FC<PostCardDesignerProps> = ({
                       ))}
                     </div>
                   </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <ImgAutoParallaxControls
+                    value={draft.autoParallax}
+                    onChange={(autoParallax) => updateDraft('autoParallax', autoParallax)}
+                    title="Post Card Auto-Parallax (img-auto-parallax)"
+                    compact
+                  />
                 </div>
               </div>
 

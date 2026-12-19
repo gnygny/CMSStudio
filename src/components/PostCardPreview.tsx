@@ -21,6 +21,8 @@ import {
   resolveCardColors,
   toggleUniqueHeartLike,
 } from '../utils/postCardDesign';
+import { ImgAutoParallaxPreview } from './ImgAutoParallaxPreview';
+import { normalizeImgAutoParallaxConfig } from '../utils/imgAutoParallax';
 
 function getOrCreateVoterId(): string {
   try {
@@ -537,17 +539,27 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
     >
       {post.heroImage && (
         <div className="absolute inset-0 z-0 overflow-hidden">
-          <img
-            src={post.heroImage}
-            alt={post.title}
-            referrerPolicy="no-referrer"
-            style={{
-              transform: imgTransform,
-              filter: imgFilter,
-              transition: 'transform 380ms cubic-bezier(0.16, 1, 0.3, 1), filter 360ms ease',
-            }}
-            className="w-full h-full object-cover block"
-          />
+          {cfg.autoParallax?.enabled ? (
+            <ImgAutoParallaxPreview
+              src={post.heroImage}
+              alt={post.title}
+              config={normalizeImgAutoParallaxConfig(cfg.autoParallax)}
+              className="w-full h-full"
+              imgStyle={{ filter: imgFilter }}
+            />
+          ) : (
+            <img
+              src={post.heroImage}
+              alt={post.title}
+              referrerPolicy="no-referrer"
+              style={{
+                transform: imgTransform,
+                filter: imgFilter,
+                transition: 'transform 380ms cubic-bezier(0.16, 1, 0.3, 1), filter 360ms ease',
+              }}
+              className="w-full h-full object-cover block"
+            />
+          )}
         </div>
       )}
 
@@ -788,29 +800,53 @@ export const PostCardPreview: React.FC<PostCardPreviewProps> = ({
                 clipPath: !useShapedMedia && !isOverlay && !isMirrorReflect ? diagonalClip : undefined,
               }}
             >
-              <img
-                src={post.heroImage}
-                alt={post.title}
-                referrerPolicy="no-referrer"
-                style={{
-                  aspectRatio:
-                    isOverlay || isMirrorReflect || isHorizontal
-                      ? undefined
-                      : useShapedMedia && (shapeInfo.isSquareFrame || isCircularShowcase)
-                        ? '1 / 1'
-                        : compactPreview
-                          ? '16 / 10'
-                          : getImageAspectCss(cfg.imageAspect),
-                  transform: imgTransform,
-                  filter: imgFilter,
-                  transition: 'transform 380ms cubic-bezier(0.16, 1, 0.3, 1), filter 360ms ease',
-                }}
-                className={`w-full object-cover block ${
-                  isOverlay || isMirrorReflect || isHorizontal || (useShapedMedia && (shapeInfo.isSquareFrame || isCircularShowcase))
-                    ? 'h-full'
-                    : ''
-                }`}
-              />
+              {cfg.autoParallax?.enabled ? (
+                <ImgAutoParallaxPreview
+                  src={post.heroImage}
+                  alt={post.title}
+                  config={normalizeImgAutoParallaxConfig(cfg.autoParallax)}
+                  className={`w-full ${
+                    isOverlay || isMirrorReflect || isHorizontal || (useShapedMedia && (shapeInfo.isSquareFrame || isCircularShowcase))
+                      ? 'h-full'
+                      : ''
+                  }`}
+                  style={{
+                    aspectRatio:
+                      isOverlay || isMirrorReflect || isHorizontal
+                        ? undefined
+                        : useShapedMedia && (shapeInfo.isSquareFrame || isCircularShowcase)
+                          ? '1 / 1'
+                          : compactPreview
+                            ? '16 / 10'
+                            : getImageAspectCss(cfg.imageAspect),
+                  }}
+                  imgStyle={{ filter: imgFilter }}
+                />
+              ) : (
+                <img
+                  src={post.heroImage}
+                  alt={post.title}
+                  referrerPolicy="no-referrer"
+                  style={{
+                    aspectRatio:
+                      isOverlay || isMirrorReflect || isHorizontal
+                        ? undefined
+                        : useShapedMedia && (shapeInfo.isSquareFrame || isCircularShowcase)
+                          ? '1 / 1'
+                          : compactPreview
+                            ? '16 / 10'
+                            : getImageAspectCss(cfg.imageAspect),
+                    transform: imgTransform,
+                    filter: imgFilter,
+                    transition: 'transform 380ms cubic-bezier(0.16, 1, 0.3, 1), filter 360ms ease',
+                  }}
+                  className={`w-full object-cover block ${
+                    isOverlay || isMirrorReflect || isHorizontal || (useShapedMedia && (shapeInfo.isSquareFrame || isCircularShowcase))
+                      ? 'h-full'
+                      : ''
+                  }`}
+                />
+              )}
             </div>
             {(isOverlay || isMirrorReflect) && (
               <div

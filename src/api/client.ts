@@ -566,6 +566,21 @@ export class VerselioClient {
     });
   }
 
+  public saveSiteStructure(payload: {
+    menus: CmsStateBundle['menus'];
+    pages: Array<{
+      id: string;
+      parentId: string | null;
+      order: number;
+      blocks: PageEntry['blocks'];
+    }>;
+  }): Promise<{ ok: boolean; state: CmsStateBundle; buildInfo?: unknown }> {
+    return this.request('/api/structure/save', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
   public deletePage(id: string): Promise<{ state: CmsStateBundle }> {
     return this.request(`/api/pages/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }

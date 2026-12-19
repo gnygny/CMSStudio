@@ -18,6 +18,7 @@ import type {
   ThemeConfig,
 } from '../types/cms';
 import { sanitizeCssColor, sanitizeMediaUrl } from './security';
+import { normalizeImgAutoParallaxConfig } from './imgAutoParallax';
 
 const MAX_VOTERS_PER_POST = 2000;
 
@@ -399,6 +400,9 @@ export function normalizePostCardDesign(cfg?: Partial<PostCardDesignConfig>): Po
     enableCardLink: cfg?.enableCardLink !== false,
     videoBackground: cfg?.videoBackground
       ? normalizeVideoBackgroundConfig(cfg.videoBackground)
+      : undefined,
+    autoParallax: cfg?.autoParallax
+      ? normalizeImgAutoParallaxConfig(cfg.autoParallax)
       : undefined,
   };
 }
@@ -813,8 +817,12 @@ export function buildPostCardCss(theme?: ThemeConfig): string {
             ');overflow:hidden;box-shadow:0 18px 34px -18px rgba(15,23,42,.38);transition:transform 320ms cubic-bezier(0.16,1,0.3,1)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-title{transform:translateZ(34px);transition:transform 320ms cubic-bezier(0.16,1,0.3,1)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-excerpt{transform:translateZ(18px)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-footer{transform:translateZ(28px)}.vsl-post-card.vsl-3d-parallax-depth .vsl-card-index{transform:translateZ(48px)}'
           : '';
 
-  const imgHover =
-    cfg.imageHover === 'zoom'
+  const hasAutoParallax = Boolean(cfg.autoParallax?.enabled);
+  const imgHover = hasAutoParallax
+    ? cfg.imageHover === 'color-reveal'
+      ? '.vsl-post-card .vsl-card-media img{filter:grayscale(95%)}.vsl-post-card:hover .vsl-card-media img{filter:none}'
+      : ''
+    : cfg.imageHover === 'zoom'
       ? '.vsl-post-card:hover .vsl-card-media img{transform:scale(1.07)}'
       : cfg.imageHover === 'color-reveal'
         ? '.vsl-post-card .vsl-card-media img{filter:grayscale(95%)}.vsl-post-card:hover .vsl-card-media img{filter:none}'
@@ -923,6 +931,7 @@ ${flipHoverRule}
 /* Shaped Image Frame (Circle, Arch, Hexagon, Diamond, Blob, Squircle, Pill) */
 ${shapeInfo.isShapedInset ? `.vsl-post-card:not(.vsl-layout-overlay):not(.vsl-layout-numbered-cover):not(.vsl-layout-inset-knockout):not(.vsl-layout-mirror-reflect) .vsl-card-media{margin:18px auto 4px;flex-shrink:0;${shapeInfo.isSquareFrame ? 'width:148px;height:148px;' : 'width:86%;'}${shapeMediaCss};${cfg.imageRing ? `box-shadow:0 0 0 3px ${accent};` : ''}}` : shapeMediaCss ? `.vsl-post-card:not(.vsl-layout-overlay):not(.vsl-layout-numbered-cover):not(.vsl-layout-inset-knockout):not(.vsl-layout-mirror-reflect):not(.vsl-layout-diagonal-split):not(.vsl-layout-diagonal-dark) .vsl-card-media{${shapeMediaCss}}` : ''}
 .vsl-card-media{position:relative;overflow:hidden;display:block;flex-shrink:0}
+.vsl-card-media img-auto-parallax{display:block;width:100%;height:100%;overflow:hidden;position:relative}
 .vsl-card-media img{width:100%;aspect-ratio:${shapeInfo.isSquareFrame ? '1 / 1' : aspect};object-fit:cover;display:block;transition:transform 420ms cubic-bezier(0.16,1,0.3,1),filter 420ms ease}
 ${imgHover}
 .vsl-card-glare{position:absolute;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity 240ms ease;border-radius:inherit;background:radial-gradient(circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.26),transparent 62%)}

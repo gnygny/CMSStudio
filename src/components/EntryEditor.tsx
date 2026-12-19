@@ -92,6 +92,17 @@ import {
   ShareButtonsBlockEditor,
   SocialEmbedBlockEditor,
 } from './ModernBlocksEditors';
+import { VideoHeroBlockEditor } from './VideoHeroBlockEditor';
+import { createDefaultVideoHeroConfig } from '../utils/videoHero';
+import { FullscreenMediaBlockEditor } from './FullscreenMediaBlockEditor';
+import {
+  createDefaultFullscreenMediaConfig,
+  normalizeFullscreenMediaConfig,
+} from '../utils/fullscreenMedia';
+import { ThreeJsSceneBlockEditor } from './ThreeJsSceneBlockEditor';
+import { createDefaultThreeJsSceneConfig } from '../utils/threeJsScene';
+import { ImgAutoParallaxControls, ImgAutoParallaxPreview } from './ImgAutoParallaxPreview';
+import { normalizeImgAutoParallaxConfig } from '../utils/imgAutoParallax';
 import {
   PIXEL_IMAGE_GRID_PRESETS,
   computePixelImageTiles,
@@ -249,13 +260,16 @@ const BLOCK_OPTIONS: Array<{
   { type: 'floating_buttons', label: 'Floating Buttons', group: 'Layout & UI' },
   { type: 'expandable_card', label: 'Expandable Card', group: 'Layout & UI' },
   { type: 'card_stack', label: 'Card Stack & Roller', group: 'Layout & UI' },
-  { type: 'bubble_animation', label: 'Bubble Animation', group: 'Layout & UI' },
+  { type: 'bubble_animation', label: 'Floating Pets Animation', group: 'Layout & UI' },
   { type: 'announcement_bar', label: 'Announcement Bar', group: 'Layout & UI' },
   { type: 'countdown', label: 'Countdown Timer', group: 'Layout & UI' },
   { type: 'icon_showcase', label: 'Icon Library', group: 'Layout & UI' },
   { type: 'share_buttons', label: 'Sharing Buttons', group: 'Layout & UI' },
   { type: 'qr_code', label: 'QR Code Studio', group: 'Layout & UI' },
   { type: 'image', label: 'Image', group: 'Media & Embeds' },
+  { type: 'video_hero', label: 'Video Hero', group: 'Media & Embeds' },
+  { type: 'fullscreen_media', label: 'Fullscreen Media Background', group: 'Media & Embeds' },
+  { type: 'threejs_scene', label: 'Three.js 3D Scene', group: 'Media & Embeds' },
   { type: 'image_compare', label: 'Image Compare', group: 'Media & Embeds' },
   { type: 'lottie', label: 'Lottie Animation', group: 'Media & Embeds' },
   { type: 'gallery', label: 'Media Gallery', group: 'Media & Embeds' },
@@ -581,7 +595,39 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                                     }
                                                                                   : type === 'card_stack'
                                                                                     ? { cardStack: createDefaultCardStackConfig() }
-                                                                                    : type === 'media'
+                                                                                    : type === 'video_hero'
+                                                                                      ? (() => {
+                                                                                          const firstVideo = state.media.find(
+                                                                                            (m) =>
+                                                                                              m.kind === 'video' ||
+                                                                                              /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(m.url)
+                                                                                          );
+                                                                                          return {
+                                                                                            videoHero: createDefaultVideoHeroConfig(
+                                                                                              firstVideo?.url || ''
+                                                                                            ),
+                                                                                          };
+                                                                                        })()
+                                                                                      : type === 'fullscreen_media'
+                                                                                        ? (() => {
+                                                                                            const firstVideo = state.media.find(
+                                                                                              (m) =>
+                                                                                                m.kind === 'video' ||
+                                                                                                /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(m.url)
+                                                                                            );
+                                                                                            const firstImg = visualMedia[0];
+                                                                                            return {
+                                                                                              fullscreenMedia: createDefaultFullscreenMediaConfig(
+                                                                                                firstVideo?.url || firstImg?.url || '',
+                                                                                                firstVideo ? 'video' : 'image'
+                                                                                              ),
+                                                                                            };
+                                                                                          })()
+                                                                                        : type === 'threejs_scene'
+                                                                                          ? {
+                                                                                              threeJsScene: createDefaultThreeJsSceneConfig(),
+                                                                                            }
+                                                                                          : type === 'media'
                                                         ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
                                                         : type === 'quote'
                                                           ? { text: '', author: '' }
@@ -956,7 +1002,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 capitalize truncate">
-                  {cIdx + 1}. {child.type.replace(/_/g, ' ')}
+                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type.replace(/_/g, ' ')}
                 </span>
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
@@ -1175,6 +1221,29 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
               </button>
             </div>
 
+            {/* Optional Full Width (Edge-to-Edge) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
+              <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid={`image-fullwidth-toggle-${block.id}`}
+                  checked={Boolean(block.data.fullWidth)}
+                  onChange={(e) => patchBlock({ fullWidth: e.target.checked })}
+                />
+                <span>Full Width (Edge-to-Edge 100vw)</span>
+              </label>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {block.data.fullWidth ? 'Spans full browser width' : 'Standard editorial column'}
+              </span>
+            </div>
+
+            {/* Optional img-auto-parallax */}
+            <ImgAutoParallaxControls
+              value={block.data.autoParallax}
+              onChange={(autoParallax) => patchBlock({ autoParallax })}
+              compact
+            />
+
             {/* Optional Pixel Image Display Animation */}
             <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1362,6 +1431,19 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           />
                         </div>
                       ))}
+                    </div>
+                  ) : block.data.autoParallax?.enabled ? (
+                    <div className="w-full h-44 rounded overflow-hidden">
+                      <ImgAutoParallaxPreview
+                        src={block.data.url}
+                        alt={block.data.alt || block.data.caption || 'Block image'}
+                        config={normalizeImgAutoParallaxConfig(block.data.autoParallax)}
+                        className="w-full h-full rounded"
+                        imgStyle={{
+                          filter: filterCss === 'none' ? undefined : filterCss,
+                          clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
+                        }}
+                      />
                     </div>
                   ) : (
                     <img
@@ -1789,6 +1871,20 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                 className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
               />
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
+              <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid={`media-fullwidth-toggle-${block.id}`}
+                  checked={Boolean(block.data.fullWidth)}
+                  onChange={(e) => patchBlock({ fullWidth: e.target.checked })}
+                />
+                <span>Full Width (Edge-to-Edge 100vw)</span>
+              </label>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {block.data.fullWidth ? 'Spans full browser width' : 'Standard editorial column'}
+              </span>
+            </div>
             {block.data.url && (
               <PlyrMediaPlayer
                 src={block.data.url}
@@ -2114,6 +2210,41 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             pages={state.pages}
             posts={state.posts}
             onChange={(cardStack) => patchBlock({ cardStack })}
+          />
+        );
+      case 'video_hero':
+        return (
+          <VideoHeroBlockEditor
+            value={block.data.videoHero}
+            media={state.media}
+            onChange={(videoHero) => patchBlock({ videoHero })}
+          />
+        );
+      case 'fullscreen_media': {
+        const fmCfg = normalizeFullscreenMediaConfig(block.data.fullscreenMedia);
+        return (
+          <FullscreenMediaBlockEditor
+            value={fmCfg}
+            media={state.media}
+            onChange={(fullscreenMedia) => patchBlock({ fullscreenMedia })}
+            nestedBlocksSlot={renderNestedBlocksSection(
+              fmCfg.blocks || [],
+              (nextBlocks) =>
+                patchBlock({
+                  fullscreenMedia: { ...fmCfg, blocks: nextBlocks },
+                }),
+              ['fullscreen_media'],
+              'Fullscreen Media Background',
+              depth + 1
+            )}
+          />
+        );
+      }
+      case 'threejs_scene':
+        return (
+          <ThreeJsSceneBlockEditor
+            value={block.data.threeJsScene}
+            onChange={(threeJsScene) => patchBlock({ threeJsScene })}
           />
         );
       case 'custom_file':
@@ -2449,7 +2580,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           {idx + 1}
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 capitalize truncate">
-                          {block.type.replace(/_/g, ' ')} block
+                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : `${block.type.replace(/_/g, ' ')} block`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">

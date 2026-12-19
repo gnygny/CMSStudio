@@ -333,6 +333,7 @@ export const LivePreviewModal: React.FC<LivePreviewModalProps> = ({
               key={`${route}-${buildStamp}`}
               title="Verselio Pre-Built Static Site"
               src={`/site-preview/${route}?v=${buildStamp}`}
+              allow="autoplay"
               className={`w-full ${widthClass} h-full bg-white rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm transition-all duration-200`}
             />
           )}

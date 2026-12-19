@@ -20,6 +20,7 @@ const QUICK_SECTIONS = [
   { id: 'store', title: 'Store & Checkout', subtitle: 'Products, coupons, Stripe/PayPal gateways, cart' },
   { id: 'themes', title: 'Theme Designer', subtitle: 'Block-based layout builder (load, save, delete)' },
   { id: 'animator', title: 'Interactive Animator', subtitle: 'Rive-style keyframe & state machine canvas' },
+  { id: 'pointer', title: 'Global Custom Pointer', subtitle: 'Transparent shapes, trails, 20 particle effects & touchscreen mode' },
   { id: 'tools', title: 'Export ZIP, RSS, WordPress & Backups', subtitle: 'Static build, EPUB/JSON/HTML/TXT, encrypted backups' },
   { id: 'system', title: 'Users, Security, Plugins & Settings', subtitle: 'RBAC groups, PQ keys, brute-force locker, GDPR' },
 ];
