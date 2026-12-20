@@ -71,6 +71,11 @@ import {
   sortLayerKeyframes,
   updateKeyframeTimeInLayer,
 } from '../utils/animatorTimeline';
+import {
+  normalizeAnimatedGradient,
+  renderAnimatedGradientLayerHtml,
+} from '../utils/animatedGradients';
+import { AnimatedGradientStudio } from './AnimatedGradientStudio';
 
 interface AnimatorViewProps {
   state: CmsStateBundle;
@@ -133,6 +138,9 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
   const [animistaCategory, setAnimistaCategory] = useState<AnimistaCategory>('Swirl Entrances');
   const [animistaReplayKey, setAnimistaReplayKey] = useState(0);
   const [assetLibraryTab, setAssetLibraryTab] = useState<'shapes' | 'media'>('shapes');
+  const [showAnimBgStudio, setShowAnimBgStudio] = useState(
+    Boolean(state.animations[0]?.animatedBackground?.enabled)
+  );
 
   // Interactive Mouse Vector Path Pen Tool & Motion Path state
   const [canvasTool, setCanvasTool] = useState<'select' | 'pen'>('select');
@@ -1069,6 +1077,36 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                       className="w-7 h-7 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
                     />
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const currentlyEnabled = Boolean(project.animatedBackground?.enabled);
+                      if (!currentlyEnabled) {
+                        setProject((p) => ({
+                          ...p,
+                          animatedBackground: {
+                            ...normalizeAnimatedGradient(p.animatedBackground),
+                            enabled: true,
+                          },
+                        }));
+                        setShowAnimBgStudio(true);
+                      } else {
+                        setShowAnimBgStudio((v) => !v);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                      project.animatedBackground?.enabled
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      {project.animatedBackground?.enabled
+                        ? `Gradient: ${project.animatedBackground.mode}`
+                        : 'Animated Gradient / Mesh'}
+                    </span>
+                  </button>
                 </div>
 
                 {/* Tool Switcher (Select vs Vector Path Pen Tool) + Align Toolbar */}
@@ -1201,6 +1239,51 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                 </div>
               )}
 
+              {/* Collapsible Animated Gradient & Mesh Generator for Animator Stage */}
+              {showAnimBgStudio && (
+                <div className="p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(project.animatedBackground?.enabled)}
+                        onChange={(e) =>
+                          setProject((p) => ({
+                            ...p,
+                            animatedBackground: {
+                              ...normalizeAnimatedGradient(p.animatedBackground),
+                              enabled: e.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Enable Animated Gradient / Mesh Stage Background</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowAnimBgStudio(false)}
+                      className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      Hide Generator
+                    </button>
+                  </div>
+                  {project.animatedBackground?.enabled && (
+                    <AnimatedGradientStudio
+                      value={project.animatedBackground}
+                      showModeSelector
+                      showPreview={false}
+                      compact
+                      onChange={(nextAg) =>
+                        setProject((p) => ({
+                          ...p,
+                          animatedBackground: { ...nextAg, enabled: true },
+                        }))
+                      }
+                    />
+                  )}
+                </div>
+              )}
+
               {/* Interactive SVG Canvas */}
               <div
                 data-testid="animator-stage"
@@ -1214,11 +1297,24 @@ export const AnimatorView: React.FC<AnimatorViewProps> = ({ state, onStateChange
                 }}
                 className="w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 select-none relative"
               >
+                {project.animatedBackground?.enabled && (
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    dangerouslySetInnerHTML={{
+                      __html: renderAnimatedGradientLayerHtml(
+                        project.animatedBackground,
+                        `anim-live-${project.id}`
+                      ),
+                    }}
+                  />
+                )}
                 <svg
                   ref={stageSvgRef}
                   viewBox={`0 0 ${project.width} ${project.height}`}
-                  className={`w-full h-64 sm:h-72 block ${canvasTool === 'pen' ? 'cursor-crosshair' : ''}`}
-                  style={{ background: project.background }}
+                  className={`relative z-10 w-full h-64 sm:h-72 block ${canvasTool === 'pen' ? 'cursor-crosshair' : ''}`}
+                  style={{
+                    background: project.animatedBackground?.enabled ? 'transparent' : project.background,
+                  }}
                   onPointerDown={handleStagePointerDown}
                   onPointerMove={handleStagePointerMove}
                   onPointerUp={handleStagePointerUp}

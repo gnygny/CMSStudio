@@ -20,6 +20,8 @@ import type {
   ChromaticImageConfig,
   DisintegratingGalleryConfig,
   DisintegratingGalleryMode,
+  DisintegratingParticleStyle,
+  DisintegratingTransitionStyle,
   LampEffectConfig,
   MediaItem,
   Pin3dCardTheme,
@@ -28,12 +30,20 @@ import type {
 import {
   BACKGROUND_THEME_PRESETS,
   BACKGROUND_VARIANT_LIST,
+  DISINTEGRATING_PARTICLE_STYLES,
+  DISINTEGRATING_TRANSITION_STYLES,
   normalizeBackgroundBlock,
   normalizeChromaticImage,
   normalizeDisintegratingGallery,
   normalizeLampEffect,
   normalizePin3d,
 } from '../utils/visualBlocks';
+import {
+  isAnimatedGradientVariant,
+  normalizeAnimatedGradient,
+  renderAnimatedGradientLayerHtml,
+} from '../utils/animatedGradients';
+import { AnimatedGradientStudio } from './AnimatedGradientStudio';
 import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
 // ============================================================================
@@ -88,18 +98,42 @@ export const BackgroundBlockEditor: React.FC<{
       ? BACKGROUND_THEME_PRESETS
       : BACKGROUND_THEME_PRESETS.filter((p) => p.category === presetCat);
 
+  const isAnimatedGrad = isAnimatedGradientVariant(cfg.variant);
+  const resolvedAnimGrad = isAnimatedGrad
+    ? normalizeAnimatedGradient({
+        ...(cfg.animatedGradient || {}),
+        mode: cfg.variant as import('../types/cms').AnimatedGradientMode,
+        colors:
+          cfg.animatedGradient?.colors && cfg.animatedGradient.colors.length >= 4
+            ? cfg.animatedGradient.colors
+            : [cfg.baseColor, cfg.primaryColor, cfg.secondaryColor, cfg.tertiaryColor],
+        speed: cfg.animatedGradient?.speed ?? cfg.animationSpeed,
+      })
+    : null;
+
   const isShaderOrAnimated =
-    cfg.variant !== 'solid-color' && cfg.variant !== 'blank' && cfg.variant !== 'video';
+    cfg.variant !== 'solid-color' &&
+    cfg.variant !== 'blank' &&
+    cfg.variant !== 'video' &&
+    !isAnimatedGrad;
 
   return (
     <div className="space-y-3">
       {/* Live Preview */}
       <div
-        className={`relative overflow-hidden border border-slate-200 dark:border-slate-700 min-h-[156px] flex items-center justify-center p-5 ${
+        className={`relative overflow-hidden border border-slate-200 dark:border-slate-700 min-h-[168px] flex items-center justify-center p-5 ${
           cfg.variant === 'blank' ? 'border-dashed bg-slate-50/40 dark:bg-slate-950/30' : ''
         }`}
         style={buildBackgroundPreviewStyle(cfg)}
       >
+        {resolvedAnimGrad && (
+          <div
+            className="absolute inset-0 pointer-events-none"
+            dangerouslySetInnerHTML={{
+              __html: renderAnimatedGradientLayerHtml(resolvedAnimGrad, `bg-ed-${cfg.variant}`),
+            }}
+          />
+        )}
         {cfg.variant === 'video' && cfg.videoUrl && (
           <video
             src={cfg.videoUrl}
@@ -170,23 +204,38 @@ export const BackgroundBlockEditor: React.FC<{
       </div>
 
       {/* Variant & Behavior Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-        <label className="space-y-1">
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs items-end">
+        <label className="space-y-1 sm:col-span-2">
           <span className="font-medium text-slate-600 dark:text-slate-300">Background Type</span>
           <select
             value={cfg.variant}
-            onChange={(e) => patch({ variant: e.target.value as BackgroundBlockVariant })}
+            onChange={(e) => {
+              const nextVariant = e.target.value as BackgroundBlockVariant;
+              if (isAnimatedGradientVariant(nextVariant)) {
+                patch({
+                  variant: nextVariant,
+                  animatedGradient: normalizeAnimatedGradient({
+                    ...(cfg.animatedGradient || {}),
+                    mode: nextVariant,
+                  }),
+                });
+              } else {
+                patch({ variant: nextVariant });
+              }
+            }}
             className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
           >
-            {(['Shaders & Video', 'Vectors & Grids', 'Interactive & Simple'] as const).map((grp) => (
-              <optgroup key={grp} label={grp}>
-                {BACKGROUND_VARIANT_LIST.filter((v) => v.group === grp).map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
+            {(['Animated Gradients', 'Shaders & Video', 'Vectors & Grids', 'Interactive & Simple'] as const).map(
+              (grp) => (
+                <optgroup key={grp} label={grp}>
+                  {BACKGROUND_VARIANT_LIST.filter((v) => v.group === grp).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )
+            )}
           </select>
         </label>
 
@@ -218,6 +267,45 @@ export const BackgroundBlockEditor: React.FC<{
           </select>
         </label>
       </div>
+
+      {/* Full Width Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
+        <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-slate-700 dark:text-slate-200">
+          <input
+            type="checkbox"
+            checked={Boolean(cfg.fullWidth)}
+            onChange={(e) => patch({ fullWidth: e.target.checked })}
+          />
+          <span>Full Width (Edge-to-Edge 100vw Breakout)</span>
+        </label>
+        <span className="text-[11px] text-slate-500">
+          {cfg.fullWidth ? 'Spans entire viewport width on exported pages' : 'Matches article container width'}
+        </span>
+      </div>
+
+      {/* Animated Gradient & Mesh Generator Studio */}
+      {isAnimatedGrad && resolvedAnimGrad && (
+        <div className="p-3 rounded-xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/30 dark:bg-indigo-950/20">
+          <AnimatedGradientStudio
+            value={resolvedAnimGrad}
+            showModeSelector
+            showPreview={false}
+            compact
+            onChange={(nextAg) =>
+              patch({
+                variant: nextAg.mode,
+                animatedGradient: nextAg,
+                baseColor: nextAg.colors[0] || cfg.baseColor,
+                primaryColor: nextAg.colors[1] || cfg.primaryColor,
+                secondaryColor: nextAg.colors[2] || cfg.secondaryColor,
+                tertiaryColor: nextAg.colors[3] || cfg.tertiaryColor,
+                animated: nextAg.speed > 0,
+                animationSpeed: nextAg.speed,
+              })
+            }
+          />
+        </div>
+      )}
 
       {/* Video URL Settings */}
       {cfg.variant === 'video' && (
@@ -982,37 +1070,119 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
     const pSize = Math.max(3, Math.min(14, cfg.particleSize));
     const spread = Math.max(20, Math.min(150, cfg.scatterSpread));
     const dirSign = cfg.direction === 'right' ? 1 : -1;
+    const pStyle = cfg.particleStyle || 'dust';
+    const tStyle = cfg.transitionStyle || 'dissolve-burst';
+    const glowAmt = cfg.glowIntensity ?? 0.65;
+    const waveFreq = cfg.waveFrequency ?? 2.2;
+    const primaryCol = cfg.accentColor || '#38bdf8';
+    const secondaryCol = cfg.secondaryColor || '#a855f7';
 
-    const particles: Array<{ x: number; y: number; vx: number; vy: number; hue: number; delay: number }> = [];
-    for (let y = 16; y < h - 16; y += pSize + 3) {
-      for (let x = 24; x < w - 24; x += pSize + 3) {
+    const particles: Array<{
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      phase: number;
+      alt: boolean;
+      delay: number;
+    }> = [];
+    const stepSize = pStyle === 'waves' ? pSize + 6 : pSize + 4;
+    for (let y = 14; y < h - 14; y += stepSize) {
+      for (let x = 20; x < w - 20; x += stepSize) {
         const edgeBias = cfg.direction === 'right' ? x / w : 1 - x / w;
+        const radialBias = Math.hypot(x - w / 2, y - h / 2) / Math.hypot(w / 2, h / 2);
+        const delay =
+          tStyle === 'radial-wave' || tStyle === 'spiral-reassemble'
+            ? radialBias * 0.55 + Math.random() * 0.15
+            : edgeBias * 0.52 + Math.random() * 0.22;
         particles.push({
           x,
           y,
-          vx: dirSign * (0.4 + Math.random() * 1.4) * (spread / 36),
-          vy: (Math.random() - 0.5) * 1.6 * (spread / 45),
-          hue: 205 + ((x + y) % 85),
-          delay: edgeBias * 0.55 + Math.random() * 0.25,
+          vx: dirSign * (0.45 + Math.random() * 1.35) * (spread / 36),
+          vy: (Math.random() - 0.5) * 1.55 * (spread / 45),
+          phase: Math.random() * Math.PI * 2,
+          alt: (x + y) % 2 === 0,
+          delay,
         });
       }
     }
 
     const step = () => {
       ctx.clearRect(0, 0, w, h);
-      progress += 0.016 * Math.max(0.35, cfg.speed);
-      if (progress > 1.35) {
+      progress += 0.017 * Math.max(0.35, cfg.speed);
+      if (progress > 1.38) {
         setShattering(false);
         return;
       }
-      for (const p of particles) {
-        const local = Math.max(0, (progress - p.delay) / 0.7);
-        if (local <= 0 || local >= 1) continue;
-        const px = p.x + p.vx * local * 42;
-        const py = p.y + p.vy * local * 38;
-        ctx.fillStyle = `hsla(${p.hue}, 82%, 68%, ${(1 - local) * 0.9})`;
-        ctx.fillRect(px, py, pSize, pSize);
+      if (pStyle === 'lights' || pStyle === 'plasma-rings' || tStyle === 'light-bloom') {
+        ctx.globalCompositeOperation = 'lighter';
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
       }
+      for (const p of particles) {
+        const local = Math.max(0, (progress - p.delay) / 0.72);
+        if (local <= 0 || local >= 1) continue;
+        const alpha = Math.max(0, (1 - local) * 0.92);
+        let px = p.x + p.vx * local * 42;
+        let py = p.y + p.vy * local * 38;
+        if (tStyle === 'spiral-reassemble' || pStyle === 'vortex') {
+          const ang = local * 5.2 + p.phase;
+          px = p.x + Math.cos(ang) * local * spread * 0.45;
+          py = p.y + Math.sin(ang) * local * spread * 0.45;
+        } else if (tStyle === 'radial-wave' || pStyle === 'waves') {
+          py += Math.sin(p.x * 0.04 * waveFreq + progress * 9 + p.phase) * 18 * local;
+        } else if (tStyle === 'glitch-slice') {
+          px += (Math.floor(p.y / 14) % 2 === 0 ? 1 : -1) * local * 48;
+        }
+        ctx.globalAlpha = alpha;
+        const col = p.alt ? primaryCol : secondaryCol;
+        if (pStyle === 'lights') {
+          const rad = pSize * (1.1 + glowAmt * 1.2);
+          ctx.fillStyle = col;
+          ctx.globalAlpha = alpha * Math.min(0.45, 0.18 + glowAmt * 0.22);
+          ctx.beginPath();
+          ctx.arc(px, py, rad, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = alpha * 0.9;
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(1.2, rad * 0.36), 0, Math.PI * 2);
+          ctx.fill();
+        } else if (pStyle === 'waves') {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(1.5, pSize * 0.35);
+          ctx.beginPath();
+          ctx.moveTo(px - pSize, py);
+          ctx.quadraticCurveTo(px, py - pSize * 0.8, px + pSize, py);
+          ctx.stroke();
+        } else if (pStyle === 'sparks') {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px - p.vx * 8, py - p.vy * 8);
+          ctx.stroke();
+        } else if (pStyle === 'shards') {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(px, py - pSize * 0.7);
+          ctx.lineTo(px + pSize * 0.7, py + pSize * 0.5);
+          ctx.lineTo(px - pSize * 0.6, py + pSize * 0.3);
+          ctx.closePath();
+          ctx.fill();
+        } else if (pStyle === 'plasma-rings') {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(px, py, pSize * (0.6 + local * 1.1), 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = col;
+          ctx.fillRect(px, py, pSize, pSize);
+        }
+      }
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
       rafId = requestAnimationFrame(step);
     };
 
@@ -1023,7 +1193,22 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
     }
 
     return () => cancelAnimationFrame(rafId);
-  }, [previewActive, shattering, dissolveTick, cfg.particleSize, cfg.scatterSpread, cfg.speed, cfg.direction, cfg.items.length]);
+  }, [
+    previewActive,
+    shattering,
+    dissolveTick,
+    cfg.particleSize,
+    cfg.scatterSpread,
+    cfg.speed,
+    cfg.direction,
+    cfg.particleStyle,
+    cfg.transitionStyle,
+    cfg.accentColor,
+    cfg.secondaryColor,
+    cfg.glowIntensity,
+    cfg.waveFrequency,
+    cfg.items.length,
+  ]);
 
   const triggerDisintegratePreview = (nextIndex?: number) => {
     setShattering(true);
@@ -1051,7 +1236,7 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-mono text-slate-300 tabular-nums">
-              {cfg.items.length} frames · {cfg.particleSize}px dust
+              {cfg.items.length} frames · {cfg.particleStyle || 'dust'} · {cfg.transitionStyle || 'dissolve-burst'}
             </span>
             <button
               type="button"
@@ -1177,7 +1362,7 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
         />
       </div>
 
-      {/* Customizable Particle & Motion Settings */}
+      {/* Customizable Particle Styles, Transitions & Motion Settings */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60">
         <label className="space-y-0.5">
           <span className="text-[11px] text-slate-500">Interaction Mode</span>
@@ -1191,6 +1376,48 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
             <option value="click-shatter">Click to Shatter</option>
           </select>
         </label>
+        <label className="space-y-0.5">
+          <span className="text-[11px] text-slate-500">Particle Style</span>
+          <select
+            value={cfg.particleStyle || 'dust'}
+            onChange={(e) => patch({ particleStyle: e.target.value as DisintegratingParticleStyle })}
+            className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          >
+            {DISINTEGRATING_PARTICLE_STYLES.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-0.5">
+          <span className="text-[11px] text-slate-500">Transition Style</span>
+          <select
+            value={cfg.transitionStyle || 'dissolve-burst'}
+            onChange={(e) =>
+              patch({ transitionStyle: e.target.value as DisintegratingTransitionStyle })
+            }
+            className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          >
+            {DISINTEGRATING_TRANSITION_STYLES.map((tr) => (
+              <option key={tr.id} value={tr.id}>
+                {tr.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-0.5">
+          <span className="text-[11px] text-slate-500">Direction</span>
+          <select
+            value={cfg.direction}
+            onChange={(e) => patch({ direction: e.target.value as 'left' | 'right' })}
+            className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          >
+            <option value="left">Right → Left</option>
+            <option value="right">Left → Right</option>
+          </select>
+        </label>
+
         <label className="space-y-0.5">
           <span className="text-[11px] text-slate-500">Particle Size ({cfg.particleSize}px)</span>
           <input
@@ -1237,6 +1464,35 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
             className="w-full accent-blue-600"
           />
         </label>
+
+        <label className="space-y-0.5">
+          <span className="text-[11px] text-slate-500">
+            Light Glow ({Math.round((cfg.glowIntensity ?? 0.65) * 100)}%)
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={cfg.glowIntensity ?? 0.65}
+            onChange={(e) => patch({ glowIntensity: Number(e.target.value) })}
+            className="w-full accent-blue-600"
+          />
+        </label>
+        <label className="space-y-0.5">
+          <span className="text-[11px] text-slate-500">
+            Wave Frequency ({(cfg.waveFrequency ?? 2.2).toFixed(1)})
+          </span>
+          <input
+            type="range"
+            min={0.5}
+            max={6}
+            step={0.1}
+            value={cfg.waveFrequency ?? 2.2}
+            onChange={(e) => patch({ waveFrequency: Number(e.target.value) })}
+            className="w-full accent-blue-600"
+          />
+        </label>
         <label className="space-y-0.5">
           <span className="text-[11px] text-slate-500">Stage Height ({cfg.heightPx}px)</span>
           <input
@@ -1249,19 +1505,29 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
             className="w-full accent-blue-600"
           />
         </label>
-        <label className="space-y-0.5">
-          <span className="text-[11px] text-slate-500">Direction</span>
-          <select
-            value={cfg.direction}
-            onChange={(e) => patch({ direction: e.target.value as 'left' | 'right' })}
-            className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-          >
-            <option value="left">Right → Left</option>
-            <option value="right">Left → Right</option>
-          </select>
-        </label>
-        <div className="flex items-center gap-3 pt-3">
-          <label className="inline-flex items-center gap-1 cursor-pointer">
+        <div className="flex items-center gap-2 pt-3">
+          <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+            <span>Glow</span>
+            <input
+              type="color"
+              value={cfg.accentColor || '#38bdf8'}
+              onChange={(e) => patch({ accentColor: e.target.value })}
+              className="w-6 h-6 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+            <span>2nd</span>
+            <input
+              type="color"
+              value={cfg.secondaryColor || '#a855f7'}
+              onChange={(e) => patch({ secondaryColor: e.target.value })}
+              className="w-6 h-6 rounded border border-slate-300 dark:border-slate-700 cursor-pointer"
+            />
+          </label>
+        </div>
+
+        <div className="col-span-2 sm:col-span-4 flex flex-wrap items-center gap-4 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
               checked={cfg.showCaptions}
@@ -1269,7 +1535,7 @@ export const DisintegratingGalleryBlockEditor: React.FC<{
             />
             <span>Captions</span>
           </label>
-          <label className="inline-flex items-center gap-1 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
               checked={cfg.pauseOnHover}

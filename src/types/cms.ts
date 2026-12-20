@@ -52,7 +52,10 @@ export type ContentBlockType =
   | 'video_hero'
   | 'fullscreen_media'
   | 'threejs_scene'
-  | 'audio_reader';
+  | 'audio_reader'
+  | 'main_menu'
+  | 'video_stories'
+  | 'carousel_3d';
 
 export interface FlexGallerySlide {
   id: string;
@@ -364,9 +367,196 @@ export interface ContentBlock {
     fullscreenMedia?: FullscreenMediaConfig;
     threeJsScene?: ThreeJsSceneConfig;
     audioReader?: AudioReaderConfig;
+    mainMenu?: MainMenuBlockConfig;
+    videoStories?: VideoStoriesConfig;
+    carousel3d?: Carousel3dConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
+}
+
+export type MainMenuDesktopMode = 'navigation-viewport' | 'dropdown-panels' | 'hybrid';
+export type MainMenuSurfaceStyle = 'solid' | 'glass' | 'dark' | 'minimal' | 'bordered';
+export type MainMenuIndicatorStyle = 'caret' | 'pill' | 'underline' | 'none';
+export type MainMenuMobileDrawerSide = 'right' | 'left' | 'top';
+export type MainMenuMobileAccordionMode = 'single' | 'multiple';
+
+export interface MainMenuSubLink {
+  id: string;
+  label: string;
+  href: string;
+  description?: string;
+  badge?: string;
+  groupHeading?: string;
+  separatorBefore?: boolean;
+  openInNewTab?: boolean;
+  nestedLinks?: Array<{
+    id: string;
+    label: string;
+    href: string;
+    openInNewTab?: boolean;
+  }>;
+}
+
+export interface MainMenuItemConfig {
+  id: string;
+  label: string;
+  href: string;
+  kind: 'link' | 'viewport-panel' | 'dropdown';
+  openInNewTab?: boolean;
+  featuredTitle?: string;
+  featuredDescription?: string;
+  featuredHref?: string;
+  featuredCtaLabel?: string;
+  columns?: 1 | 2;
+  children?: MainMenuSubLink[];
+}
+
+export interface MainMenuBlockConfig {
+  brandLabel: string;
+  brandHref: string;
+  showBrand: boolean;
+  syncFromCmsMenu: boolean;
+  cmsMenuId?: string;
+  desktopMode: MainMenuDesktopMode;
+  surface: MainMenuSurfaceStyle;
+  indicatorStyle: MainMenuIndicatorStyle;
+  align: 'left' | 'center' | 'between';
+  sticky: boolean;
+  fullWidth: boolean;
+  accentColor: string;
+  bgColor: string;
+  textColor: string;
+  borderRadiusPx: number;
+  viewportWidthPx: number;
+  mobileBreakpointPx: number;
+  mobileDrawerSide: MainMenuMobileDrawerSide;
+  mobileAccordionMode: MainMenuMobileAccordionMode;
+  ctaLabel?: string;
+  ctaHref?: string;
+  items: MainMenuItemConfig[];
+}
+
+export type AnimatedGradientMode =
+  | 'grain-gradient'
+  | 'glass'
+  | 'smoke'
+  | 'swirl'
+  | 'waves'
+  | 'layer-linear'
+  | 'mesh-gradient';
+
+export interface MeshGradientPoint {
+  id: string;
+  x: number; // 0 - 100 (%)
+  y: number; // 0 - 100 (%)
+  color: string;
+  size: number; // 24 - 88 (%)
+  opacity: number; // 0.25 - 1
+}
+
+export interface AnimatedGradientConfig {
+  enabled: boolean;
+  mode: AnimatedGradientMode;
+  colors: string[]; // 3 - 5 palette colors
+  angleDeg: number; // 0 - 360
+  speed: number; // 0.2 - 3
+  intensity: number; // 10 - 100
+  grainAmount: number; // 0 - 100
+  glassBlurPx: number; // 4 - 40
+  layerCount: number; // 2 - 6
+  meshPoints: MeshGradientPoint[];
+}
+
+export type VideoStoriesOrientation =
+  | 'vertical-9-16'
+  | 'portrait-4-5'
+  | 'square-1-1'
+  | 'horizontal-16-9'
+  | 'custom';
+
+export type VideoStoriesTransition =
+  | 'slide'
+  | 'cube-3d'
+  | 'fade'
+  | 'zoom-cross'
+  | 'flip-card'
+  | 'blur-dissolve'
+  | 'none';
+
+export interface VideoStoryItem {
+  id: string;
+  videoUrl: string;
+  posterUrl?: string;
+  title?: string;
+  subtitle?: string;
+}
+
+export interface VideoStoriesConfig {
+  items: VideoStoryItem[];
+  orientation: VideoStoriesOrientation;
+  customWidthPx: number;
+  customHeightPx: number;
+  maxWidthPx: number;
+  fullWidth: boolean;
+  transition: VideoStoriesTransition;
+  transitionDurationMs: number;
+  autoplay: boolean;
+  loopDeck: boolean;
+  autoAdvanceOnEnd: boolean;
+  startMuted: boolean;
+  initialVolume: number; // 0 - 100
+  progressHeightPx: number; // 2 - 8
+  progressColor: string;
+  progressTrackColor: string;
+  borderRadiusPx: number; // 0 - 36
+  backgroundColor: string;
+  showTitleOverlay: boolean;
+  shadowPreset: 'none' | 'subtle' | 'elevated' | 'glow';
+  accentColor: string;
+}
+
+export type Carousel3dCurvature = 'concave-arc' | 'convex-coverflow' | 'cylinder-ring';
+export type Carousel3dLinkTargetType = 'none' | 'page' | 'post' | 'url';
+export type Carousel3dClickAction = 'lightbox-with-link' | 'direct-navigate' | 'lightbox-only';
+
+export interface Carousel3dSlide {
+  id: string;
+  imageUrl: string;
+  title: string;
+  subtitle?: string;
+  alt: string;
+  linkType: Carousel3dLinkTargetType;
+  pageId?: string;
+  postId?: string;
+  customUrl?: string;
+  ctaLabel?: string;
+}
+
+export interface Carousel3dConfig {
+  heading?: string;
+  subtitle?: string;
+  slides: Carousel3dSlide[];
+  curvature: Carousel3dCurvature;
+  perspectivePx: number; // 700 - 2200
+  curveAngleDeg: number; // 10 - 48
+  cardWidthPx: number; // 180 - 420
+  cardHeightPx: number; // 200 - 480
+  cardGapPx: number; // 12 - 72
+  borderRadiusPx: number; // 0 - 32
+  heightPx: number; // 320 - 720
+  backgroundColor: string;
+  accentColor: string;
+  captionColor: string;
+  showCaptions: boolean;
+  showArrows: boolean;
+  showDots: boolean;
+  autoRotate: boolean;
+  autoRotateIntervalMs: number; // 1800 - 9000
+  enableWheel: boolean;
+  enableFullscreenLightbox: boolean;
+  clickAction: Carousel3dClickAction;
+  fullWidth: boolean;
 }
 
 export type AudioReaderWidthPreset = 'compact' | 'medium' | 'wide' | 'full' | 'full-bleed';
@@ -814,6 +1004,13 @@ export type BackgroundBlockVariant =
   | 'vector-lines'
   | 'noise-grid'
   | 'ripple-boxes'
+  | 'grain-gradient'
+  | 'glass'
+  | 'smoke'
+  | 'swirl'
+  | 'waves'
+  | 'layer-linear'
+  | 'mesh-gradient'
   | 'solid-color'
   | 'blank';
 
@@ -823,6 +1020,7 @@ export interface BackgroundBlockConfig {
   animated: boolean;
   animationSpeed: number; // 0.25 - 3
   interactive: boolean;
+  fullWidth?: boolean;
   baseColor: string;
   primaryColor: string;
   secondaryColor: string;
@@ -842,6 +1040,7 @@ export interface BackgroundBlockConfig {
   ctaUrl?: string;
   textColor: string;
   textAlign: 'left' | 'center' | 'right';
+  animatedGradient?: AnimatedGradientConfig;
 }
 
 export interface LampEffectConfig {
@@ -889,11 +1088,33 @@ export interface DisintegratingGalleryItem {
 
 export type DisintegratingGalleryMode = 'edge-dissolve' | 'scroll-strip' | 'click-shatter';
 
+export type DisintegratingParticleStyle =
+  | 'dust'
+  | 'lights'
+  | 'waves'
+  | 'sparks'
+  | 'shards'
+  | 'pixels'
+  | 'vortex'
+  | 'plasma-rings';
+
+export type DisintegratingTransitionStyle =
+  | 'dissolve-burst'
+  | 'radial-wave'
+  | 'directional-sweep'
+  | 'zoom-shatter'
+  | 'glitch-slice'
+  | 'curtain-vaporize'
+  | 'spiral-reassemble'
+  | 'light-bloom';
+
 export interface DisintegratingGalleryConfig {
   heading?: string;
   subtitle?: string;
   items: DisintegratingGalleryItem[];
   mode: DisintegratingGalleryMode;
+  particleStyle: DisintegratingParticleStyle;
+  transitionStyle: DisintegratingTransitionStyle;
   particleSize: number; // 3 - 14
   scatterSpread: number; // 20 - 160
   edgeThresholdPct: number; // 10 - 40
@@ -904,6 +1125,9 @@ export interface DisintegratingGalleryConfig {
   gapPx: number; // 12 - 48
   bgColor: string;
   accentColor: string;
+  secondaryColor: string;
+  glowIntensity: number; // 0 - 100
+  waveFrequency: number; // 1 - 12
   showCaptions: boolean;
   pauseOnHover: boolean;
 }
@@ -1191,6 +1415,17 @@ export interface AssetTickerItem {
   marketRegime: 'bull' | 'bear' | 'neutral';
   sparkline?: number[];
   historicalSeries?: Partial<Record<AssetHistoryPeriod, number[]>>;
+  historicalMeta?: Partial<
+    Record<
+      AssetHistoryPeriod,
+      {
+        timestamps: number[];
+        source: string;
+        fetchedAt: string;
+        isReal: boolean;
+      }
+    >
+  >;
 }
 
 export interface AssetTickerConfig {
@@ -1687,6 +1922,9 @@ export interface MediaItem {
   caption: string;
   uploadedAt: string;
   effects?: ImageEffectsConfig;
+  convertedFrom?: string;
+  convertedTo?: 'webp' | 'avif';
+  originalSizeBytes?: number;
 }
 
 export interface GalleryCollection {
@@ -1774,6 +2012,10 @@ export interface MenuItemNode {
   description?: string;
   icon?: string;
   badge?: string;
+  featuredTitle?: string;
+  featuredDescription?: string;
+  featuredUrl?: string;
+  featuredCtaLabel?: string;
   children?: MenuItemNode[];
 }
 
@@ -2332,6 +2574,7 @@ export interface AnimationProject {
   durationMs: number;
   fps: number;
   background: string;
+  animatedBackground?: AnimatedGradientConfig;
   layers: AnimLayer[];
   triggers: AnimTrigger[];
   updatedAt: string;
@@ -2637,6 +2880,8 @@ export interface SiteSettings {
   scrollProgressShowPercent?: boolean;
   interactionSounds?: InteractionSoundsConfig;
   customPointer?: CustomPointerConfig;
+  topMenuStyle?: 'classic' | 'radix-reka';
+  topMenuConfig?: MainMenuBlockConfig;
   plyrConfig: {
     version: string;
     controls: string[];

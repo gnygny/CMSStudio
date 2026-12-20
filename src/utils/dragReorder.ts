@@ -47,7 +47,7 @@ export function reorderSubItemByIndex<
 }
 
 const SUPPORTED_DROP_EXT_RE =
-  /\.(?:png|jpe?g|webp|gif|avif|svg|mp4|webm|ogg|ogv|mov|m4v|mp3|wav|m4a|flac|aac|pdf|json|lottie)$/i;
+  /\.(?:png|jpe?g|webp|gif|avif|svg|mp4|webm|ogg|ogv|mov|m4v|mkv|avi|mp3|wav|m4a|flac|aac|pdf|json|lottie)$/i;
 
 export function isSupportedMediaDropFile(fileName: string, mimeType = ''): boolean {
   const mime = String(mimeType || '').toLowerCase();

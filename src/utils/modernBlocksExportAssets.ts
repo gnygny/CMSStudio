@@ -1080,13 +1080,84 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
           });
         }
 
-        // Hydrate interactive hover immediately on initial mount
+        // Live real historical values fetcher (CoinGecko for crypto + /api/market/history when hosted on Verselio)
+        var liveHistCache = {};
+        function formatHistLabel(tsMs, period, shortAxis) {
+          var d = new Date(tsMs);
+          if (!isFinite(d.getTime())) return '';
+          var m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+          if (period === '24H') {
+            var hh = String(d.getUTCHours()).padStart(2, '0');
+            var mm = String(d.getUTCMinutes()).padStart(2, '0');
+            return shortAxis ? (hh + ':' + mm) : (m[d.getUTCMonth()] + ' ' + d.getUTCDate() + ' ' + hh + ':' + mm + ' UTC');
+          }
+          if (period === 'MAX') {
+            return shortAxis ? (m[d.getUTCMonth()] + " '" + String(d.getUTCFullYear()).slice(-2)) : (m[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear());
+          }
+          return shortAxis ? (m[d.getUTCMonth()] + ' ' + d.getUTCDate()) : (m[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear());
+        }
+
+        function applyRealHistory(aid, period, values, timestamps) {
+          var a = histMap[aid];
+          if (!a || !Array.isArray(values) || values.length < 2) return;
+          var startP = values[0], endP = values[values.length - 1];
+          var chgPct = startP > 0 ? Math.round(((endP - startP) / startP) * 10000) / 100 : 0;
+          var hi = Math.max.apply(null, values), lo = Math.min.apply(null, values);
+          var lbls = timestamps.map(function(ts, idx){
+            return (idx === 0 || idx === Math.floor(timestamps.length / 2) || idx === timestamps.length - 1) ? formatHistLabel(ts, period, true) : '';
+          });
+          var pLbls = timestamps.map(function(ts){ return formatHistLabel(ts, period, false); });
+          a.periods[period] = { labels: lbls, pointLabels: pLbls, values: values, changePct: chgPct, high: hi, low: lo };
+          if (curAssetId === aid && curPeriod === period) redrawHistoryChart();
+        }
+
+        function fetchLiveHistoryIfAvailable(aid, period) {
+          if (!window.fetch) return;
+          var key = aid + ':' + period;
+          if (liveHistCache[key]) return;
+          liveHistCache[key] = true;
+          var card = sec.querySelector('.vsl-at-item[data-at-asset-id="' + aid + '"]');
+          if (!card) return;
+          var sym = card.getAttribute('data-at-symbol') || '';
+          var cat = card.getAttribute('data-at-cat') || 'crypto';
+          var cgId = card.getAttribute('data-at-cg') || '';
+          var mic = card.getAttribute('data-at-mic') || '';
+
+          // 1) Try same-origin /api/market/history when running inside Verselio preview/server
+          var qs = '?symbol=' + encodeURIComponent(sym) + '&category=' + encodeURIComponent(cat) + '&period=' + encodeURIComponent(period) + (cgId ? '&coingeckoId=' + encodeURIComponent(cgId) : '') + (mic ? '&mic=' + encodeURIComponent(mic) : '');
+          fetch('/api/market/history' + qs).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+            if (d && d.ok && Array.isArray(d.values) && d.values.length >= 2 && Array.isArray(d.timestamps)) {
+              applyRealHistory(aid, period, d.values, d.timestamps);
+              return;
+            }
+            // 2) Fallback on standalone static hosts: direct CoinGecko public market_chart for crypto/stablecoins
+            if (cgId) {
+              var daysMap = { '24H': '1', '7D': '7', '1M': '30', '3M': '90', 'YTD': '180', '1Y': '365', 'MAX': '365' };
+              var cgUrl = 'https://api.coingecko.com/api/v3/coins/' + encodeURIComponent(cgId) + '/market_chart?vs_currency=usd&days=' + (daysMap[period] || '30');
+              fetch(cgUrl).then(function(r2){ return r2.ok ? r2.json() : null; }).then(function(cg){
+                if (!cg || !Array.isArray(cg.prices) || cg.prices.length < 2) return;
+                var step = Math.max(1, Math.floor(cg.prices.length / 40));
+                var vals = [], tss = [];
+                for (var j = 0; j < cg.prices.length; j += step) {
+                  tss.push(cg.prices[j][0]); vals.push(cg.prices[j][1]);
+                }
+                var lastP = cg.prices[cg.prices.length - 1];
+                if (tss[tss.length - 1] !== lastP[0]) { tss.push(lastP[0]); vals.push(lastP[1]); }
+                applyRealHistory(aid, period, vals, tss);
+              }).catch(function(){});
+            }
+          }).catch(function(){});
+        }
+
+        // Hydrate interactive hover immediately on initial mount & pull live real history
         redrawHistoryChart();
+        fetchLiveHistoryIfAvailable(curAssetId, curPeriod);
 
         if (chartSelect) {
           chartSelect.addEventListener('change', function(){
             curAssetId = chartSelect.value;
             redrawHistoryChart();
+            fetchLiveHistoryIfAvailable(curAssetId, curPeriod);
           });
         }
         each(sec.querySelectorAll('[data-at-period]'), function(pBtn){
@@ -1094,6 +1165,7 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
             curPeriod = pBtn.getAttribute('data-at-period') || '1M';
             each(sec.querySelectorAll('[data-at-period]'), function(b){ b.classList.toggle('is-active', b === pBtn); });
             redrawHistoryChart();
+            fetchLiveHistoryIfAvailable(curAssetId, curPeriod);
           });
         });
         each(sec.querySelectorAll('.vsl-at-item'), function(card){
@@ -1103,6 +1175,7 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
               curAssetId = aid;
               if (chartSelect) chartSelect.value = aid;
               redrawHistoryChart();
+              fetchLiveHistoryIfAvailable(curAssetId, curPeriod);
             }
           });
         });
@@ -1975,8 +2048,14 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
     var speed = Math.max(0.2, Math.min(4, Number(gcfg.speed) || 1));
     var dir = gcfg.direction === 'right' ? 1 : -1;
     var mode = gcfg.mode || 'edge-dissolve';
+    var pStyle = gcfg.particleStyle || 'lights';
+    var tStyle = gcfg.transitionStyle || 'radial-wave';
+    var accentHex = gcfg.accentColor || '#38bdf8';
+    var secondaryHex = gcfg.secondaryColor || '#a855f7';
+    var glowStrength = Math.max(0, Math.min(100, Number(gcfg.glowIntensity != null ? gcfg.glowIntensity : 65))) / 100;
+    var waveFreq = Math.max(1, Math.min(12, Number(gcfg.waveFrequency) || 4));
 
-    var offset = 0, paused = false, hovered = false, visible = true, animId = 0, lastTs = 0;
+    var offset = 0, paused = false, hovered = false, visible = true, animId = 0, lastTs = 0, phaseTime = 0;
     var shatterIdx = -1, shatterProg = 0;
 
     // Preload images into offscreen sampled pixel grids for fast zero-allocation drawing
@@ -2008,7 +2087,9 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
                   ry: py / sh,
                   color: 'rgb(' + px[off] + ',' + px[off + 1] + ',' + px[off + 2] + ')',
                   jx: h1,
-                  jy: h2
+                  jy: h2,
+                  ang: Math.atan2(py / sh - 0.5, pxI / sw - 0.5),
+                  rad: Math.hypot(pxI / sw - 0.5, py / sh - 0.5)
                 });
               }
             }
@@ -2034,32 +2115,157 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
+    function computeLocalDiss(s, diss) {
+      if (tStyle === 'radial-wave') {
+        return Math.max(0, Math.min(1, diss * 1.45 - (0.72 - s.rad) * 0.55));
+      }
+      if (tStyle === 'directional-sweep') {
+        var edge = dir < 0 ? s.rx : (1 - s.rx);
+        return Math.max(0, Math.min(1, diss * 1.5 - edge * 0.6));
+      }
+      if (tStyle === 'curtain-vaporize') {
+        return Math.max(0, Math.min(1, diss * 1.5 - (1 - s.ry) * 0.6));
+      }
+      if (tStyle === 'glitch-slice') {
+        var band = Math.sin(s.ry * 28 + phaseTime * 2) * 0.25;
+        return Math.max(0, Math.min(1, diss + band * diss));
+      }
+      if (tStyle === 'spiral-reassemble') {
+        return Math.max(0, Math.min(1, diss * 1.35 - ((s.ang + Math.PI) / (Math.PI * 2)) * 0.4));
+      }
+      return diss;
+    }
+
     function drawCardParticles(rec, cx, cy, diss){
       var samples = rec.samples;
+      // Special wave-strip dispersion mode renders silky rippling image strips + luminous foam
+      if (pStyle === 'waves' && rec.ready && rec.img) {
+        var strips = Math.max(18, Math.round(cardH / Math.max(4, pSize)));
+        var shPx = cardH / strips;
+        var ihStep = rec.img.height / strips;
+        ctx.save();
+        for (var st = 0; st < strips; st++) {
+          var ry = st / strips;
+          var ld = Math.max(0, Math.min(1, diss * 1.3 - (tStyle === 'curtain-vaporize' ? (1 - ry) * 0.45 : 0)));
+          var waveDx = Math.sin(ry * waveFreq * Math.PI * 2 + phaseTime * 3.2 + rec.seed) * ld * spread * 0.72;
+          var waveDy = Math.cos(ry * waveFreq * Math.PI + phaseTime * 2.1) * ld * 14;
+          var sliceAlpha = Math.max(0, 1 - ld * 1.04);
+          ctx.globalAlpha = sliceAlpha;
+          ctx.drawImage(rec.img, 0, st * ihStep, rec.img.width, ihStep, cx + waveDx, cy + st * shPx + waveDy, cardW * (1 - ld * 0.12), shPx + 0.8);
+          if (ld > 0.25 && glowStrength > 0.1) {
+            ctx.fillStyle = st % 2 === 0 ? accentHex : secondaryHex;
+            ctx.globalAlpha = sliceAlpha * glowStrength * 0.55;
+            ctx.fillRect(cx + waveDx + (waveDx > 0 ? cardW * 0.88 : 0), cy + st * shPx + waveDy, Math.max(3, pSize * ld * 1.6), 2);
+          }
+        }
+        ctx.restore();
+        return;
+      }
+
       if (samples && samples.length) {
         var cellW = (cardW / Math.sqrt(samples.length * (cardW / cardH))) + 0.6;
-        var sz = Math.max(2.5, Math.min(pSize, cellW) * (1 - diss * 0.45));
+        ctx.save();
+        if (pStyle === 'lights' || pStyle === 'sparks' || pStyle === 'plasma-rings' || tStyle === 'light-bloom') {
+          ctx.globalCompositeOperation = 'lighter';
+        }
         for (var i = 0; i < samples.length; i++) {
           var s = samples[i];
-          var drift = diss * diss * spread;
-          var px = cx + s.rx * cardW + s.jx * drift;
-          var py = cy + s.ry * cardH + s.jy * drift;
-          ctx.globalAlpha = Math.max(0, 1 - diss * 1.08);
-          ctx.fillStyle = s.color;
-          ctx.fillRect(px, py, sz, sz);
+          var ld = computeLocalDiss(s, diss);
+          if (ld <= 0.005) {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = s.color;
+            ctx.fillRect(cx + s.rx * cardW, cy + s.ry * cardH, cellW, cellW);
+            continue;
+          }
+          var drift = ld * ld * spread;
+          var ox = s.jx * drift;
+          var oy = s.jy * drift;
+
+          if (tStyle === 'zoom-shatter') {
+            ox += Math.cos(s.ang) * drift * 1.35;
+            oy += Math.sin(s.ang) * drift * 1.35;
+          } else if (tStyle === 'directional-sweep') {
+            ox += dir * drift * 1.25;
+            oy += Math.sin(s.rx * waveFreq * 4 + phaseTime) * drift * 0.35;
+          } else if (tStyle === 'glitch-slice') {
+            ox = Math.sin(Math.floor(s.ry * 16) * 9.7 + phaseTime * 5) * drift * 1.4;
+            oy = s.jy * drift * 0.15;
+          } else if (tStyle === 'spiral-reassemble' || pStyle === 'vortex') {
+            var spin = s.ang + ld * 3.4 + phaseTime * 0.8;
+            var rOut = s.rad * cardW * 0.5 + drift * 0.9;
+            ox = (Math.cos(spin) * rOut) - (s.rx - 0.5) * cardW;
+            oy = (Math.sin(spin) * rOut) - (s.ry - 0.5) * cardH;
+          } else if (pStyle === 'waves') {
+            ox += Math.sin(s.ry * waveFreq * Math.PI * 2 + phaseTime * 3) * drift * 0.9;
+            oy += Math.cos(s.rx * waveFreq * Math.PI * 2 + phaseTime * 2) * drift * 0.35;
+          }
+
+          var px = cx + s.rx * cardW + ox;
+          var py = cy + s.ry * cardH + oy;
+          var alpha = Math.max(0, 1 - ld * 1.06);
+          var sz = Math.max(2.2, Math.min(pSize * 1.3, cellW) * (1 - ld * 0.35));
+          ctx.globalAlpha = alpha;
+
+          if (pStyle === 'lights' || tStyle === 'light-bloom') {
+            var rad = sz * (0.85 + ld * (0.7 + glowStrength * 1.15));
+            var orbCol = i % 5 === 0 ? accentHex : (i % 7 === 0 ? secondaryHex : s.color);
+            ctx.fillStyle = orbCol;
+            ctx.globalAlpha = alpha * Math.min(0.45, 0.16 + glowStrength * 0.24);
+            ctx.beginPath();
+            ctx.arc(px, py, rad * 1.65, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.globalAlpha = alpha * 0.92;
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(1.2, rad * 0.45), 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pStyle === 'sparks') {
+            ctx.strokeStyle = i % 3 === 0 ? accentHex : (i % 4 === 0 ? secondaryHex : s.color);
+            ctx.lineWidth = Math.max(1.2, sz * 0.38);
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px - ox * 0.22, py - oy * 0.22);
+            ctx.stroke();
+          } else if (pStyle === 'shards') {
+            ctx.fillStyle = s.color;
+            ctx.beginPath();
+            var rot = s.ang + ld * 4;
+            ctx.moveTo(px + Math.cos(rot) * sz * 1.2, py + Math.sin(rot) * sz * 1.2);
+            ctx.lineTo(px + Math.cos(rot + 2.1) * sz, py + Math.sin(rot + 2.1) * sz);
+            ctx.lineTo(px + Math.cos(rot + 4.2) * sz * 0.8, py + Math.sin(rot + 4.2) * sz * 0.8);
+            ctx.closePath();
+            ctx.fill();
+          } else if (pStyle === 'plasma-rings') {
+            ctx.strokeStyle = i % 2 === 0 ? accentHex : s.color;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(2, sz * (0.6 + ld * 1.6)), 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (pStyle === 'pixels') {
+            var qx = Math.round(px / pSize) * pSize;
+            var qy = Math.round(py / pSize) * pSize;
+            ctx.fillStyle = s.color;
+            ctx.fillRect(qx, qy, sz, sz);
+          } else {
+            // dust / vortex
+            ctx.fillStyle = s.color;
+            ctx.beginPath();
+            ctx.arc(px, py, sz * 0.55, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
-        ctx.globalAlpha = 1;
+        ctx.restore();
       } else {
         var cols = Math.max(8, Math.round(cardW / (pSize * 2)));
         var rows = Math.max(8, Math.round(cardH / (pSize * 2)));
         var cw = cardW / cols, ch = cardH / rows;
-        ctx.fillStyle = gcfg.accentColor || '#38bdf8';
-        for (var ry = 0; ry < rows; ry++) {
-          for (var rx = 0; rx < cols; rx++) {
-            var jx = Math.sin(rx * 9.1 + ry * 3.7 + rec.seed);
-            var jy = Math.cos(rx * 4.3 + ry * 7.9 + rec.seed);
+        ctx.fillStyle = accentHex;
+        for (var ryI = 0; ryI < rows; ryI++) {
+          for (var rxI = 0; rxI < cols; rxI++) {
+            var jx = Math.sin(rxI * 9.1 + ryI * 3.7 + rec.seed);
+            var jy = Math.cos(rxI * 4.3 + ryI * 7.9 + rec.seed);
             ctx.globalAlpha = Math.max(0, (1 - diss) * 0.72);
-            ctx.fillRect(cx + rx * cw + jx * diss * spread, cy + ry * ch + jy * diss * spread, cw * 0.78, ch * 0.78);
+            ctx.fillRect(cx + rxI * cw + jx * diss * spread, cy + ryI * ch + jy * diss * spread, cw * 0.78, ch * 0.78);
           }
         }
         ctx.globalAlpha = 1;
@@ -2087,7 +2293,7 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
             else if (center > w - edgePx) diss = Math.min(1, Math.max(0, (center - (w - edgePx)) / Math.max(1, edgePx)));
           }
 
-          if (diss > 0.08) {
+          if (diss > 0.06) {
             drawCardParticles(rec, x, cy, diss);
           } else {
             ctx.save();
@@ -2099,7 +2305,7 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
             } else {
               var g = ctx.createLinearGradient(x, cy, x + cardW, cy + cardH);
               g.addColorStop(0, '#1e293b');
-              g.addColorStop(1, gcfg.accentColor || '#38bdf8');
+              g.addColorStop(1, accentHex);
               ctx.fillStyle = g;
               ctx.fillRect(x, cy, cardW, cardH);
             }
@@ -2124,6 +2330,7 @@ export function buildModernBlocksRuntimeJs(manifest: ExportFeatureManifest): str
       if (!visible || document.hidden) { animId = 0; return; }
       if (now - lastTs >= 32) {
         lastTs = now;
+        phaseTime += 0.032 * speed;
         if (!paused && !(hovered && gcfg.pauseOnHover) && !reduce) {
           if (mode === 'click-shatter') {
             if (shatterIdx >= 0) {

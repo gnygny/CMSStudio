@@ -1064,6 +1064,10 @@ export interface AssetHistorySeries {
   low: number;
   startPrice: number;
   endPrice: number;
+  timestamps?: number[];
+  source?: string;
+  fetchedAt?: string;
+  isReal: boolean;
 }
 
 function hashSeed(input: string): number {
@@ -1133,9 +1137,11 @@ export function getAssetHistorySeries(
 
   const spec = periodSpec[validPeriod];
   const custom = asset.historicalSeries?.[validPeriod];
+  const meta = asset.historicalMeta?.[validPeriod];
+  const hasRealSeries = Array.isArray(custom) && custom.length >= 2;
 
   let values: number[];
-  if (Array.isArray(custom) && custom.length >= 2) {
+  if (hasRealSeries) {
     values = custom.map((n) => Math.max(1e-8, Number(n) || endPrice));
   } else {
     const seed = hashSeed(`${asset.symbol}:${asset.category}:${asset.coingeckoId || asset.mic || ''}:${validPeriod}`);
@@ -1156,7 +1162,7 @@ export function getAssetHistorySeries(
       const linear = startPrice + (endPrice - startPrice) * t;
       const wave1 = Math.sin(t * Math.PI * (2 + (seed % 3)) + (seed % 7)) * spec.volatility * 0.45;
       const wave2 = Math.cos(t * Math.PI * 5 + (seed % 11)) * spec.volatility * 0.22;
-      const envelope = Math.sin(t * Math.PI); // 0 at ends so start & end stay anchored
+      const envelope = Math.sin(t * Math.PI);
       const val = Math.max(1e-8, linear * (1 + (wave1 + wave2) * envelope));
       values.push(Number(val.toFixed(priceDecimals)));
     }
@@ -1167,45 +1173,76 @@ export function getAssetHistorySeries(
   const changePct = startPrice > 0 ? Math.round(((finalPrice - startPrice) / startPrice) * 10000) / 100 : 0;
   const high = Math.max(...values);
   const low = Math.min(...values);
-  const labels =
-    values.length === spec.labels.length
+
+  const realTimestamps =
+    meta && Array.isArray(meta.timestamps) && meta.timestamps.length === values.length
+      ? meta.timestamps
+      : undefined;
+
+  const formatRealTimestamp = (tsMs: number, shortAxis: boolean): string => {
+    const d = new Date(tsMs);
+    if (!Number.isFinite(d.getTime())) return '';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (validPeriod === '24H') {
+      const hh = String(d.getUTCHours()).padStart(2, '0');
+      const mm = String(d.getUTCMinutes()).padStart(2, '0');
+      return shortAxis ? `${hh}:${mm}` : `${months[d.getUTCMonth()]} ${d.getUTCDate()} ${hh}:${mm} UTC`;
+    }
+    if (validPeriod === 'MAX') {
+      return shortAxis ? `${months[d.getUTCMonth()]} '${String(d.getUTCFullYear()).slice(-2)}` : `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+    }
+    if (validPeriod === '1Y' || validPeriod === 'YTD') {
+      return shortAxis ? `${months[d.getUTCMonth()]} ${d.getUTCDate()}` : `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+    }
+    return shortAxis ? `${months[d.getUTCMonth()]} ${d.getUTCDate()}` : `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+  };
+
+  const labels = realTimestamps
+    ? realTimestamps.map((ts, idx) =>
+        idx === 0 || idx === Math.floor(realTimestamps.length / 2) || idx === realTimestamps.length - 1
+          ? formatRealTimestamp(ts, true)
+          : ''
+      )
+    : values.length === spec.labels.length
       ? spec.labels
       : values.map((_, idx) => (idx === 0 ? validPeriod : idx === values.length - 1 ? 'Now' : ''));
 
-  const pointLabels = values.map((_, idx) => {
-    const total = Math.max(1, values.length - 1);
-    const revSteps = total - idx;
-    if (idx === total) return 'Latest Spot';
-    if (validPeriod === '24H') {
-      const hr = Math.round((idx / total) * 24);
-      return `${String(hr).padStart(2, '0')}:00 UTC`;
-    }
-    if (validPeriod === '7D') {
-      const daysAgo = Math.max(0, Math.round((revSteps / total) * 7 * 10) / 10);
-      return daysAgo < 0.5 ? 'Today' : `${daysAgo.toFixed(daysAgo % 1 === 0 ? 0 : 1)}d ago`;
-    }
-    if (validPeriod === '1M') {
-      const daysAgo = Math.max(1, Math.round((revSteps / total) * 30));
-      return `${daysAgo}d ago`;
-    }
-    if (validPeriod === '3M') {
-      const daysAgo = Math.max(1, Math.round((revSteps / total) * 90));
-      return `${daysAgo}d ago`;
-    }
-    if (validPeriod === 'YTD') {
-      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      const mIdx = Math.min(11, Math.floor((idx / total) * 12));
-      const day = Math.max(1, Math.min(28, 1 + ((idx * 9) % 27)));
-      return `${months[mIdx]} ${day}`;
-    }
-    if (validPeriod === '1Y') {
-      const monthsAgo = Math.max(1, Math.round((revSteps / total) * 12));
-      return `${monthsAgo} mo ago`;
-    }
-    const year = Math.round(2020 + (idx / total) * 6);
-    const q = (idx % 4) + 1;
-    return `Q${q} ${year}`;
-  });
+  const pointLabels = realTimestamps
+    ? realTimestamps.map((ts) => formatRealTimestamp(ts, false))
+    : values.map((_, idx) => {
+        const total = Math.max(1, values.length - 1);
+        const revSteps = total - idx;
+        if (idx === total) return 'Latest Spot';
+        if (validPeriod === '24H') {
+          const hr = Math.round((idx / total) * 24);
+          return `${String(hr).padStart(2, '0')}:00 UTC`;
+        }
+        if (validPeriod === '7D') {
+          const daysAgo = Math.max(0, Math.round((revSteps / total) * 7 * 10) / 10);
+          return daysAgo < 0.5 ? 'Today' : `${daysAgo.toFixed(daysAgo % 1 === 0 ? 0 : 1)}d ago`;
+        }
+        if (validPeriod === '1M') {
+          const daysAgo = Math.max(1, Math.round((revSteps / total) * 30));
+          return `${daysAgo}d ago`;
+        }
+        if (validPeriod === '3M') {
+          const daysAgo = Math.max(1, Math.round((revSteps / total) * 90));
+          return `${daysAgo}d ago`;
+        }
+        if (validPeriod === 'YTD') {
+          const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+          const mIdx = Math.min(11, Math.floor((idx / total) * 12));
+          const day = Math.max(1, Math.min(28, 1 + ((idx * 9) % 27)));
+          return `${months[mIdx]} ${day}`;
+        }
+        if (validPeriod === '1Y') {
+          const monthsAgo = Math.max(1, Math.round((revSteps / total) * 12));
+          return `${monthsAgo} mo ago`;
+        }
+        const year = Math.round(2020 + (idx / total) * 6);
+        const q = (idx % 4) + 1;
+        return `Q${q} ${year}`;
+      });
 
   return {
     period: validPeriod,
@@ -1217,7 +1254,110 @@ export function getAssetHistorySeries(
     low,
     startPrice,
     endPrice: finalPrice,
+    timestamps: realTimestamps,
+    source: meta?.source,
+    fetchedAt: meta?.fetchedAt,
+    isReal: Boolean(hasRealSeries && (meta?.isReal ?? true)),
   };
+}
+
+const YAHOO_MIC_SUFFIX_MAP: Record<string, string> = {
+  XSWX: '.SW',
+  XPAR: '.PA',
+  XLON: '.L',
+  XETR: '.DE',
+  XFRA: '.DE',
+  XAMS: '.AS',
+  XMAD: '.MC',
+  XMIL: '.MI',
+  XTSE: '.TO',
+  XASX: '.AX',
+  XHKG: '.HK',
+  XTKS: '.T',
+};
+
+const BANK_TICKER_YAHOO_OVERRIDES: Record<string, string> = {
+  UBSG: 'UBSG.SW',
+  BNP: 'BNP.PA',
+  HSBA: 'HSBA.L',
+  BARC: 'BARC.L',
+  LLOY: 'LLOY.L',
+  NWG: 'NWG.L',
+  DBK: 'DBK.DE',
+  CBK: 'CBK.DE',
+  INGA: 'INGA.AS',
+  SAN: 'SAN',
+  BBVA: 'BBVA',
+  GLE: 'GLE.PA',
+  ACA: 'ACA.PA',
+  UCG: 'UCG.MI',
+  ISP: 'ISP.MI',
+  JPM: 'JPM',
+  BAC: 'BAC',
+  GS: 'GS',
+  MS: 'MS',
+  C: 'C',
+  WFC: 'WFC',
+  RY: 'RY',
+  TD: 'TD',
+  BNS: 'BNS',
+  MUFG: 'MUFG',
+  SMFG: 'SMFG',
+};
+
+export function resolveYahooFinanceSymbol(asset: Pick<AssetTickerItem, 'symbol' | 'mic' | 'category'>): string {
+  const sym = String(asset.symbol || '').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '');
+  if (!sym) return '';
+  if (asset.category === 'crypto') return `${sym}-USD`;
+  if (asset.category === 'bank-stablecoin') {
+    if (sym === 'EURC' || sym === 'EURCV' || sym === 'EUROC') return 'EURUSD=X';
+    return `${sym}-USD`;
+  }
+  if (sym.includes('.')) return sym;
+  if (BANK_TICKER_YAHOO_OVERRIDES[sym]) return BANK_TICKER_YAHOO_OVERRIDES[sym];
+  const mic = String(asset.mic || '').toUpperCase();
+  const suffix = YAHOO_MIC_SUFFIX_MAP[mic] || '';
+  return `${sym}${suffix}`;
+}
+
+export interface RealAssetHistoryResponse {
+  ok: boolean;
+  symbol: string;
+  period: AssetHistoryPeriod;
+  values: number[];
+  timestamps: number[];
+  latestPrice?: number;
+  change24hPct?: number;
+  source: string;
+  fetchedAt: string;
+}
+
+export async function fetchRealAssetHistoryClient(
+  asset: Pick<AssetTickerItem, 'symbol' | 'category' | 'coingeckoId' | 'mic'>,
+  period: AssetHistoryPeriod
+): Promise<RealAssetHistoryResponse | null> {
+  try {
+    const cgId =
+      asset.category === 'bank-equity'
+        ? ''
+        : asset.coingeckoId || resolveCatalogCoinGeckoId(asset.symbol) || '';
+    const params = new URLSearchParams({
+      symbol: asset.symbol,
+      category: asset.category,
+      period,
+    });
+    if (cgId) params.set('coingeckoId', cgId);
+    if (asset.mic) params.set('mic', asset.mic);
+    const res = await fetch(`/api/market/history?${params.toString()}`, {
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as RealAssetHistoryResponse;
+    if (!data?.ok || !Array.isArray(data.values) || data.values.length < 2) return null;
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 /**

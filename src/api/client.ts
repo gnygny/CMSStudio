@@ -1,4 +1,21 @@
-import type { CmsStateBundle, PageEntry, PostEntry, StoreOrder, UserAccount, UserGroup } from '../types/cms';
+import type { CmsStateBundle, MediaItem, PageEntry, PostEntry, StoreOrder, UserAccount, UserGroup } from '../types/cms';
+import type { MediaConversionOptions, MediaConversionTarget } from '../utils/mediaConversion';
+import { trackSaveRender } from '../utils/saveProgress';
+
+export interface MediaImportJobProgress {
+  jobId: string;
+  status: 'queued' | 'converting' | 'saving' | 'done' | 'error';
+  percent: number;
+  stage: string;
+  filename: string;
+  outputFilename: string;
+  targetFormat: MediaConversionTarget;
+  originalBytes: number;
+  convertedBytes?: number;
+  error?: string;
+  item?: MediaItem;
+  state?: CmsStateBundle;
+}
 
 export interface CmsWorkspaceSummary {
   id: string;
@@ -495,17 +512,34 @@ export class VerselioClient {
   public createPost(
     post: Partial<PostEntry> & { revisionNote?: string }
   ): Promise<{ post: PostEntry; state: CmsStateBundle }> {
-    return this.request('/api/posts', { method: 'POST', body: JSON.stringify(post) });
+    return trackSaveRender(
+      'Saving & Rendering Post',
+      () => this.request('/api/posts', { method: 'POST', body: JSON.stringify(post) }),
+      {
+        startDetail: 'Encrypting new post into vault...',
+        midDetail: 'Rendering static post & homepage...',
+        doneDetail: 'Post saved and rendered',
+      }
+    );
   }
 
   public updatePost(
     id: string,
     patch: Partial<PostEntry> & { revisionNote?: string }
   ): Promise<{ post: PostEntry; state: CmsStateBundle }> {
-    return this.request(`/api/posts/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(patch),
-    });
+    return trackSaveRender(
+      'Saving & Rendering Post',
+      () =>
+        this.request(`/api/posts/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(patch),
+        }),
+      {
+        startDetail: 'Encrypting post revision into vault...',
+        midDetail: 'Rebuilding static HTML, search index & feeds...',
+        doneDetail: 'Post saved and site rendered',
+      }
+    );
   }
 
   public deletePost(id: string): Promise<{ state: CmsStateBundle }> {
@@ -516,10 +550,19 @@ export class VerselioClient {
     id: string,
     revisions: PostEntry['revisions']
   ): Promise<{ state: CmsStateBundle }> {
-    return this.request(`/api/posts/${encodeURIComponent(id)}/revisions`, {
-      method: 'PUT',
-      body: JSON.stringify({ revisions }),
-    });
+    return trackSaveRender(
+      'Updating Post Revisions',
+      () =>
+        this.request(`/api/posts/${encodeURIComponent(id)}/revisions`, {
+          method: 'PUT',
+          body: JSON.stringify({ revisions }),
+        }),
+      {
+        startDetail: 'Persisting revision list...',
+        midDetail: 'Syncing encrypted vault...',
+        doneDetail: 'Revisions updated',
+      }
+    );
   }
 
   public reorderPosts(
@@ -534,27 +577,53 @@ export class VerselioClient {
   public createPage(
     page: Partial<PageEntry> & { revisionNote?: string }
   ): Promise<{ page: PageEntry; state: CmsStateBundle }> {
-    return this.request('/api/pages', { method: 'POST', body: JSON.stringify(page) });
+    return trackSaveRender(
+      'Saving & Rendering Page',
+      () => this.request('/api/pages', { method: 'POST', body: JSON.stringify(page) }),
+      {
+        startDetail: 'Encrypting new page into vault...',
+        midDetail: 'Rendering static page & navigation...',
+        doneDetail: 'Page saved and rendered',
+      }
+    );
   }
 
   public updatePage(
     id: string,
     patch: Partial<PageEntry> & { revisionNote?: string }
   ): Promise<{ page: PageEntry; state: CmsStateBundle }> {
-    return this.request(`/api/pages/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(patch),
-    });
+    return trackSaveRender(
+      'Saving & Rendering Page',
+      () =>
+        this.request(`/api/pages/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(patch),
+        }),
+      {
+        startDetail: 'Encrypting page revision into vault...',
+        midDetail: 'Rebuilding static HTML & site menus...',
+        doneDetail: 'Page saved and site rendered',
+      }
+    );
   }
 
   public updatePageRevisions(
     id: string,
     revisions: PageEntry['revisions']
   ): Promise<{ state: CmsStateBundle }> {
-    return this.request(`/api/pages/${encodeURIComponent(id)}/revisions`, {
-      method: 'PUT',
-      body: JSON.stringify({ revisions }),
-    });
+    return trackSaveRender(
+      'Updating Page Revisions',
+      () =>
+        this.request(`/api/pages/${encodeURIComponent(id)}/revisions`, {
+          method: 'PUT',
+          body: JSON.stringify({ revisions }),
+        }),
+      {
+        startDetail: 'Persisting revision list...',
+        midDetail: 'Syncing encrypted vault...',
+        doneDetail: 'Revisions updated',
+      }
+    );
   }
 
   public reorderPages(
@@ -575,10 +644,19 @@ export class VerselioClient {
       blocks: PageEntry['blocks'];
     }>;
   }): Promise<{ ok: boolean; state: CmsStateBundle; buildInfo?: unknown }> {
-    return this.request('/api/structure/save', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    return trackSaveRender(
+      'Saving Structure & Rendering CMS',
+      () =>
+        this.request('/api/structure/save', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }),
+      {
+        startDetail: 'Saving sitemap, menus & pages...',
+        midDetail: 'Rendering static HTML & navigation...',
+        doneDetail: 'Site structure saved and rendered',
+      }
+    );
   }
 
   public deletePage(id: string): Promise<{ state: CmsStateBundle }> {
@@ -597,6 +675,67 @@ export class VerselioClient {
     caption: string;
   }): Promise<{ state: CmsStateBundle }> {
     return this.request('/api/media/upload', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  public startMediaImportConvert(payload: {
+    filename: string;
+    base64Data: string;
+    title: string;
+    kind: string;
+    mimeType: string;
+    category: string;
+    tags: string[];
+    alt: string;
+    caption: string;
+    conversionOptions?: Partial<MediaConversionOptions>;
+  }): Promise<{ job: MediaImportJobProgress }> {
+    return this.request('/api/media/import-convert', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public getMediaImportJob(jobId: string): Promise<{ job: MediaImportJobProgress }> {
+    return this.request(`/api/media/import-jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  public async importMediaWithProgress(
+    payload: {
+      filename: string;
+      base64Data: string;
+      title: string;
+      kind: string;
+      mimeType: string;
+      category: string;
+      tags: string[];
+      alt: string;
+      caption: string;
+      conversionOptions?: Partial<MediaConversionOptions>;
+    },
+    onProgress?: (job: MediaImportJobProgress) => void
+  ): Promise<{ item: MediaItem; state: CmsStateBundle; job: MediaImportJobProgress }> {
+    const started = await this.startMediaImportConvert(payload);
+    let current = started.job;
+    onProgress?.(current);
+
+    while (current.status !== 'done' && current.status !== 'error') {
+      await new Promise((r) => setTimeout(r, 160));
+      const polled = await this.getMediaImportJob(current.jobId);
+      current = polled.job;
+      onProgress?.(current);
+    }
+
+    if (current.status === 'error') {
+      throw new ApiError(current.error || 'Media conversion failed', 500);
+    }
+    if (!current.item || !current.state) {
+      throw new ApiError('Conversion completed without returning media item', 500);
+    }
+    return {
+      item: current.item,
+      state: current.state,
+      job: current,
+    };
   }
 
   public bulkEditMedia(payload: {
@@ -620,10 +759,26 @@ export class VerselioClient {
   }
 
   public saveCollection(collection: string, data: unknown): Promise<{ state: CmsStateBundle }> {
-    return this.request(`/api/collections/${encodeURIComponent(collection)}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
+    const labelMap: Record<string, string> = {
+      siteSettings: 'Saving Site Settings & Rendering CMS',
+      menus: 'Saving Menus & Rendering CMS',
+      themes: 'Saving Theme & Rendering CMS',
+      animations: 'Saving Animation & Rendering CMS',
+      globals: 'Saving Globals & Rendering CMS',
+    };
+    return trackSaveRender(
+      labelMap[collection] || `Saving ${collection}`,
+      () =>
+        this.request(`/api/collections/${encodeURIComponent(collection)}`, {
+          method: 'PUT',
+          body: JSON.stringify(data),
+        }),
+      {
+        startDetail: `Encrypting ${collection} into vault...`,
+        midDetail: 'Rendering static CMS bundle...',
+        doneDetail: `${collection} saved and rendered`,
+      }
+    );
   }
 
   public submitStoreCheckout(payload: {
@@ -697,7 +852,15 @@ export class VerselioClient {
       jsBytes: number;
     };
   }> {
-    return this.request('/api/export/build-static', { method: 'POST' });
+    return trackSaveRender(
+      'Rendering Static CMS',
+      () => this.request('/api/export/build-static', { method: 'POST' }),
+      {
+        startDetail: 'Analyzing blocks, tree-shaking CSS & JS...',
+        midDetail: 'Rendering static pages, posts, menus & assets...',
+        doneDetail: 'Static CMS render complete',
+      }
+    );
   }
 
   public async downloadProtectedFile(url: string, fallbackFilename: string): Promise<void> {

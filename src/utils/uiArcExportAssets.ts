@@ -10,6 +10,10 @@ import {
   buildImgAutoParallaxStaticCss,
   buildImgAutoParallaxStaticJs,
 } from './imgAutoParallax';
+import { buildMainMenuStaticCss, buildMainMenuStaticJs } from './mainMenuBlock';
+import { buildAnimatedGradientStaticCss } from './animatedGradients';
+import { buildVideoStoriesStaticCss, buildVideoStoriesStaticJs } from './videoStories';
+import { buildCarousel3dStaticCss, buildCarousel3dStaticJs } from './carousel3d';
 
 export interface UiArcExportFeatureFlags {
   splitButton: boolean;
@@ -30,6 +34,10 @@ export interface UiArcExportFeatureFlags {
   imgAutoParallax?: boolean;
   fullWidthMedia?: boolean;
   megaMenuMorph: boolean;
+  mainMenu?: boolean;
+  animatedGradient?: boolean;
+  videoStories?: boolean;
+  carousel3d?: boolean;
   themeSwitchAnimation: ThemeSwitchAnimation;
   themeSwitchDurationMs: number;
 }
@@ -485,6 +493,22 @@ figure.vsl-full-width-media img,
 figure.vsl-full-width-media video { width: 100%; max-width: 100%; border-radius: 0; display: block; }
 figure.vsl-full-width-media figcaption { max-width: var(--max-w, 1120px); margin: 0.75rem auto 0; padding: 0 1.25rem; text-align: center; }
 `);
+  }
+
+  if (flags.mainMenu) {
+    parts.push(buildMainMenuStaticCss());
+  }
+
+  if (flags.animatedGradient) {
+    parts.push(buildAnimatedGradientStaticCss());
+  }
+
+  if (flags.videoStories) {
+    parts.push(buildVideoStoriesStaticCss());
+  }
+
+  if (flags.carousel3d) {
+    parts.push(buildCarousel3dStaticCss());
   }
 
   return parts.join('\n');
@@ -1325,6 +1349,18 @@ export function buildUiArcStaticJs(flags: UiArcExportFeatureFlags): string {
 
   if (flags.imgAutoParallax) {
     chunks.push(buildImgAutoParallaxStaticJs());
+  }
+
+  if (flags.mainMenu) {
+    chunks.push(buildMainMenuStaticJs());
+  }
+
+  if (flags.videoStories) {
+    chunks.push(buildVideoStoriesStaticJs());
+  }
+
+  if (flags.carousel3d) {
+    chunks.push(buildCarousel3dStaticJs());
   }
 
   return chunks.join('\n');

@@ -182,6 +182,9 @@ export const ALL_EPUB_BLOCK_TYPES: ContentBlockType[] = [
   'fullscreen_media',
   'threejs_scene',
   'audio_reader',
+  'main_menu',
+  'video_stories',
+  'carousel_3d',
 ];
 
 export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
@@ -236,6 +239,9 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   fullscreen_media: 'Fullscreen Media Backgrounds',
   threejs_scene: 'Three.js 3D Scenes',
   audio_reader: 'Audio Readers',
+  main_menu: 'Main Navigation Menus',
+  video_stories: 'Swipeable Video Stories',
+  carousel_3d: '3D Perspective Carousels',
 };
 
 export function createDefaultEpubOptions(

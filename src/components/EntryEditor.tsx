@@ -103,6 +103,13 @@ import { ThreeJsSceneBlockEditor } from './ThreeJsSceneBlockEditor';
 import { createDefaultThreeJsSceneConfig } from '../utils/threeJsScene';
 import { AudioReaderBlockEditor } from './AudioReaderBlockEditor';
 import { createDefaultAudioReaderConfig } from '../utils/audioReader';
+import { MainMenuBlockEditor } from './MainMenuBlockEditor';
+import { createDefaultMainMenuBlock } from '../utils/mainMenuBlock';
+import { VideoStoriesBlockEditor } from './VideoStoriesBlockEditor';
+import { createDefaultVideoStoriesConfig } from '../utils/videoStories';
+import { Carousel3dBlockEditor } from './Carousel3dBlockEditor';
+import { createDefaultCarousel3dConfig } from '../utils/carousel3d';
+import { buildRevisionBulletSummary } from '../utils/revisionDiff';
 import { ImgAutoParallaxControls, ImgAutoParallaxPreview } from './ImgAutoParallaxPreview';
 import { normalizeImgAutoParallaxConfig } from '../utils/imgAutoParallax';
 import {
@@ -250,6 +257,7 @@ const BLOCK_OPTIONS: Array<{
   { type: 'array_list', label: 'Key-Value List', group: 'Core' },
   { type: 'infinite_scroll', label: 'Infinite Scroll Posts', group: 'Core' },
   { type: 'hr_separator', label: 'HR Separator', group: 'Layout & UI' },
+  { type: 'main_menu', label: 'Main Menu (Radix + Reka)', group: 'Layout & UI' },
   { type: 'background', label: 'Background Studio', group: 'Layout & UI' },
   { type: 'lamp_effect', label: 'Lamp Effect', group: 'Layout & UI' },
   { type: 'pin_3d', label: '3D Pin Card', group: 'Layout & UI' },
@@ -270,6 +278,8 @@ const BLOCK_OPTIONS: Array<{
   { type: 'qr_code', label: 'QR Code Studio', group: 'Layout & UI' },
   { type: 'image', label: 'Image', group: 'Media & Embeds' },
   { type: 'video_hero', label: 'Video Hero', group: 'Media & Embeds' },
+  { type: 'video_stories', label: 'Video Stories (Swipe)', group: 'Media & Embeds' },
+  { type: 'carousel_3d', label: '3D Carousel', group: 'Media & Embeds' },
   { type: 'fullscreen_media', label: 'Fullscreen Media Background', group: 'Media & Embeds' },
   { type: 'threejs_scene', label: 'Three.js 3D Scene', group: 'Media & Embeds' },
   { type: 'image_compare', label: 'Image Compare', group: 'Media & Embeds' },
@@ -639,7 +649,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                                                       m.url
                                                                                                     )
                                                                                                 );
-                                                                                                return {
+                                                                                                 return {
                                                                                                   audioReader: createDefaultAudioReaderConfig(
                                                                                                     firstAudio?.url || '/api/media/demo-audio',
                                                                                                     firstAudio
@@ -648,7 +658,42 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                                                   ),
                                                                                                 };
                                                                                               })()
-                                                                                            : type === 'media'
+                                                                                            : type === 'main_menu'
+                                                                                              ? {
+                                                                                                  mainMenu: createDefaultMainMenuBlock(),
+                                                                                                }
+                                                                                              : type === 'video_stories'
+                                                                                                ? (() => {
+                                                                                                    const vids = state.media.filter(
+                                                                                                      (m) =>
+                                                                                                        m.kind === 'video' ||
+                                                                                                        /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(
+                                                                                                          m.url
+                                                                                                        )
+                                                                                                    );
+                                                                                                    return {
+                                                                                                      videoStories: createDefaultVideoStoriesConfig(
+                                                                                                        vids
+                                                                                                          .slice(0, 3)
+                                                                                                          .map((v) => ({
+                                                                                                            url: v.url,
+                                                                                                            title: v.title || v.filename,
+                                                                                                          }))
+                                                                                                      ),
+                                                                                                    };
+                                                                                                  })()
+                                                                                                : type === 'carousel_3d'
+                                                                                                  ? {
+                                                                                                      carousel3d: createDefaultCarousel3dConfig(
+                                                                                                        visualMedia
+                                                                                                          .slice(0, 5)
+                                                                                                          .map((img) => ({
+                                                                                                            url: img.url,
+                                                                                                            title: img.title || img.filename,
+                                                                                                          }))
+                                                                                                      ),
+                                                                                                    }
+                                                                                                  : type === 'media'
                                                         ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
                                                         : type === 'quote'
                                                           ? { text: '', author: '' }
@@ -1023,7 +1068,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 capitalize truncate">
-                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
+                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'video_stories' ? 'Video Stories (Swipe)' : child.type === 'carousel_3d' ? '3D Carousel' : child.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
                 </span>
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
@@ -2276,6 +2321,32 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             onChange={(audioReader) => patchBlock({ audioReader })}
           />
         );
+      case 'main_menu':
+        return (
+          <MainMenuBlockEditor
+            value={block.data.mainMenu}
+            menus={state.menus}
+            onChange={(mainMenu) => patchBlock({ mainMenu })}
+          />
+        );
+      case 'video_stories':
+        return (
+          <VideoStoriesBlockEditor
+            value={block.data.videoStories}
+            media={state.media}
+            onChange={(videoStories) => patchBlock({ videoStories })}
+          />
+        );
+      case 'carousel_3d':
+        return (
+          <Carousel3dBlockEditor
+            value={block.data.carousel3d}
+            media={state.media}
+            pages={state.pages}
+            posts={state.posts}
+            onChange={(carousel3d) => patchBlock({ carousel3d })}
+          />
+        );
       case 'custom_file':
       default:
         return (
@@ -2609,7 +2680,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           {idx + 1}
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 capitalize truncate">
-                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
+                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'video_stories' ? 'Video Stories (Swipe)' : block.type === 'carousel_3d' ? '3D Carousel' : block.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">
@@ -3613,9 +3684,9 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
               </div>
             )}
 
-            {/* REVISION HISTORY TAB (Alinea-inspired) */}
+            {/* REVISION HISTORY TAB (Structured Bullet List) */}
             {sideTab === 'revisions' && (
-              <div className="space-y-3">
+              <div className="space-y-3" data-testid="revisions-bullet-panel">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                     <History className="w-3.5 h-3.5" />
@@ -3635,16 +3706,21 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                 {draft.revisions.length === 0 ? (
                   <p className="text-xs text-slate-500">Save this entry to start tracking revision history.</p>
                 ) : (
-                  <div className="space-y-2 max-h-96 overflow-y-auto">
-                    {draft.revisions.map((rev) => {
+                  <ul
+                    className="list-disc pl-5 space-y-2.5 max-h-96 overflow-y-auto pr-1 marker:text-blue-500"
+                    aria-label="Revision history bullet list"
+                  >
+                    {draft.revisions.map((rev, revIdx) => {
                       const checked = selectedRevIds.includes(rev.id);
+                      const prevRev = draft.revisions[revIdx + 1];
+                      const bullets = buildRevisionBulletSummary(rev, prevRev);
                       return (
-                        <div
+                        <li
                           key={rev.id}
-                          className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1.5"
+                          className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 text-xs space-y-1.5"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <label className="flex items-center gap-2 font-mono font-medium cursor-pointer">
+                            <label className="flex items-center gap-2 font-mono font-semibold text-slate-900 dark:text-white cursor-pointer">
                               <input
                                 type="checkbox"
                                 checked={checked}
@@ -3656,8 +3732,8 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                               />
                               <span>Rev #{rev.revNumber}</span>
                             </label>
-                            <span className="text-[11px] text-slate-400">
-                              {new Date(rev.createdAt).toLocaleDateString()}
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              {new Date(rev.createdAt).toLocaleString()}
                             </span>
                           </div>
 
@@ -3678,7 +3754,17 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                               </button>
                             </div>
                           ) : (
-                            <p className="text-slate-600 dark:text-slate-300">{rev.note}</p>
+                            <p className="font-medium text-slate-700 dark:text-slate-200">
+                              {rev.note || 'Revision snapshot'}
+                            </p>
+                          )}
+
+                          {bullets.length > 0 && (
+                            <ul className="list-[circle] pl-4 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                              {bullets.map((line, bIdx) => (
+                                <li key={`${rev.id}-b-${bIdx}`}>{line}</li>
+                              ))}
+                            </ul>
                           )}
 
                           <div className="flex items-center gap-3 pt-1">
@@ -3708,10 +3794,10 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                               Delete
                             </button>
                           </div>
-                        </div>
+                        </li>
                       );
                     })}
-                  </div>
+                  </ul>
                 )}
               </div>
             )}

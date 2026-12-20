@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -33,6 +33,7 @@ import {
   computeAthDrawdownPct,
   computeMarketRegime,
   computeOverallMarketSentiment,
+  fetchRealAssetHistoryClient,
   formatAssetPriceUsd,
   formatCirculatingSupply,
   formatCompactUsd,
@@ -69,6 +70,11 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
     cfg.selectedChartAssetId || cfg.assets[0]?.id || ''
   );
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [syncingHistory, setSyncingHistory] = useState(false);
+  const [historyStatus, setHistoryStatus] = useState<string | null>(null);
+  const fetchedKeysRef = useRef<Set<string>>(new Set());
+  const cfgRef = useRef(cfg);
+  cfgRef.current = cfg;
 
   const patch = (next: Partial<AssetTickerConfig>) => {
     onChange(normalizeAssetTickerConfig({ ...cfg, ...next }));
@@ -254,6 +260,62 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
     visibleAssets[0] ||
     cfg.assets[0];
   const chartSeries = chartAsset ? getAssetHistorySeries(chartAsset, previewPeriod) : null;
+
+  const syncRealHistoryForAsset = useCallback(
+    async (asset: AssetTickerItem, period: AssetHistoryPeriod, force = false) => {
+      const cacheKey = `${asset.id}:${asset.symbol}:${period}`;
+      if (!force && fetchedKeysRef.current.has(cacheKey)) return;
+      fetchedKeysRef.current.add(cacheKey);
+      setSyncingHistory(true);
+      setHistoryStatus(`Fetching live ${asset.symbol} (${period}) market history...`);
+      try {
+        const real = await fetchRealAssetHistoryClient(asset, period);
+        if (real && real.values.length >= 2) {
+          const latestVal = real.values[real.values.length - 1];
+          const firstVal = real.values[0];
+          const periodDelta = firstVal > 0 ? Number((((latestVal - firstVal) / firstVal) * 100).toFixed(2)) : asset.change24hPct;
+          const currentCfg = cfgRef.current;
+          const updatedAssets = currentCfg.assets.map((item) => {
+            if (item.id !== asset.id) return item;
+            return {
+              ...item,
+              priceUsd: latestVal > 0 ? latestVal : item.priceUsd,
+              change24hPct: period === '24H' ? periodDelta : item.change24hPct,
+              historicalSeries: {
+                ...(item.historicalSeries || {}),
+                [period]: real.values,
+              },
+              historicalMeta: {
+                ...(item.historicalMeta || {}),
+                [period]: {
+                  timestamps: real.timestamps,
+                  source: real.source,
+                  fetchedAt: real.fetchedAt,
+                  isReal: true,
+                },
+              },
+            };
+          });
+          onChange(normalizeAssetTickerConfig({ ...currentCfg, assets: updatedAssets }));
+          setHistoryStatus(`Real market data loaded via ${real.source} (${real.values.length} pts)`);
+        } else {
+          setHistoryStatus(`Live feed unavailable for ${asset.symbol} (${period}); using stored snapshot.`);
+        }
+      } finally {
+        setSyncingHistory(false);
+      }
+    },
+    [onChange]
+  );
+
+  useEffect(() => {
+    if (cfg.showHistoricalChart === false || !chartAsset) return;
+    const meta = chartAsset.historicalMeta?.[previewPeriod];
+    if (meta?.isReal && Array.isArray(chartAsset.historicalSeries?.[previewPeriod]) && chartAsset.historicalSeries![previewPeriod]!.length >= 2) {
+      return;
+    }
+    void syncRealHistoryForAsset(chartAsset, previewPeriod, false);
+  }, [cfg.showHistoricalChart, chartAsset?.id, chartAsset?.symbol, previewPeriod, syncRealHistoryForAsset]);
 
   return (
     <div className="space-y-4">
@@ -875,6 +937,29 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                 <span className="text-[10px] font-mono opacity-65">
                   H: {formatAssetPriceUsd(chartSeries.high)} · L: {formatAssetPriceUsd(chartSeries.low)}
                 </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                    chartSeries.isReal
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {syncingHistory
+                    ? 'Syncing real data...'
+                    : chartSeries.isReal
+                      ? `Live: ${chartSeries.source || 'Market Feed'}`
+                      : 'Snapshot'}
+                </span>
+                <button
+                  type="button"
+                  disabled={syncingHistory}
+                  onClick={() => void syncRealHistoryForAsset(chartAsset, previewPeriod, true)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-current/20 text-[10px] font-medium hover:border-[var(--accent)] disabled:opacity-50 cursor-pointer"
+                  title="Fetch latest real actual historical prices from live market feed"
+                >
+                  <RefreshCw className={`w-2.5 h-2.5 ${syncingHistory ? 'animate-spin' : ''}`} />
+                  <span>Sync Real Data</span>
+                </button>
               </div>
               <div className="inline-flex flex-wrap rounded-md border border-current/15 overflow-hidden text-[10px] font-mono">
                 {ASSET_HISTORY_PERIODS.map((p) => (
@@ -892,6 +977,9 @@ export const AssetTickerBlockEditor: React.FC<AssetTickerBlockEditorProps> = ({ 
                 ))}
               </div>
             </div>
+            {historyStatus && (
+              <div className="mb-1.5 text-[10px] font-mono opacity-70">{historyStatus}</div>
+            )}
             {(() => {
               const pts = chartSeries.values;
               const W = 640;

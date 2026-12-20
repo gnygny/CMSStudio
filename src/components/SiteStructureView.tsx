@@ -18,13 +18,21 @@ import {
   GripVertical,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { AuthorItem, CmsStateBundle, MegaMenuMorphConfig, MenuItemNode } from '../types/cms';
+import type {
+  AuthorItem,
+  CmsStateBundle,
+  MainMenuBlockConfig,
+  MegaMenuMorphConfig,
+  MenuItemNode,
+} from '../types/cms';
 import { slugify } from '../utils/blueprints';
 import { IconPicker, InlineIconSvg } from './IconPicker';
 import { AnimatedLottieIcon } from './AnimatedLottieIcon';
 import { reorderArrayByIndex, reorderSubItemByIndex } from '../utils/dragReorder';
 import { InteractionSoundsPanel } from './InteractionSoundsPanel';
 import { CustomPointerStudio } from './CustomPointerStudio';
+import { MainMenuBlockEditor } from './MainMenuBlockEditor';
+import { normalizeMainMenuBlock } from '../utils/mainMenuBlock';
 
 interface SiteStructureViewProps {
   state: CmsStateBundle;
@@ -41,7 +49,19 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
   const [homepagePostDisplayDraft, setHomepagePostDisplayDraft] = useState<'grid' | 'card-stack-roller'>(
     state.siteSettings.homepagePostDisplay === 'card-stack-roller' ? 'card-stack-roller' : 'grid'
   );
+  const [topMenuStyleDraft, setTopMenuStyleDraft] = useState<'classic' | 'radix-reka'>(
+    state.siteSettings.topMenuStyle === 'radix-reka' ? 'radix-reka' : 'classic'
+  );
+  const [topMenuConfigDraft, setTopMenuConfigDraft] = useState<MainMenuBlockConfig>(() =>
+    normalizeMainMenuBlock(
+      state.siteSettings.topMenuConfig || {
+        syncFromCmsMenu: true,
+        brandLabel: state.siteSettings.siteName || 'Verselio Studio',
+      }
+    )
+  );
   const [savingSiteBar, setSavingSiteBar] = useState(false);
+  const [savingTopMenu, setSavingTopMenu] = useState(false);
 
   useEffect(() => {
     setBlogTitleDraft(state.siteSettings.siteName || 'Verselio Studio');
@@ -50,11 +70,19 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
     setHomepagePostDisplayDraft(
       state.siteSettings.homepagePostDisplay === 'card-stack-roller' ? 'card-stack-roller' : 'grid'
     );
+    setTopMenuStyleDraft(
+      state.siteSettings.topMenuStyle === 'radix-reka' ? 'radix-reka' : 'classic'
+    );
+    if (state.siteSettings.topMenuConfig) {
+      setTopMenuConfigDraft(normalizeMainMenuBlock(state.siteSettings.topMenuConfig));
+    }
   }, [
     state.siteSettings.siteName,
     state.siteSettings.searchEnabled,
     state.siteSettings.storeHidden,
     state.siteSettings.homepagePostDisplay,
+    state.siteSettings.topMenuStyle,
+    state.siteSettings.topMenuConfig,
   ]);
 
   // Menu form
@@ -107,6 +135,31 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
       notify('Blog title, homepage display & header features saved and preview rebuilt.');
     } finally {
       setSavingSiteBar(false);
+    }
+  };
+
+  const saveTopMenuDesign = async (
+    nextStyle: 'classic' | 'radix-reka' = topMenuStyleDraft,
+    nextConfig: MainMenuBlockConfig = topMenuConfigDraft
+  ) => {
+    setSavingTopMenu(true);
+    try {
+      const normalizedCfg = normalizeMainMenuBlock(nextConfig);
+      const res = await api.saveCollection('siteSettings', {
+        ...state.siteSettings,
+        topMenuStyle: nextStyle,
+        topMenuConfig: normalizedCfg,
+      });
+      onStateChange(res.state);
+      setTopMenuStyleDraft(nextStyle);
+      setTopMenuConfigDraft(normalizedCfg);
+      notify(
+        nextStyle === 'radix-reka'
+          ? 'Customizable Radix Navigation + Reka Mobile Top Menu applied to all exported Pages & Posts.'
+          : 'Switched exported Pages & Posts back to Classic Header navigation.'
+      );
+    } finally {
+      setSavingTopMenu(false);
     }
   };
 
@@ -485,6 +538,70 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
               </label>
             </div>
           </form>
+
+          {/* Customizable CMS Top Menu Bar (Pages & Posts — Radix Navigation/Dropdown + Reka Mobile Nav) */}
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
+            data-testid="cms-top-menu-customizer"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-indigo-600" />
+                  <span>CMS Top Menu (Pages &amp; Posts) — Radix Navigation / Dropdown &amp; Reka Mobile Nav</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Customize the top navigation bar rendered across every exported Page and Post with Radix viewport/dropdown panels and a touch-friendly Reka mobile drawer (zero Mac shortcuts).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => void saveTopMenuDesign('classic', topMenuConfigDraft)}
+                    className={`px-3 py-1 rounded-md font-medium cursor-pointer ${
+                      topMenuStyleDraft === 'classic'
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Classic Header
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void saveTopMenuDesign('radix-reka', topMenuConfigDraft)}
+                    className={`px-3 py-1 rounded-md font-medium cursor-pointer ${
+                      topMenuStyleDraft === 'radix-reka'
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Radix + Reka Top Menu
+                  </button>
+                </div>
+                {topMenuStyleDraft === 'radix-reka' && (
+                  <button
+                    type="button"
+                    disabled={savingTopMenu}
+                    onClick={() => void saveTopMenuDesign('radix-reka', topMenuConfigDraft)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingTopMenu ? 'Saving...' : 'Save Top Menu'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {topMenuStyleDraft === 'radix-reka' && (
+              <MainMenuBlockEditor
+                value={topMenuConfigDraft}
+                menus={state.menus}
+                titleLabel="Global CMS Top Menu (Pages & Posts)"
+                onChange={(nextCfg) => setTopMenuConfigDraft(nextCfg)}
+              />
+            )}
+          </div>
 
           {/* Mega-Menu Morph Presentation Customizer */}
           {(() => {

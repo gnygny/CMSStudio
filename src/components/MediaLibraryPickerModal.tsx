@@ -34,17 +34,24 @@ function isLottieMedia(item: MediaItem): boolean {
   );
 }
 
+function isConvertedVideoAvif(item: MediaItem): boolean {
+  return item.convertedTo === 'avif' && Boolean(item.convertedFrom?.toLowerCase().startsWith('video/'));
+}
+
 function matchesAccept(item: MediaItem, accept: MediaPickerKind): boolean {
   if (accept === 'all') return true;
   if (accept === 'image') return item.kind === 'image' || item.kind === 'vector' || item.kind === 'animated';
   if (accept === 'visual') return item.kind === 'image' || item.kind === 'vector' || item.kind === 'animated' || item.kind === 'video';
-  if (accept === 'video') return item.kind === 'video' || /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(item.url);
+  if (accept === 'video') {
+    return item.kind === 'video' || isConvertedVideoAvif(item) || /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(item.url);
+  }
   if (accept === 'audio') return item.kind === 'audio' || /\.(mp3|wav|ogg|m4a|flac|aac)(\?|$)/i.test(item.url);
   if (accept === 'lottie') return isLottieMedia(item);
   if (accept === 'av') {
     return (
       item.kind === 'audio' ||
       item.kind === 'video' ||
+      isConvertedVideoAvif(item) ||
       /\.(mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|m4v)(\?|$)/i.test(item.url)
     );
   }
@@ -120,7 +127,7 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
     const q = query.trim().toLowerCase();
     return eligible.filter((m) => {
       if (tab === 'image' && m.kind !== 'image' && m.kind !== 'vector' && m.kind !== 'animated') return false;
-      if (tab === 'video' && m.kind !== 'video') return false;
+      if (tab === 'video' && m.kind !== 'video' && !isConvertedVideoAvif(m)) return false;
       if (tab === 'audio' && m.kind !== 'audio') return false;
       if (tab === 'lottie' && !isLottieMedia(m)) return false;
       if (!q) return true;
@@ -315,7 +322,7 @@ export const MediaLibraryPickerModal: React.FC<MediaLibraryPickerModalProps> = (
                         ) : (
                           <Music className="w-2.5 h-2.5" />
                         )}
-                        {isLottie ? 'lottie' : item.kind}
+                        {isLottie ? 'lottie' : item.convertedTo ? item.convertedTo : item.kind}
                       </span>
 
                       {isSelected && (

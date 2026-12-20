@@ -8,6 +8,7 @@ import type {
   GalleryCollection,
   ImageEffectsConfig,
   MediaItem,
+  MenuCollection,
   PageEntry,
   PollLedgerEntry,
   PostEntry,
@@ -22,6 +23,13 @@ import { renderVideoHeroStaticHtml } from './videoHero';
 import { renderFullscreenMediaStaticHtml } from './fullscreenMedia';
 import { renderThreeJsSceneStaticHtml } from './threeJsScene';
 import { renderAudioReaderStaticHtml } from './audioReader';
+import {
+  isAnimatedGradientVariant,
+  renderAnimatedGradientLayerHtml,
+} from './animatedGradients';
+import { renderMainMenuStaticHtml } from './mainMenuBlock';
+import { renderVideoStoriesStaticHtml } from './videoStories';
+import { renderCarousel3dStaticHtml } from './carousel3d';
 import {
   normalizeImgAutoParallaxConfig,
   wrapImgWithAutoParallax,
@@ -387,6 +395,10 @@ export function renderAnimationToStaticSvg(project: AnimationProject): string {
   const safeBg = escapeHtml(sanitizeCssColor(project.background, '#0f172a'));
   const safeW = Math.max(80, Math.min(2400, Math.round(Number(project.width) || 560)));
   const safeH = Math.max(80, Math.min(1800, Math.round(Number(project.height) || 280)));
+  if (project.animatedBackground?.enabled) {
+    const gradLayer = renderAnimatedGradientLayerHtml(project.animatedBackground, `${safeId}-bg`, true);
+    return `<figure class="vsl-animation"><style>${styles.join(' ')}</style><div class="vsl-anim-stage-wrap" style="max-width:${safeW}px;aspect-ratio:${safeW}/${safeH}">${gradLayer}<svg viewBox="0 0 ${safeW} ${safeH}" width="100%" style="background:transparent;display:block;">${shapes.join('')}</svg></div><figcaption>${escapeHtml(project.name)}</figcaption></figure>`;
+  }
   return `<figure class="vsl-animation"><style>${styles.join(' ')}</style><svg viewBox="0 0 ${safeW} ${safeH}" width="100%" style="max-width:${safeW}px;background:${safeBg};border-radius:10px;display:block;">${shapes.join('')}</svg><figcaption>${escapeHtml(project.name)}</figcaption></figure>`;
 }
 
@@ -675,6 +687,8 @@ export interface RenderBlocksOptions {
   resolveAssetUrl?: (url: string) => string;
   includedBlockTypes?: ContentBlockType[];
   publishedPosts?: PostEntry[];
+  publishedPages?: PageEntry[];
+  menus?: MenuCollection[];
   authors?: AuthorItem[];
   categories?: CategoryItem[];
   pollLedger?: Record<string, PollLedgerEntry>;
@@ -2051,7 +2065,18 @@ export function renderBlocksToStaticHtml(
           ].join(';');
 
           let bgLayerHtml = '';
-          if (cfg.variant === 'video') {
+          if (isAnimatedGradientVariant(cfg.variant)) {
+            bgLayerHtml = renderAnimatedGradientLayerHtml(
+              {
+                ...cfg.animatedGradient,
+                enabled: true,
+                mode: cfg.variant,
+                speed: cfg.animatedGradient?.speed ?? cfg.animationSpeed,
+              },
+              `${safeId}-ag`,
+              cfg.animated
+            );
+          } else if (cfg.variant === 'video') {
             const safeVid = cfg.videoUrl ? escapeHtml(mapUrl(cfg.videoUrl)) : '';
             const safePoster = cfg.videoPosterUrl ? escapeHtml(mapUrl(cfg.videoPosterUrl)) : '';
             bgLayerHtml = safeVid
@@ -2103,7 +2128,7 @@ export function renderBlocksToStaticHtml(
               ? `<div class="vsl-bg-content vsl-bg-align-${escapeHtml(cfg.textAlign)}">${cfg.heading ? `<h2 class="vsl-bg-title">${escapeHtml(cfg.heading)}</h2>` : ''}${cfg.subtitle ? `<p class="vsl-bg-sub">${escapeHtml(cfg.subtitle)}</p>` : ''}${ctaHtml}</div>`
               : '';
 
-          return `<section class="vsl-bg-block vsl-bg-v-${escapeHtml(cfg.variant)}${animClass}${interClass}" data-vsl-background="true" data-bg-variant="${escapeHtml(cfg.variant)}" style="${styleVars}"${scrollAttr}>${bgLayerHtml}${scrimHtml}${contentHtml}</section>`;
+          return `<section class="vsl-bg-block vsl-bg-v-${escapeHtml(cfg.variant)}${animClass}${interClass}${cfg.fullWidth ? ' is-full-width' : ''}" data-vsl-background="true" data-bg-variant="${escapeHtml(cfg.variant)}" style="${styleVars}"${scrollAttr}>${bgLayerHtml}${scrimHtml}${contentHtml}</section>`;
         }
 
         case 'lamp_effect': {
@@ -2193,6 +2218,8 @@ export function renderBlocksToStaticHtml(
           const payload = safeInlineJsonString({
             items: resolvedItems,
             mode: cfg.mode,
+            particleStyle: cfg.particleStyle,
+            transitionStyle: cfg.transitionStyle,
             particleSize: cfg.particleSize,
             scatterSpread: cfg.scatterSpread,
             edgeThresholdPct: cfg.edgeThresholdPct,
@@ -2203,6 +2230,9 @@ export function renderBlocksToStaticHtml(
             gapPx: cfg.gapPx,
             bgColor: cfg.bgColor,
             accentColor: cfg.accentColor,
+            secondaryColor: cfg.secondaryColor,
+            glowIntensity: cfg.glowIntensity,
+            waveFrequency: cfg.waveFrequency,
             showCaptions: cfg.showCaptions,
             pauseOnHover: cfg.pauseOnHover,
           });
@@ -2214,7 +2244,7 @@ export function renderBlocksToStaticHtml(
             )
             .join('');
 
-          return `<section class="vsl-dg-block" data-vsl-disintegrating-gallery="true" data-dg-mode="${escapeHtml(cfg.mode)}" style="--vsl-dg-bg:${cfg.bgColor};--vsl-dg-accent:${cfg.accentColor};--vsl-dg-h:${cfg.heightPx}px"${scrollAttr}>
+          return `<section class="vsl-dg-block" data-vsl-disintegrating-gallery="true" data-dg-mode="${escapeHtml(cfg.mode)}" data-dg-particle="${escapeHtml(cfg.particleStyle)}" data-dg-transition="${escapeHtml(cfg.transitionStyle)}" style="--vsl-dg-bg:${cfg.bgColor};--vsl-dg-accent:${cfg.accentColor};--vsl-dg-h:${cfg.heightPx}px"${scrollAttr}>
   ${cfg.heading || cfg.subtitle ? `<div class="vsl-dg-header"><div>${cfg.heading ? `<h3>${escapeHtml(cfg.heading)}</h3>` : ''}${cfg.subtitle ? `<p>${escapeHtml(cfg.subtitle)}</p>` : ''}</div><div class="vsl-dg-controls"><button type="button" class="vsl-dg-btn" data-dg-action="prev" aria-label="Previous gallery frame">‹</button><button type="button" class="vsl-dg-btn" data-dg-action="toggle" aria-label="Pause or resume disintegration">Pause</button><button type="button" class="vsl-dg-btn" data-dg-action="next" aria-label="Next gallery frame">›</button></div></div>` : `<div class="vsl-dg-controls is-floating"><button type="button" class="vsl-dg-btn" data-dg-action="prev" aria-label="Previous gallery frame">‹</button><button type="button" class="vsl-dg-btn" data-dg-action="toggle" aria-label="Pause or resume disintegration">Pause</button><button type="button" class="vsl-dg-btn" data-dg-action="next" aria-label="Next gallery frame">›</button></div>`}
   <div class="vsl-dg-stage">
     <canvas class="vsl-dg-canvas" data-vsl-dg-canvas="true" aria-label="${escapeHtml(cfg.heading || 'Disintegrating Image Gallery')}"></canvas>
@@ -2336,6 +2366,33 @@ export function renderBlocksToStaticHtml(
               }
             : undefined;
           return renderAudioReaderStaticHtml(ar, scrollAttr);
+        }
+
+        case 'main_menu': {
+          return renderMainMenuStaticHtml(d.mainMenu, {
+            blockId: block.id,
+            menus: options.menus,
+            relativePrefix: options.relativePrefix || '',
+          });
+        }
+
+        case 'video_stories': {
+          return renderVideoStoriesStaticHtml(d.videoStories, {
+            blockId: block.id,
+            mapUrl,
+            scrollAttr,
+          });
+        }
+
+        case 'carousel_3d': {
+          return renderCarousel3dStaticHtml(d.carousel3d, {
+            blockId: block.id,
+            mapUrl,
+            publishedPages: options.publishedPages,
+            publishedPosts: options.publishedPosts,
+            relativePrefix: options.relativePrefix || '',
+            scrollAttr,
+          });
         }
 
         default:

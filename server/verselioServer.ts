@@ -24,6 +24,13 @@ import { FlatFileCmsStore } from './storage';
 import { WorkspaceManager } from './workspaces';
 import { SystemAuditLog } from './audit';
 import { getDemoAudioBuffer, type DemoAudioSpec } from './demoAudio';
+import { fetchRealMarketHistory } from './marketHistory';
+import { convertUploadedMediaBuffer, MediaImportJobManager } from './mediaConverter';
+import {
+  normalizeConversionOptions,
+  predictMediaConversion,
+  type MediaConversionOptions,
+} from '../src/utils/mediaConversion';
 import { isValidLottieJsonObject, SAMPLE_LOTTIE_ORBIT_JSON } from '../src/utils/lottieRenderer';
 import type {
   AnimationProject,
@@ -264,8 +271,9 @@ export async function startVerselioServer(
   }
 
   const app = express();
+  const mediaImportJobs = new MediaImportJobManager();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '12mb' }));
+  app.use(express.json({ limit: '32mb' }));
 
   // Zero-cookie & GDPR/CCPA/PECR hardening headers
   app.use((req, res, next) => {
@@ -373,6 +381,10 @@ export async function startVerselioServer(
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
       } else if (ext === '.lottie') {
         res.setHeader('Content-Type', 'application/octet-stream');
+      } else if (ext === '.avif') {
+        res.setHeader('Content-Type', 'image/avif');
+      } else if (ext === '.webp') {
+        res.setHeader('Content-Type', 'image/webp');
       } else if (!safeInlineMedia.has(ext)) {
         const cleanDownload = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_');
         res.setHeader('Content-Disposition', `attachment; filename="${cleanDownload}"`);
@@ -1992,6 +2004,212 @@ export async function startVerselioServer(
     res.json({ item, state: nextState });
   });
 
+  // Async Media Import + Auto-Conversion (JPG/PNG -> WebP, Video -> Animated AVIF) with live job progress
+  app.post('/api/media/import-convert', requireAuth('manage_media'), (req, res) => {
+    const {
+      filename,
+      base64Data,
+      title,
+      kind,
+      mimeType,
+      category,
+      tags,
+      alt,
+      caption,
+      conversionOptions,
+    } = (req.body ?? {}) as {
+      filename?: string;
+      base64Data?: string;
+      title?: string;
+      kind?: MediaItem['kind'];
+      mimeType?: string;
+      category?: string;
+      tags?: string[];
+      alt?: string;
+      caption?: string;
+      conversionOptions?: Partial<MediaConversionOptions>;
+    };
+
+    if (!filename || !base64Data) {
+      res.status(400).json({ error: 'filename and base64Data required' });
+      return;
+    }
+
+    const cleanName = path.basename(String(filename)).trim() || 'upload.bin';
+    const rawStr = String(base64Data);
+    const stripped = rawStr.includes(',') ? rawStr.split(',')[1] : rawStr;
+    const rawBuf = Buffer.from(stripped, 'base64');
+    if (rawBuf.length === 0) {
+      res.status(400).json({ error: 'Uploaded file is empty.' });
+      return;
+    }
+    if (rawBuf.length > 24 * 1024 * 1024) {
+      res.status(413).json({ error: 'Uploaded file exceeds maximum allowed size (24 MB).' });
+      return;
+    }
+
+    const normalizedOpts = normalizeConversionOptions(conversionOptions);
+    const safeMime = String(mimeType || 'application/octet-stream');
+    const plan = predictMediaConversion(cleanName, safeMime, normalizedOpts);
+
+    const job = mediaImportJobs.createJob({
+      filename: cleanName,
+      outputFilename: plan.outputFilename,
+      targetFormat: plan.targetFormat,
+      originalBytes: rawBuf.length,
+    });
+
+    res.status(202).json({ job });
+
+    // Execute conversion asynchronously so client polls live progress via GET /api/media/import-jobs/:jobId
+    void (async () => {
+      try {
+        mediaImportJobs.updateJob(job.jobId, {
+          status: 'converting',
+          percent: 8,
+          stage:
+            plan.targetFormat === 'webp'
+              ? 'Preparing picture for WebP conversion…'
+              : plan.targetFormat === 'avif'
+                ? 'Preparing video for AVIF conversion…'
+                : 'Validating media file…',
+        });
+
+        const converted = await convertUploadedMediaBuffer({
+          filename: cleanName,
+          mimeType: safeMime,
+          buffer: rawBuf,
+          options: normalizedOpts,
+          onProgress: (pct, stage) => {
+            mediaImportJobs.updateJob(job.jobId, {
+              status: 'converting',
+              percent: Math.max(8, Math.min(95, pct)),
+              stage,
+            });
+          },
+        });
+
+        mediaImportJobs.updateJob(job.jobId, {
+          status: 'saving',
+          percent: 96,
+          stage: 'Saving converted asset to encrypted vault…',
+          outputFilename: converted.outputFilename,
+          convertedBytes: converted.convertedBytes,
+        });
+
+        const saved = store.saveUploadedMediaBuffer(converted.outputFilename, converted.buffer, 24 * 1024 * 1024);
+
+        const lowerOut = converted.outputFilename.toLowerCase();
+        let detectedKind: MediaItem['kind'] = kind || 'image';
+        if (converted.targetFormat === 'webp') {
+          detectedKind = 'image';
+        } else if (converted.targetFormat === 'avif') {
+          detectedKind = 'animated';
+        } else if (lowerOut.endsWith('.lottie')) {
+          detectedKind = 'lottie';
+        } else if (lowerOut.endsWith('.json')) {
+          try {
+            const parsed = JSON.parse(converted.buffer.toString('utf8'));
+            if (isValidLottieJsonObject(parsed)) {
+              detectedKind = 'lottie';
+            }
+          } catch {
+            // keep existing kind
+          }
+        }
+
+        const baseTags = Array.isArray(tags)
+          ? tags.map((t) => String(t).trim()).filter(Boolean)
+          : [];
+        const formatTags =
+          converted.targetFormat === 'webp'
+            ? ['webp']
+            : converted.targetFormat === 'avif'
+              ? ['avif', 'video', 'animated']
+              : detectedKind === 'lottie'
+                ? ['lottie']
+                : [];
+        const mergedTags = Array.from(new Set([...baseTags, ...formatTags]));
+
+        const cleanTitle =
+          String(title || '').trim() ||
+          converted.outputFilename.replace(/\.[^.]+$/, '');
+
+        const item: MediaItem = {
+          id: `med-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          title: cleanTitle,
+          filename: converted.outputFilename,
+          url: saved.url,
+          kind: detectedKind,
+          mimeType: converted.mimeType,
+          sizeBytes: converted.originalBytes,
+          compressedBytes: converted.convertedBytes,
+          originalSizeBytes:
+            converted.targetFormat !== 'original' ? converted.originalBytes : undefined,
+          convertedFrom: converted.convertedFrom,
+          convertedTo:
+            converted.targetFormat === 'webp' || converted.targetFormat === 'avif'
+              ? converted.targetFormat
+              : undefined,
+          category: String(
+            category ||
+              (detectedKind === 'lottie'
+                ? 'Animations'
+                : converted.targetFormat === 'avif'
+                  ? 'Videos'
+                  : 'Uploads')
+          ),
+          tags: mergedTags,
+          alt: String(alt || cleanTitle || converted.outputFilename),
+          caption: String(
+            caption ||
+              (converted.targetFormat === 'avif'
+                ? 'Converted to animated AVIF'
+                : converted.targetFormat === 'webp'
+                  ? 'Converted to WebP'
+                  : '')
+          ),
+          uploadedAt: new Date().toISOString(),
+        };
+
+        const nextState = store.updateState((s) => {
+          s.media.unshift(item);
+        });
+
+        mediaImportJobs.updateJob(job.jobId, {
+          status: 'done',
+          percent: 100,
+          stage:
+            converted.targetFormat === 'webp'
+              ? 'Converted to WebP & saved'
+              : converted.targetFormat === 'avif'
+                ? 'Converted to AVIF & saved'
+                : 'Saved to Media Library',
+          outputFilename: converted.outputFilename,
+          convertedBytes: converted.convertedBytes,
+          item,
+          state: nextState,
+        });
+      } catch (err) {
+        mediaImportJobs.updateJob(job.jobId, {
+          status: 'error',
+          percent: 100,
+          stage: 'Conversion failed',
+          error: err instanceof Error ? err.message : 'Media conversion failed',
+        });
+      }
+    })();
+  });
+
+  app.get('/api/media/import-jobs/:jobId', requireAuth('manage_media'), (req, res) => {
+    const job = mediaImportJobs.getJob(String(req.params.jobId || ''));
+    if (!job) {
+      res.status(404).json({ error: 'Conversion job not found' });
+      return;
+    }
+    res.json({ job });
+  });
+
   app.put('/api/media/bulk', requireAuth('manage_media'), (req, res) => {
     const { ids, category, addTags, altPrefix, deleteItems } = req.body as {
       ids: string[];
@@ -2391,6 +2609,27 @@ export async function startVerselioServer(
     }
     const saved = store.savePollDefinition(cleanId, String(question), options, Boolean(resetCounts));
     res.json(saved);
+  });
+
+  // SSRF-safe public market historical prices proxy (allowlisted CoinGecko / Binance / Yahoo Finance only)
+  app.get('/api/market/history', async (req, res) => {
+    const symbol = String(req.query.symbol || '').trim();
+    const category = String(req.query.category || 'crypto').trim();
+    const coingeckoId = String(req.query.coingeckoId || '').trim();
+    const mic = String(req.query.mic || '').trim();
+    const period = String(req.query.period || '1M').trim().toUpperCase();
+
+    if (!symbol || !/^[A-Za-z0-9.-]{1,16}$/.test(symbol)) {
+      res.status(400).json({ ok: false, error: 'Invalid ticker symbol' });
+      return;
+    }
+    const result = await fetchRealMarketHistory({ symbol, category, coingeckoId, mic, period });
+    if (!result) {
+      res.status(502).json({ ok: false, error: 'Live historical market feed temporarily unavailable' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=180');
+    res.json(result);
   });
 
   // Serve pre-built static HTML5 site preview directly from public-build/ (always synced with latest vaultVersion)

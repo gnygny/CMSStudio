@@ -292,3 +292,73 @@ export function computeRevisionDiff(
     changedMetaCount: metaDiffs.filter((m) => m.changed).length,
   };
 }
+
+/**
+ * Produces concise, human-readable bullet points summarizing a revision
+ * (and how it differs from the previous snapshot when provided).
+ */
+export function buildRevisionBulletSummary(
+  rev: EntryRevision,
+  previous?: EntryRevision
+): string[] {
+  const bullets: string[] = [];
+  const modeLabel =
+    rev.editorMode === 'wysiwyg'
+      ? 'Code HTML'
+      : rev.editorMode === 'markdown'
+        ? 'Markdown'
+        : 'Block Editor';
+  const blockCount = Array.isArray(rev.blocks) ? rev.blocks.length : 0;
+
+  if (!previous) {
+    bullets.push(`Status: ${rev.status} · Mode: ${modeLabel}`);
+    if (rev.editorMode === 'blocks') {
+      const types = Array.from(new Set((rev.blocks || []).map((b) => b.type))).slice(0, 4);
+      bullets.push(
+        blockCount > 0
+          ? `${blockCount} content block${blockCount === 1 ? '' : 's'}${types.length ? ` (${types.join(', ')})` : ''}`
+          : 'Empty block canvas'
+      );
+    } else {
+      const len = String(rev.editorMode === 'markdown' ? rev.contentMarkdown : rev.contentHtml || '').trim().length;
+      bullets.push(`${len.toLocaleString()} characters stored`);
+    }
+    if (rev.note) bullets.push(`Note: ${rev.note}`);
+    return bullets;
+  }
+
+  if (rev.title !== previous.title) {
+    bullets.push(`Title updated to "${rev.title || '(untitled)'}"`);
+  }
+  if (rev.slug !== previous.slug) {
+    bullets.push(`Slug changed: /${previous.slug} → /${rev.slug}`);
+  }
+  if (rev.status !== previous.status) {
+    bullets.push(`Status changed: ${previous.status} → ${rev.status}`);
+  }
+  if (rev.editorMode !== previous.editorMode) {
+    bullets.push(`Editor switched to ${modeLabel}`);
+  }
+
+  const diff = computeRevisionDiff(previous, rev);
+  if (diff.addedCount > 0 || diff.removedCount > 0) {
+    bullets.push(
+      `Content delta: +${diff.addedCount} added, −${diff.removedCount} removed line${diff.addedCount + diff.removedCount === 1 ? '' : 's'}`
+    );
+  } else if (bullets.length === 0) {
+    bullets.push('Metadata or snapshot checkpoint saved (no line changes)');
+  }
+
+  if (rev.editorMode === 'blocks') {
+    const prevCount = Array.isArray(previous.blocks) ? previous.blocks.length : 0;
+    if (blockCount !== prevCount) {
+      const delta = blockCount - prevCount;
+      bullets.push(`Blocks: ${blockCount} total (${delta > 0 ? `+${delta}` : delta})`);
+    }
+  }
+  if (rev.note) {
+    bullets.push(`Note: ${rev.note}`);
+  }
+  return bullets;
+}
+

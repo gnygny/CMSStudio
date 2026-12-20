@@ -8,12 +8,15 @@ import type {
   ChromaticImageConfig,
   DisintegratingGalleryConfig,
   DisintegratingGalleryItem,
+  DisintegratingParticleStyle,
+  DisintegratingTransitionStyle,
   HeroParallaxConfig,
   LampEffectConfig,
   Pin3dCardTheme,
   Pin3dConfig,
 } from '../types/cms';
 import { sanitizeCssColor, isPrivateOrReservedHost } from './security';
+import { isAnimatedGradientVariant, normalizeAnimatedGradient } from './animatedGradients';
 
 export interface BackgroundThemePreset {
   id: string;
@@ -26,8 +29,15 @@ export interface BackgroundThemePreset {
 export const BACKGROUND_VARIANT_LIST: Array<{
   id: BackgroundBlockVariant;
   label: string;
-  group: 'Shaders & Video' | 'Vectors & Grids' | 'Interactive & Simple';
+  group: 'Animated Gradients' | 'Shaders & Video' | 'Vectors & Grids' | 'Interactive & Simple';
 }> = [
+  { id: 'mesh-gradient', label: 'Mesh Gradient Generator', group: 'Animated Gradients' },
+  { id: 'grain-gradient', label: 'Grain Gradient', group: 'Animated Gradients' },
+  { id: 'glass', label: 'Glass Refraction', group: 'Animated Gradients' },
+  { id: 'smoke', label: 'Atmospheric Smoke', group: 'Animated Gradients' },
+  { id: 'swirl', label: 'Kinetic Swirl', group: 'Animated Gradients' },
+  { id: 'waves', label: 'Fluid Waves', group: 'Animated Gradients' },
+  { id: 'layer-linear', label: 'Layer Linear', group: 'Animated Gradients' },
   { id: 'video', label: 'Video Background (URL)', group: 'Shaders & Video' },
   { id: 'spotlight-shader', label: 'Spotlight Shader', group: 'Shaders & Video' },
   { id: 'ribbon-gradient-shader', label: 'Ribbon Gradient Shader', group: 'Shaders & Video' },
@@ -432,16 +442,38 @@ export function normalizeBackgroundBlock(
       ? input.textAlign
       : 'center';
 
+  const baseColor = sanitizeCssColor(input?.baseColor, variant === 'blank' ? 'transparent' : '#020617');
+  const primaryColor = sanitizeCssColor(input?.primaryColor, '#38bdf8');
+  const secondaryColor = sanitizeCssColor(input?.secondaryColor, '#6366f1');
+  const tertiaryColor = sanitizeCssColor(input?.tertiaryColor, '#f8fafc');
+  const animationSpeed = Math.max(0.25, Math.min(3, Number(input?.animationSpeed) || 1));
+
+  const animatedGradient =
+    isAnimatedGradientVariant(variant) || input?.animatedGradient
+      ? normalizeAnimatedGradient(
+          {
+            ...input?.animatedGradient,
+            enabled: isAnimatedGradientVariant(variant) ? true : Boolean(input?.animatedGradient?.enabled),
+            mode: isAnimatedGradientVariant(variant)
+              ? variant
+              : input?.animatedGradient?.mode || 'mesh-gradient',
+            speed: input?.animatedGradient?.speed ?? animationSpeed,
+          },
+          [baseColor, primaryColor, secondaryColor, tertiaryColor]
+        )
+      : undefined;
+
   return {
     variant,
     presetId: input?.presetId || undefined,
     animated: input?.animated !== false,
-    animationSpeed: Math.max(0.25, Math.min(3, Number(input?.animationSpeed) || 1)),
+    animationSpeed,
     interactive: input?.interactive !== false,
-    baseColor: sanitizeCssColor(input?.baseColor, variant === 'blank' ? 'transparent' : '#020617'),
-    primaryColor: sanitizeCssColor(input?.primaryColor, '#38bdf8'),
-    secondaryColor: sanitizeCssColor(input?.secondaryColor, '#6366f1'),
-    tertiaryColor: sanitizeCssColor(input?.tertiaryColor, '#f8fafc'),
+    fullWidth: Boolean(input?.fullWidth),
+    baseColor,
+    primaryColor,
+    secondaryColor,
+    tertiaryColor,
     patternScale: Math.max(12, Math.min(96, Math.round(Number(input?.patternScale) || 32))),
     patternOpacity: Math.max(0.08, Math.min(1, Number(input?.patternOpacity ?? 0.78))),
     overlayOpacity: Math.max(0, Math.min(0.85, Number(input?.overlayOpacity ?? 0.32))),
@@ -453,12 +485,13 @@ export function normalizeBackgroundBlock(
     videoLoop: input?.videoLoop !== false,
     heading: String(input?.heading ?? 'Immersive Visual Canvas'),
     subtitle: String(
-      input?.subtitle ?? 'Craft reactive shader, vector, and video backdrops optimized for any web server.'
+      input?.subtitle ?? 'Craft reactive shader, animated gradient, mesh, vector, and video backdrops.'
     ),
     ctaLabel: String(input?.ctaLabel ?? ''),
     ctaUrl: String(input?.ctaUrl ?? ''),
     textColor: sanitizeCssColor(input?.textColor, variant === 'blank' ? '#0f172a' : '#f8fafc'),
     textAlign: align,
+    animatedGradient,
   };
 }
 
@@ -538,6 +571,35 @@ export function normalizePin3d(input?: Partial<Pin3dConfig>): Pin3dConfig {
   };
 }
 
+export const DISINTEGRATING_PARTICLE_STYLES: Array<{
+  id: DisintegratingParticleStyle;
+  label: string;
+  description: string;
+}> = [
+  { id: 'lights', label: 'Luminous Lights & Bokeh', description: 'Glowing additive orbs & luminous light flares' },
+  { id: 'waves', label: 'Liquid Waves', description: 'Rippling sine-wave strips & fluid horizontal undulation' },
+  { id: 'dust', label: 'Fine Dust / Sand', description: 'Organic micro-grain sand drift' },
+  { id: 'sparks', label: 'Electric Sparks', description: 'Streaking luminous ember trails & sparks' },
+  { id: 'shards', label: 'Prism Shards', description: 'Rotating angular crystalline glass triangles' },
+  { id: 'pixels', label: 'Cyber Pixels', description: 'Crisp quantized digital mosaic blocks' },
+  { id: 'vortex', label: 'Vortex Swirl', description: 'Orbital spiral galaxy particle dispersion' },
+  { id: 'plasma-rings', label: 'Plasma Rings', description: 'Expanding hollow energy halo rings' },
+];
+
+export const DISINTEGRATING_TRANSITION_STYLES: Array<{
+  id: DisintegratingTransitionStyle;
+  label: string;
+}> = [
+  { id: 'dissolve-burst', label: 'Dissolve Burst' },
+  { id: 'radial-wave', label: 'Radial Wave Ripple' },
+  { id: 'directional-sweep', label: 'Directional Wind Sweep' },
+  { id: 'zoom-shatter', label: 'Depth Zoom Shatter' },
+  { id: 'glitch-slice', label: 'Glitch Scanline Slice' },
+  { id: 'curtain-vaporize', label: 'Curtain Vaporize' },
+  { id: 'spiral-reassemble', label: 'Spiral Reassemble' },
+  { id: 'light-bloom', label: 'Luminous Light Bloom' },
+];
+
 export function normalizeDisintegratingGallery(
   input?: Partial<DisintegratingGalleryConfig>
 ): DisintegratingGalleryConfig {
@@ -545,6 +607,22 @@ export function normalizeDisintegratingGallery(
     input?.mode === 'scroll-strip' || input?.mode === 'click-shatter' || input?.mode === 'edge-dissolve'
       ? input.mode
       : 'edge-dissolve';
+  const allowedPStyles = new Set<DisintegratingParticleStyle>(
+    DISINTEGRATING_PARTICLE_STYLES.map((s) => s.id)
+  );
+  const particleStyle: DisintegratingParticleStyle =
+    input?.particleStyle && allowedPStyles.has(input.particleStyle)
+      ? input.particleStyle
+      : 'lights';
+
+  const allowedTStyles = new Set<DisintegratingTransitionStyle>(
+    DISINTEGRATING_TRANSITION_STYLES.map((s) => s.id)
+  );
+  const transitionStyle: DisintegratingTransitionStyle =
+    input?.transitionStyle && allowedTStyles.has(input.transitionStyle)
+      ? input.transitionStyle
+      : 'radial-wave';
+
   const direction = input?.direction === 'right' ? 'right' : 'left';
   const rawItems = Array.isArray(input?.items) ? input.items : [];
   const items: DisintegratingGalleryItem[] = rawItems.map((it, idx) => ({
@@ -558,10 +636,12 @@ export function normalizeDisintegratingGallery(
   return {
     heading: String(input?.heading ?? 'Disintegrating Visual Stream'),
     subtitle: String(
-      input?.subtitle ?? 'Images dissolve into drifting particles along viewport edges and reassemble at center.'
+      input?.subtitle ?? 'Images dissolve into luminous particles, waves, and shards along viewport edges.'
     ),
     items,
     mode,
+    particleStyle,
+    transitionStyle,
     particleSize: Math.max(3, Math.min(14, Math.round(Number(input?.particleSize) || 6))),
     scatterSpread: Math.max(20, Math.min(160, Math.round(Number(input?.scatterSpread) || 72))),
     edgeThresholdPct: Math.max(10, Math.min(40, Math.round(Number(input?.edgeThresholdPct) || 24))),
@@ -572,6 +652,9 @@ export function normalizeDisintegratingGallery(
     gapPx: Math.max(12, Math.min(48, Math.round(Number(input?.gapPx) || 24))),
     bgColor: sanitizeCssColor(input?.bgColor, '#050814'),
     accentColor: sanitizeCssColor(input?.accentColor, '#38bdf8'),
+    secondaryColor: sanitizeCssColor(input?.secondaryColor, '#a855f7'),
+    glowIntensity: Math.max(0, Math.min(100, Math.round(Number(input?.glowIntensity ?? 65)))),
+    waveFrequency: Math.max(1, Math.min(12, Math.round(Number(input?.waveFrequency ?? 4)))),
     showCaptions: input?.showCaptions !== false,
     pauseOnHover: input?.pauseOnHover !== false,
   };

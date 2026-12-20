@@ -720,6 +720,155 @@ html.vsl-cp-admin-hide [contenteditable="true"] {
   cursor: text !important;
 }
 
+/* Save & Render live progress bar shimmer */
+.vsl-progress-shimmer {
+  background-size: 200% 100%;
+  animation: vslProgressShimmer 1.4s linear infinite;
+}
+@keyframes vslProgressShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Animated Gradient & Mesh Generator Studio Preview Styles */
+.vsl-anim-stage-wrap {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  display: block;
+  width: 100%;
+}
+.vsl-anim-stage-wrap > svg {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+}
+.vsl-ag-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--vsl-ag-c0, #060916);
+  z-index: 0;
+  pointer-events: none;
+}
+.vsl-ag-stage > span {
+  position: absolute;
+  display: block;
+  will-change: transform, opacity;
+}
+.vsl-ag-grain-base {
+  inset: -25%;
+  background: linear-gradient(var(--vsl-ag-angle, 135deg), var(--vsl-ag-c0), var(--vsl-ag-c1), var(--vsl-ag-c2), var(--vsl-ag-c3));
+  background-size: 260% 260%;
+  opacity: var(--vsl-ag-intensity, 0.85);
+}
+.vsl-ag-grain-bloom {
+  inset: -20%;
+  background: radial-gradient(circle at 28% 34%, var(--vsl-ag-c1), transparent 56%), radial-gradient(circle at 76% 68%, var(--vsl-ag-c3), transparent 58%);
+  filter: blur(42px);
+  opacity: 0.72;
+}
+.vsl-ag-grain-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: calc(var(--vsl-ag-grain, 0.38) * 0.58);
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+.vsl-ag-mode-grain-gradient.is-animated .vsl-ag-grain-base { animation: vslAgPan var(--vsl-ag-dur, 14s) ease-in-out infinite alternate; }
+.vsl-ag-mode-grain-gradient.is-animated .vsl-ag-grain-bloom { animation: vslAgDrift calc(var(--vsl-ag-dur, 14s) * 1.15) ease-in-out infinite alternate; }
+.vsl-ag-glass-orb { width: 58%; height: 68%; border-radius: 999px; filter: blur(44px); opacity: calc(var(--vsl-ag-intensity, 0.8) * 0.92); }
+.vsl-ag-glass-orb.is-a { left: -8%; top: -12%; background: var(--vsl-ag-c1); }
+.vsl-ag-glass-orb.is-b { right: -10%; bottom: -16%; background: var(--vsl-ag-c2); }
+.vsl-ag-glass-orb.is-c { left: 32%; top: 18%; width: 44%; height: 52%; background: var(--vsl-ag-c3); opacity: 0.68; }
+.vsl-ag-glass-pane {
+  top: -20%;
+  bottom: -20%;
+  width: 34%;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.16));
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(var(--vsl-ag-glass-blur, 18px)) saturate(155%);
+  -webkit-backdrop-filter: blur(var(--vsl-ag-glass-blur, 18px)) saturate(155%);
+  transform: skewX(-16deg);
+}
+.vsl-ag-glass-pane.is-p1 { left: 6%; }
+.vsl-ag-glass-pane.is-p2 { left: 38%; width: 28%; }
+.vsl-ag-glass-pane.is-p3 { left: 68%; width: 30%; }
+.vsl-ag-mode-glass.is-animated .vsl-ag-glass-orb.is-a { animation: vslAgDrift var(--vsl-ag-dur, 14s) ease-in-out infinite alternate; }
+.vsl-ag-mode-glass.is-animated .vsl-ag-glass-orb.is-b { animation: vslAgDriftRev calc(var(--vsl-ag-dur, 14s) * 1.15) ease-in-out infinite alternate; }
+.vsl-ag-mode-glass.is-animated .vsl-ag-glass-pane.is-p2 { animation: vslAgGlassShift calc(var(--vsl-ag-dur, 14s) * 1.3) ease-in-out infinite alternate; }
+.vsl-ag-smoke-plume { width: 78%; height: 78%; border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%; filter: blur(56px); mix-blend-mode: screen; opacity: calc(var(--vsl-ag-intensity, 0.78) * 0.72); }
+.vsl-ag-smoke-plume.is-s1 { left: -16%; top: 4%; background: radial-gradient(circle, var(--vsl-ag-c1), transparent 68%); }
+.vsl-ag-smoke-plume.is-s2 { right: -18%; top: -8%; background: radial-gradient(circle, var(--vsl-ag-c2), transparent 68%); }
+.vsl-ag-smoke-plume.is-s3 { left: 18%; bottom: -22%; background: radial-gradient(circle, var(--vsl-ag-c3), transparent 70%); }
+.vsl-ag-mode-smoke.is-animated .vsl-ag-smoke-plume.is-s1 { animation: vslAgSmoke1 var(--vsl-ag-dur, 14s) ease-in-out infinite alternate; }
+.vsl-ag-mode-smoke.is-animated .vsl-ag-smoke-plume.is-s2 { animation: vslAgSmoke2 calc(var(--vsl-ag-dur, 14s) * 1.25) ease-in-out infinite alternate; }
+.vsl-ag-mode-smoke.is-animated .vsl-ag-smoke-plume.is-s3 { animation: vslAgDrift calc(var(--vsl-ag-dur, 14s) * 0.9) ease-in-out infinite alternate; }
+.vsl-ag-swirl-core {
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  height: 170%;
+  margin-left: -85%;
+  margin-top: -85%;
+  background: conic-gradient(from var(--vsl-ag-angle, 0deg), var(--vsl-ag-c0), var(--vsl-ag-c1), var(--vsl-ag-c2), var(--vsl-ag-c3), var(--vsl-ag-c1), var(--vsl-ag-c0));
+  filter: blur(36px) saturate(135%);
+  opacity: var(--vsl-ag-intensity, 0.85);
+}
+.vsl-ag-swirl-ring {
+  left: 50%;
+  top: 50%;
+  width: 120%;
+  height: 120%;
+  margin-left: -60%;
+  margin-top: -60%;
+  background: conic-gradient(from 180deg, transparent, var(--vsl-ag-c3), transparent 40%, var(--vsl-ag-c2), transparent 80%);
+  filter: blur(28px);
+  mix-blend-mode: screen;
+  opacity: 0.6;
+}
+.vsl-ag-mode-swirl.is-animated .vsl-ag-swirl-core { animation: vslAgSpin var(--vsl-ag-dur, 14s) linear infinite; }
+.vsl-ag-mode-swirl.is-animated .vsl-ag-swirl-ring { animation: vslAgSpinRev calc(var(--vsl-ag-dur, 14s) * 1.4) linear infinite; }
+.vsl-ag-wave { left: -30%; right: -30%; height: 85%; border-radius: 42% 48% 45% 44%; filter: blur(24px); opacity: calc(var(--vsl-ag-intensity, 0.8) * 0.72); }
+.vsl-ag-wave.is-w1 { bottom: -36%; background: linear-gradient(90deg, var(--vsl-ag-c1), var(--vsl-ag-c2), var(--vsl-ag-c1)); }
+.vsl-ag-wave.is-w2 { bottom: -46%; background: linear-gradient(90deg, var(--vsl-ag-c2), var(--vsl-ag-c3), var(--vsl-ag-c2)); mix-blend-mode: screen; }
+.vsl-ag-wave.is-w3 { top: -48%; background: linear-gradient(90deg, var(--vsl-ag-c3), var(--vsl-ag-c1), var(--vsl-ag-c3)); opacity: 0.55; }
+.vsl-ag-mode-waves.is-animated .vsl-ag-wave.is-w1 { animation: vslAgWave1 var(--vsl-ag-dur, 14s) ease-in-out infinite alternate; }
+.vsl-ag-mode-waves.is-animated .vsl-ag-wave.is-w2 { animation: vslAgWave2 calc(var(--vsl-ag-dur, 14s) * 1.2) ease-in-out infinite alternate; }
+.vsl-ag-mode-waves.is-animated .vsl-ag-wave.is-w3 { animation: vslAgWave1 calc(var(--vsl-ag-dur, 14s) * 1.35) ease-in-out infinite alternate-reverse; }
+.vsl-ag-layer-strip { inset: -25%; background-size: 200% 200%; mix-blend-mode: screen; filter: blur(18px); }
+.vsl-ag-mode-layer-linear.is-animated .is-l1 { animation: vslAgPan var(--vsl-ag-dur, 14s) ease-in-out infinite alternate; }
+.vsl-ag-mode-layer-linear.is-animated .is-l2 { animation: vslAgPanRev calc(var(--vsl-ag-dur, 14s) * 1.18) ease-in-out infinite alternate; }
+.vsl-ag-mode-layer-linear.is-animated .is-l3 { animation: vslAgDrift calc(var(--vsl-ag-dur, 14s) * 1.35) ease-in-out infinite alternate; }
+.vsl-ag-mode-layer-linear.is-animated .is-l4,
+.vsl-ag-mode-layer-linear.is-animated .is-l5,
+.vsl-ag-mode-layer-linear.is-animated .is-l6 { animation: vslAgDriftRev calc(var(--vsl-ag-dur, 14s) * 1.5) ease-in-out infinite alternate; }
+.vsl-ag-mesh-orb { transform: translate(-50%, -50%); border-radius: 999px; filter: blur(46px); mix-blend-mode: screen; }
+.vsl-ag-mesh-sheen { inset: 0; background: linear-gradient(var(--vsl-ag-angle, 135deg), rgba(255, 255, 255, 0.06), transparent 60%); }
+.vsl-ag-mode-mesh-gradient.is-animated .vsl-ag-mo-1 { animation: vslAgMesh1 var(--vsl-ag-dur, 14s) ease-in-out infinite alternate; }
+.vsl-ag-mode-mesh-gradient.is-animated .vsl-ag-mo-2 { animation: vslAgMesh2 calc(var(--vsl-ag-dur, 14s) * 1.15) ease-in-out infinite alternate; }
+.vsl-ag-mode-mesh-gradient.is-animated .vsl-ag-mo-3 { animation: vslAgMesh3 calc(var(--vsl-ag-dur, 14s) * 1.28) ease-in-out infinite alternate; }
+.vsl-ag-mode-mesh-gradient.is-animated .vsl-ag-mo-4 { animation: vslAgMesh2 calc(var(--vsl-ag-dur, 14s) * 0.92) ease-in-out infinite alternate-reverse; }
+.vsl-ag-mode-mesh-gradient.is-animated .vsl-ag-mo-5 { animation: vslAgMesh1 calc(var(--vsl-ag-dur, 14s) * 1.35) ease-in-out infinite alternate-reverse; }
+@keyframes vslAgPan { 0% { background-position: 0% 50%; transform: scale(1); } 100% { background-position: 100% 50%; transform: scale(1.06); } }
+@keyframes vslAgPanRev { 0% { background-position: 100% 20%; transform: scale(1.04); } 100% { background-position: 0% 80%; transform: scale(1); } }
+@keyframes vslAgDrift { 0% { transform: translate3d(-4%, -3%, 0) scale(1); } 100% { transform: translate3d(6%, 5%, 0) scale(1.1); } }
+@keyframes vslAgDriftRev { 0% { transform: translate3d(5%, 4%, 0) scale(1.08); } 100% { transform: translate3d(-6%, -5%, 0) scale(0.96); } }
+@keyframes vslAgGlassShift { 0% { transform: skewX(-16deg) translateX(-8%); } 100% { transform: skewX(-16deg) translateX(10%); } }
+@keyframes vslAgSmoke1 { 0% { transform: translate3d(-6%, 4%, 0) rotate(0deg) scale(1); } 100% { transform: translate3d(12%, -8%, 0) rotate(22deg) scale(1.18); } }
+@keyframes vslAgSmoke2 { 0% { transform: translate3d(8%, -4%, 0) rotate(0deg) scale(1.08); } 100% { transform: translate3d(-10%, 10%, 0) rotate(-18deg) scale(0.95); } }
+@keyframes vslAgSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes vslAgSpinRev { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+@keyframes vslAgWave1 { 0% { transform: translate3d(-6%, 0, 0) rotate(-3deg) scaleY(1); } 100% { transform: translate3d(6%, -7%, 0) rotate(4deg) scaleY(1.12); } }
+@keyframes vslAgWave2 { 0% { transform: translate3d(5%, 2%, 0) rotate(3deg); } 100% { transform: translate3d(-7%, -6%, 0) rotate(-4deg); } }
+@keyframes vslAgMesh1 { 0% { transform: translate(-50%, -50%) translate3d(-6%, -4%, 0) scale(1); } 100% { transform: translate(-50%, -50%) translate3d(8%, 6%, 0) scale(1.12); } }
+@keyframes vslAgMesh2 { 0% { transform: translate(-50%, -50%) translate3d(5%, -5%, 0) scale(1.08); } 100% { transform: translate(-50%, -50%) translate3d(-7%, 7%, 0) scale(0.94); } }
+@keyframes vslAgMesh3 { 0% { transform: translate(-50%, -50%) translate3d(-4%, 6%, 0) scale(0.96); } 100% { transform: translate(-50%, -50%) translate3d(7%, -5%, 0) scale(1.14); } }
+
 /* Smooth reduced-motion respect */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

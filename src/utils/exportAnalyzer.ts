@@ -69,6 +69,10 @@ export interface ExportFeatureManifest {
   hasFullWidthMedia: boolean;
   hasMegaMenuMorph: boolean;
   hasCustomPointer: boolean;
+  hasMainMenu: boolean;
+  hasAnimatedGradient: boolean;
+  hasVideoStories: boolean;
+  hasCarousel3d: boolean;
   modules: ExportModuleReport[];
   includedModulesCount: number;
   strippedModulesCount: number;
@@ -88,6 +92,7 @@ function collectBlocksRecursive(
     ctaRipple: boolean;
     imgAutoParallax: boolean;
     fullWidthMedia: boolean;
+    animatedGradient: boolean;
   }
 ) {
   if (!Array.isArray(blocks)) return;
@@ -97,6 +102,22 @@ function collectBlocksRecursive(
     if (b.data?.blockFrame?.enabled) flags.resizable = true;
     if (b.data?.fullWidth && (b.type === 'image' || b.type === 'media')) {
       flags.fullWidthMedia = true;
+    }
+    if (b.type === 'background') {
+      const v = b.data?.backgroundBlock?.variant;
+      if (
+        b.data?.backgroundBlock?.fullWidth ||
+        b.data?.backgroundBlock?.animatedGradient?.enabled ||
+        v === 'grain-gradient' ||
+        v === 'glass' ||
+        v === 'smoke' ||
+        v === 'swirl' ||
+        v === 'waves' ||
+        v === 'layer-linear' ||
+        v === 'mesh-gradient'
+      ) {
+        flags.animatedGradient = true;
+      }
     }
     if (b.type === 'grid_mosaic' && b.data?.mosaicDraggableMasonry) {
       flags.packeryMasonry = true;
@@ -154,6 +175,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     ctaRipple: false,
     imgAutoParallax: false,
     fullWidthMedia: false,
+    animatedGradient: false,
   };
   for (const entry of allPublished) {
     if (entry.editorMode === 'blocks') {
@@ -232,6 +254,13 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       (m.items || []).some((it) => Array.isArray(it.children) && it.children.length > 0)
   );
   const hasCustomPointer = Boolean(state.siteSettings?.customPointer?.enabled);
+  const hasMainMenu =
+    blockSet.has('main_menu') || state.siteSettings?.topMenuStyle === 'radix-reka';
+  const hasAnimatedGradient =
+    flags.animatedGradient ||
+    (state.animations || []).some((a) => Boolean(a.animatedBackground?.enabled));
+  const hasVideoStories = blockSet.has('video_stories');
+  const hasCarousel3d = blockSet.has('carousel_3d');
 
   const modules: ExportModuleReport[] = [
     {
@@ -691,6 +720,46 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedCssBytes: 760,
       estimatedJsBytes: 6400,
     },
+    {
+      id: 'mod-main-menu',
+      label: 'Radix Navigation/Dropdown & Reka Mobile Drawer Menu',
+      kind: 'block',
+      included: hasMainMenu,
+      reason: hasMainMenu
+        ? 'Active on CMS Top Menu or Main Menu block'
+        : 'Not used in published entries or Top Menu — omitted',
+      estimatedCssBytes: 3100,
+      estimatedJsBytes: 2900,
+    },
+    {
+      id: 'mod-animated-gradient',
+      label: 'Animated Gradient & Mesh Generator (7 Modes + Full Width)',
+      kind: 'feature',
+      included: hasAnimatedGradient,
+      reason: hasAnimatedGradient
+        ? 'Active on Background block or Animator stage'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 2800,
+      estimatedJsBytes: 0,
+    },
+    {
+      id: 'mod-video-stories',
+      label: 'Swipeable Video Stories (Instagram Progress & Audio-Only)',
+      kind: 'block',
+      included: hasVideoStories,
+      reason: hasVideoStories ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1850,
+      estimatedJsBytes: 2450,
+    },
+    {
+      id: 'mod-carousel-3d',
+      label: '3D Perspective Rotative Carousel & Fullscreen Lightbox',
+      kind: 'block',
+      included: hasCarousel3d,
+      reason: hasCarousel3d ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 2350,
+      estimatedJsBytes: 3200,
+    },
   ];
 
   let estimatedSavedBytes = 0;
@@ -772,6 +841,10 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasFullWidthMedia,
     hasMegaMenuMorph,
     hasCustomPointer,
+    hasMainMenu,
+    hasAnimatedGradient,
+    hasVideoStories,
+    hasCarousel3d,
     modules,
     includedModulesCount,
     strippedModulesCount,

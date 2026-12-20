@@ -40,6 +40,7 @@ import {
   playInteractionSound,
 } from './utils/interactionSounds';
 import { CustomPointerOverlay } from './components/CustomPointerOverlay';
+import { SaveRenderProgressBar } from './components/SaveRenderProgressBar';
 
 // Lazy-loaded studio sections & modals keep initial parse/compile CPU and memory minimal
 const DashboardView = lazy(() =>
@@ -888,6 +889,7 @@ export default function App() {
             </button>
           </div>
         </header>
+        <SaveRenderProgressBar />
 
         {/* Main Viewport Container — Fluid across mobile, tablet, desktop & 4K displays */}
         <main className="flex-1 w-full max-w-[1600px] 2xl:max-w-[1840px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-5 sm:py-8 pb-20 md:pb-8">

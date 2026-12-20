@@ -86,6 +86,7 @@ import {
   buildCustomPointerStaticCss,
   buildCustomPointerStaticJs,
 } from '../src/utils/customPointer';
+import { renderMainMenuStaticHtml } from '../src/utils/mainMenuBlock';
 
 function resolveUiArcExportFlags(
   state: CmsStateBundle,
@@ -112,6 +113,10 @@ function resolveUiArcExportFlags(
     imgAutoParallax: manifest.hasImgAutoParallax,
     fullWidthMedia: manifest.hasFullWidthMedia,
     megaMenuMorph: manifest.hasMegaMenuMorph,
+    mainMenu: manifest.hasMainMenu,
+    animatedGradient: manifest.hasAnimatedGradient,
+    videoStories: manifest.hasVideoStories,
+    carousel3d: manifest.hasCarousel3d,
     themeSwitchAnimation: theme?.themeSwitchAnimation || 'circle-reveal',
     themeSwitchDurationMs: theme?.themeSwitchDurationMs || 520,
   };
@@ -3842,6 +3847,40 @@ function buildHtmlDocument(
     docOpts?.mapAssetUrl
   );
 
+  const siteActionsInnerHtml = `${searchEnabled ? `<div class="vsl-search-box">
+          <input type="search" class="search-input" placeholder="Search site... (/)" aria-label="Search website" data-vsl-search-input="true" autocomplete="off" />
+          <button type="button" class="vsl-search-btn" data-vsl-search-submit="true" aria-label="Launch website search" title="Search">${searchSvg}</button>
+          <div class="vsl-search-results" data-vsl-search-results="true" role="region" aria-label="Search results"></div>
+        </div>` : ''}${themeToggleHtml}${!storeHidden ? `<a class="btn" href="${depthPrefix}store.html">Store</a>` : ''}`;
+
+  const useRadixTopMenu = state.siteSettings.topMenuStyle === 'radix-reka';
+  const siteHeaderHtml = useRadixTopMenu
+    ? `<header class="site-header">${renderMainMenuStaticHtml(
+        {
+          ...(state.siteSettings.topMenuConfig || {}),
+          brandLabel: state.siteSettings.topMenuConfig?.brandLabel || state.siteSettings.siteName,
+          brandHref: 'index.html',
+          syncFromCmsMenu: state.siteSettings.topMenuConfig?.syncFromCmsMenu !== false,
+          showBrand: state.siteSettings.topMenuConfig?.showBrand !== false,
+        },
+        {
+          blockId: 'cms-top-menu',
+          menus: state.menus,
+          relativePrefix: depthPrefix,
+          isSiteHeader: true,
+          extraActionsHtml: `<div class="site-actions">${siteActionsInnerHtml}</div>`,
+        }
+      )}</header>`
+    : `<header class="site-header">
+    <div class="container row">
+      <a class="brand" href="${depthPrefix}index.html">${escapeHtml(state.siteSettings.siteName)}</a>
+      <nav${useMegaMenuMorph ? ' class="vsl-mega-nav" data-vsl-mega-nav="true"' : ''} aria-label="Primary navigation">${navLinks}${searchEnabled ? `<a href="${depthPrefix}search.html">Search</a>` : ''}${megaStageHtml}</nav>
+      <div class="site-actions">
+        ${siteActionsInnerHtml}
+      </div>
+    </div>
+  </header>`;
+
   const html = `<!doctype html>
 <html lang="${escapeHtml(state.siteSettings.language || 'en')}" data-depth="${escapeHtml(depthPrefix)}" data-default-theme="${escapeHtml(modes.colorModeDefault)}">
 <head>
@@ -3863,21 +3902,7 @@ function buildHtmlDocument(
   <a class="vsl-skip-link" href="#main-content">Skip to content</a>
   ${progressHtml}
   ${pluginInjections.topTickerHtml}
-  <header class="site-header">
-    <div class="container row">
-      <a class="brand" href="${depthPrefix}index.html">${escapeHtml(state.siteSettings.siteName)}</a>
-      <nav${useMegaMenuMorph ? ' class="vsl-mega-nav" data-vsl-mega-nav="true"' : ''} aria-label="Primary navigation">${navLinks}${searchEnabled ? `<a href="${depthPrefix}search.html">Search</a>` : ''}${megaStageHtml}</nav>
-      <div class="site-actions">
-        ${searchEnabled ? `<div class="vsl-search-box">
-          <input type="search" class="search-input" placeholder="Search site... (/)" aria-label="Search website" data-vsl-search-input="true" autocomplete="off" />
-          <button type="button" class="vsl-search-btn" data-vsl-search-submit="true" aria-label="Launch website search" title="Search">${searchSvg}</button>
-          <div class="vsl-search-results" data-vsl-search-results="true" role="region" aria-label="Search results"></div>
-        </div>` : ''}
-        ${themeToggleHtml}
-        ${!storeHidden ? `<a class="btn" href="${depthPrefix}store.html">Store</a>` : ''}
-      </div>
-    </div>
-  </header>
+  ${siteHeaderHtml}
   <main id="main-content" class="container">
     ${bodyHtml}
   </main>
@@ -4495,6 +4520,8 @@ export async function buildStaticSiteZip(
     const homeRawBody = renderEntryBodyHtml(homePage, state.animations, state.galleries, state.media, {
       resolveAssetUrl: (u) => mapAssetUrl(u, ''),
       publishedPosts,
+      publishedPages,
+      menus: state.menus,
       authors: state.authors,
       categories: state.categories,
       pollLedger: state.pollLedger,
@@ -4568,6 +4595,8 @@ export async function buildStaticSiteZip(
       : renderEntryBodyHtml(post, state.animations, state.galleries, state.media, {
           resolveAssetUrl: (u) => mapAssetUrl(u, '../'),
           publishedPosts,
+          publishedPages,
+          menus: state.menus,
           authors: state.authors,
           categories: state.categories,
           pollLedger: state.pollLedger,
@@ -4614,6 +4643,8 @@ export async function buildStaticSiteZip(
     const rawPageBody = renderEntryBodyHtml(page, state.animations, state.galleries, state.media, {
       resolveAssetUrl: (u) => mapAssetUrl(u, ''),
       publishedPosts,
+      publishedPages,
+      menus: state.menus,
       authors: state.authors,
       categories: state.categories,
       pollLedger: state.pollLedger,

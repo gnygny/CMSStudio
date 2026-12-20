@@ -21,6 +21,9 @@ import {
   Play,
   Sparkles,
   GripVertical,
+  Layers,
+  Image as ImageIcon,
+  Loader2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CmsStateBundle, GalleryCollection, ImageEffectsConfig, MediaItem, MediaKind } from '../types/cms';
@@ -38,6 +41,14 @@ import {
   renderLottieDocFrame,
   type LottieJsonDoc,
 } from '../utils/lottieRenderer';
+import {
+  computeSavingsPercent,
+  isConvertibleJpgOrPng,
+  isConvertibleVideoFile,
+  predictMediaConversion,
+  type MediaConversionTarget,
+} from '../utils/mediaConversion';
+import { BulkMediaImporterModal, type BulkImportPresetMode } from './BulkMediaImporterModal';
 
 interface MediaViewProps {
   state: CmsStateBundle;
@@ -140,6 +151,19 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
   const [bulkAltPrefix, setBulkAltPrefix] = useState('');
   const [bulkTargetGalleryId, setBulkTargetGalleryId] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [conversionProgress, setConversionProgress] = useState<{
+    currentIndex: number;
+    totalFiles: number;
+    filename: string;
+    outputFilename: string;
+    targetFormat: MediaConversionTarget;
+    badgeLabel: string;
+    filePercent: number;
+    overallPercent: number;
+    stage: string;
+  } | null>(null);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkModalMode, setBulkModalMode] = useState<BulkImportPresetMode>('all');
 
   // Lightbox state (supports both filtered media library slides & individual curated galleries)
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -178,10 +202,17 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
     return Array.from(new Set(state.media.map((m) => m.category).filter(Boolean))).sort();
   }, [kindFilter, galleries, state.media]);
 
+  const isConvertedVideoAvif = (m: MediaItem): boolean =>
+    m.convertedTo === 'avif' && Boolean(m.convertedFrom?.toLowerCase().startsWith('video/'));
+
   const filteredMedia = useMemo(
     () =>
       state.media.filter((m) => {
-        if (kindFilter !== 'all' && kindFilter !== 'gallery' && m.kind !== kindFilter) return false;
+        if (kindFilter !== 'all' && kindFilter !== 'gallery') {
+          const matchesKind =
+            m.kind === kindFilter || (kindFilter === 'video' && isConvertedVideoAvif(m));
+          if (!matchesKind) return false;
+        }
         if (catFilter !== 'all' && m.category !== catFilter) return false;
         return true;
       }),
@@ -223,7 +254,12 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
   const pickerVisualMedia = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
     return visualMedia.filter((m) => {
-      if (pickerKindFilter !== 'all' && m.kind !== pickerKindFilter) return false;
+      if (pickerKindFilter !== 'all') {
+        const matchesKind =
+          m.kind === pickerKindFilter ||
+          (pickerKindFilter === 'video' && isConvertedVideoAvif(m));
+        if (!matchesKind) return false;
+      }
       if (!q) return true;
       return (
         m.title.toLowerCase().includes(q) ||
@@ -260,63 +296,142 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
     }
     setUploading(true);
     let uploadedCount = 0;
-    let lastKind: MediaKind = 'image';
-    let lastName = supported[0].name;
+    let webpCount = 0;
+    let avifCount = 0;
+    let failedCount = 0;
+    let lastError = '';
+    let lastOutputName = supported[0].name;
+    let lastFormat: MediaConversionTarget = 'original';
+    const total = supported.length;
+
     try {
-      for (const file of supported) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('Failed to read file'));
-          reader.readAsDataURL(file);
+      for (let i = 0; i < total; i++) {
+        const file = supported[i];
+        const plan = predictMediaConversion(file.name, file.type, {
+          convertImagesToWebp: true,
+          convertVideosToAvif: true,
         });
-        const mime = file.type || 'application/octet-stream';
-        const lowerName = file.name.toLowerCase();
-        let isLottieFile = lowerName.endsWith('.lottie');
-        if (!isLottieFile && (lowerName.endsWith('.json') || mime.includes('json'))) {
-          try {
-            const text = await file.text();
-            isLottieFile = isValidLottieJsonObject(JSON.parse(text)).valid;
-          } catch {
-            isLottieFile = false;
+
+        const updateProgress = (filePct: number, stage: string, outputFilename = plan.outputFilename) => {
+          const clamped = Math.max(0, Math.min(100, Math.round(filePct)));
+          const overall = Math.round(((i * 100) + clamped) / total);
+          setConversionProgress({
+            currentIndex: i + 1,
+            totalFiles: total,
+            filename: file.name,
+            outputFilename,
+            targetFormat: plan.targetFormat,
+            badgeLabel: plan.badgeLabel,
+            filePercent: clamped,
+            overallPercent: overall,
+            stage,
+          });
+        };
+
+        updateProgress(4, 'Reading file…');
+
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('Failed to read file'));
+            reader.readAsDataURL(file);
+          });
+          const mime = file.type || 'application/octet-stream';
+          const lowerName = file.name.toLowerCase();
+          let isLottieFile = lowerName.endsWith('.lottie');
+          if (!isLottieFile && (lowerName.endsWith('.json') || mime.includes('json'))) {
+            try {
+              const text = await file.text();
+              isLottieFile = isValidLottieJsonObject(JSON.parse(text)).valid;
+            } catch {
+              isLottieFile = false;
+            }
           }
+          const kind: MediaKind = isLottieFile
+            ? 'lottie'
+            : mime.includes('svg')
+              ? 'vector'
+              : mime.includes('gif')
+                ? 'animated'
+                : isConvertibleVideoFile(file.name, mime)
+                  ? 'video'
+                  : mime.startsWith('image/') || isConvertibleJpgOrPng(file.name, mime)
+                    ? 'image'
+                    : mime.startsWith('audio/')
+                      ? 'audio'
+                      : 'document';
+
+          updateProgress(
+            10,
+            plan.targetFormat === 'webp'
+              ? 'Uploading picture for WebP conversion…'
+              : plan.targetFormat === 'avif'
+                ? 'Uploading video for AVIF conversion…'
+                : 'Uploading media file…'
+          );
+
+          const res = await api.importMediaWithProgress(
+            {
+              filename: file.name,
+              base64Data: dataUrl,
+              title: file.name.replace(/\.[^.]+$/, ''),
+              kind,
+              mimeType: isLottieFile && lowerName.endsWith('.json') ? 'application/json' : mime,
+              category: isLottieFile
+                ? 'Animations'
+                : plan.targetFormat === 'avif'
+                  ? 'Videos'
+                  : 'Uploads',
+              tags: isLottieFile ? ['lottie', 'animation'] : [kind],
+              alt: file.name.replace(/\.[^.]+$/, ''),
+              caption: isLottieFile ? 'Lottie vector animation' : '',
+              conversionOptions: {
+                convertImagesToWebp: true,
+                convertVideosToAvif: true,
+              },
+            },
+            (job) => {
+              updateProgress(Math.max(12, job.percent), job.stage, job.outputFilename);
+            }
+          );
+
+          onStateChange(res.state);
+          uploadedCount += 1;
+          if (res.item.convertedTo === 'webp') webpCount += 1;
+          if (res.item.convertedTo === 'avif') avifCount += 1;
+          lastOutputName = res.item.filename;
+          lastFormat = res.item.convertedTo || 'original';
+          updateProgress(100, res.job.stage, res.item.filename);
+        } catch (err) {
+          failedCount += 1;
+          lastError = err instanceof Error ? err.message : 'Upload conversion failed';
         }
-        const kind: MediaKind = isLottieFile
-          ? 'lottie'
-          : mime.includes('svg')
-            ? 'vector'
-            : mime.includes('gif')
-              ? 'animated'
-              : mime.startsWith('image/')
-                ? 'image'
-                : mime.startsWith('audio/')
-                  ? 'audio'
-                  : mime.startsWith('video/')
-                    ? 'video'
-                    : 'document';
-        const res = await api.uploadMedia({
-          filename: file.name,
-          base64Data: dataUrl,
-          title: file.name.replace(/\.[^.]+$/, ''),
-          kind,
-          mimeType: isLottieFile && lowerName.endsWith('.json') ? 'application/json' : mime,
-          category: isLottieFile ? 'Animations' : 'Uploads',
-          tags: isLottieFile ? ['lottie', 'animation'] : [kind],
-          alt: file.name,
-          caption: isLottieFile ? 'Lottie vector animation' : '',
-        });
-        onStateChange(res.state);
-        uploadedCount += 1;
-        lastKind = kind;
-        lastName = file.name;
       }
-      if (uploadedCount === 1) {
-        showToast(`Uploaded "${lastName}" (${lastKind}) to Media Library`);
-      } else if (uploadedCount > 1) {
-        showToast(`Uploaded ${uploadedCount} files to Media Library`);
+
+      if (uploadedCount === 1 && failedCount === 0) {
+        const suffix =
+          lastFormat === 'webp'
+            ? ' (converted to WebP)'
+            : lastFormat === 'avif'
+              ? ' (converted to animated AVIF)'
+              : '';
+        showToast(`Imported "${lastOutputName}"${suffix}`);
+      } else if (uploadedCount > 0) {
+        const parts: string[] = [];
+        if (webpCount > 0) parts.push(`${webpCount} WebP`);
+        if (avifCount > 0) parts.push(`${avifCount} AVIF`);
+        const convNote = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+        const errNote = failedCount > 0 ? ` · ${failedCount} failed` : '';
+        showToast(`Imported ${uploadedCount} files${convNote}${errNote}`);
+      } else if (failedCount > 0) {
+        showToast(`Import failed: ${lastError}`);
       }
     } finally {
       setUploading(false);
+      setTimeout(() => {
+        setConversionProgress(null);
+      }, 900);
     }
   };
 
@@ -564,9 +679,21 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
               <span>Open Core Lightbox</span>
             </button>
           )}
+          <button
+            type="button"
+            data-testid="open-bulk-import-btn"
+            onClick={() => {
+              setBulkModalMode('all');
+              setBulkModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-violet-200 dark:border-violet-800 bg-violet-50/80 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 hover:bg-violet-100/80 dark:hover:bg-violet-950/70 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Bulk Import</span>
+          </button>
           <label className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white whitespace-nowrap shrink-0 cursor-pointer shadow-sm">
             <Upload className="w-3.5 h-3.5" />
-            <span>{uploading ? 'Uploading...' : 'Upload Media'}</span>
+            <span>{uploading ? 'Converting…' : 'Upload Media'}</span>
             <input type="file" multiple onChange={handleFileUpload} className="hidden" />
           </label>
         </div>
@@ -624,21 +751,112 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
           <div className="min-w-0">
             <div className="text-sm font-semibold text-slate-900 dark:text-white">
               {uploading
-                ? 'Encrypting & saving media to vault…'
+                ? 'Converting & optimizing media into vault…'
                 : isDraggingFiles
-                  ? 'Release to upload files into Media Library'
+                  ? 'Release to convert & import files into Media Library'
                   : 'Drag & drop media files here, or click to browse'}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Supports multi-file upload: Images, SVG vectors, GIFs, Video, Audio, PDF, and Lottie (.json / .lottie)
+              Auto-converts <strong className="text-sky-700 dark:text-sky-300">JPG / PNG → WebP</strong> and <strong className="text-violet-700 dark:text-violet-300">Video → Animated AVIF</strong> · Also supports SVG, GIF, Audio, PDF &amp; Lottie
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 shrink-0 group-hover:bg-sky-100 dark:group-hover:bg-sky-900/60 transition-colors">
-          <Upload className="w-3.5 h-3.5" />
-          <span>Browse Files</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setBulkModalMode('pictures');
+              setBulkModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/60 transition-colors cursor-pointer"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>Bulk Pictures</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setBulkModalMode('videos');
+              setBulkModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-950 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 hover:bg-violet-50 dark:hover:bg-violet-950/60 transition-colors cursor-pointer"
+          >
+            <Film className="w-3.5 h-3.5" />
+            <span>Bulk Videos</span>
+          </button>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 group-hover:bg-sky-100 dark:group-hover:bg-sky-900/60 transition-colors">
+            <Upload className="w-3.5 h-3.5" />
+            <span>Browse Files</span>
+          </span>
+        </div>
       </div>
+
+      {/* Live Single / Multi-File Conversion Progress Bar */}
+      {conversionProgress && (
+        <div
+          data-testid="media-conversion-progress-card"
+          className="rounded-xl border border-sky-200 dark:border-sky-800 bg-gradient-to-r from-sky-50 via-white to-violet-50 dark:from-sky-950/40 dark:via-slate-900 dark:to-violet-950/40 p-4 space-y-2.5 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-4 h-4 text-sky-600 dark:text-sky-400 animate-spin shrink-0" />
+              <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {conversionProgress.filename}
+                {conversionProgress.outputFilename !== conversionProgress.filename && (
+                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                    {' '}
+                    → {conversionProgress.outputFilename}
+                  </span>
+                )}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 ${
+                  conversionProgress.targetFormat === 'webp'
+                    ? 'bg-sky-100 dark:bg-sky-900/60 text-sky-700 dark:text-sky-300'
+                    : conversionProgress.targetFormat === 'avif'
+                      ? 'bg-violet-100 dark:bg-violet-900/60 text-violet-700 dark:text-violet-300'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {conversionProgress.badgeLabel}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-mono tabular-nums shrink-0">
+              {conversionProgress.totalFiles > 1 && (
+                <span className="text-slate-500 dark:text-slate-400">
+                  File {conversionProgress.currentIndex}/{conversionProgress.totalFiles}
+                </span>
+              )}
+              <span className="font-bold text-slate-900 dark:text-white">
+                {conversionProgress.filePercent}%
+              </span>
+            </div>
+          </div>
+
+          <div
+            role="progressbar"
+            aria-label={`Converting ${conversionProgress.filename}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={conversionProgress.filePercent}
+            className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"
+          >
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-sky-500 via-blue-500 to-violet-500 transition-all duration-150"
+              style={{ width: `${conversionProgress.filePercent}%` }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+            <span>{conversionProgress.stage}</span>
+            {conversionProgress.totalFiles > 1 && (
+              <span className="font-mono">Batch total: {conversionProgress.overallPercent}%</span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Storage Usage Meter (UIArc segmented breakdown by media type) */}
       {(() => {
@@ -1557,6 +1775,18 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                         )}
                       </div>
                     )}
+                    {item.convertedTo && (
+                      <div className="absolute bottom-2 left-2.5 px-2 py-0.5 rounded-md bg-slate-900/85 text-white text-[10px] font-mono font-semibold flex items-center gap-1">
+                        <span className={item.convertedTo === 'avif' ? 'text-violet-300' : 'text-sky-300'}>
+                          {item.convertedTo.toUpperCase()}
+                        </span>
+                        {item.originalSizeBytes && item.originalSizeBytes > item.compressedBytes && (
+                          <span className="text-emerald-300">
+                            −{computeSavingsPercent(item.originalSizeBytes, item.compressedBytes)}%
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="p-4 flex-1 flex flex-col justify-between gap-2">
@@ -1565,7 +1795,7 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
                         {item.title}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {item.category} · {item.kind} · {(item.compressedBytes / 1024).toFixed(1)} KB
+                        {item.category} · {item.convertedTo ? item.convertedTo.toUpperCase() : item.kind} · {(item.compressedBytes / 1024).toFixed(1)} KB
                         {memberOfCount > 0 && ` · In ${memberOfCount} ${memberOfCount === 1 ? 'gallery' : 'galleries'}`}
                         {fxActive && ` · ${item.effects?.preset !== 'none' ? item.effects?.preset : 'custom fx'}`}
                       </div>
@@ -1635,6 +1865,22 @@ export const MediaView: React.FC<MediaViewProps> = ({ state, onStateChange }) =>
           }}
         />
       )}
+      <BulkMediaImporterModal
+        open={bulkModalOpen}
+        initialMode={bulkModalMode}
+        state={state}
+        onStateChange={onStateChange}
+        onClose={() => setBulkModalOpen(false)}
+        onCompleted={({ importedCount, webpCount, avifCount, savedBytes, galleryName }) => {
+          const fmtParts: string[] = [];
+          if (webpCount > 0) fmtParts.push(`${webpCount} WebP`);
+          if (avifCount > 0) fmtParts.push(`${avifCount} AVIF`);
+          const fmtText = fmtParts.length > 0 ? ` (${fmtParts.join(', ')})` : '';
+          const saveText = savedBytes > 0 ? ` · saved ${formatByteSize(savedBytes)}` : '';
+          const galText = galleryName ? ` · created gallery "${galleryName}"` : '';
+          showToast(`Bulk imported ${importedCount} items${fmtText}${saveText}${galText}`);
+        }}
+      />
     </div>
   );
 };

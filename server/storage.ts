@@ -2654,22 +2654,27 @@ export class FlatFileCmsStore {
     };
   }
 
-  public saveUploadedMedia(filename: string, base64Data: string): { url: string; sizeBytes: number } {
+  public saveUploadedMediaBuffer(
+    filename: string,
+    rawBuf: Buffer,
+    maxBytes = 24 * 1024 * 1024
+  ): { url: string; sizeBytes: number; storedFilename: string } {
     const cleanBase = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
     const ext = path.extname(cleanBase).toLowerCase();
     const allowedExtensions = new Set([
       '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg',
-      '.mp4', '.webm', '.ogg', '.mp3', '.wav', '.m4a', '.flac',
+      '.mp4', '.webm', '.ogg', '.ogv', '.mov', '.m4v', '.mp3', '.wav', '.m4a', '.flac',
       '.pdf', '.txt', '.csv', '.json', '.lottie', '.epub', '.zip',
     ]);
     if (!ext || !allowedExtensions.has(ext)) {
       throw new Error(`Unsupported or unsafe file extension "${ext || '(none)'}".`);
     }
-    const stripped = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
-    let buf: Buffer = Buffer.from(stripped, 'base64');
-    const maxBytes = 10 * 1024 * 1024;
+    let buf: Buffer = rawBuf;
+    if (buf.length === 0) {
+      throw new Error('Uploaded file is empty.');
+    }
     if (buf.length > maxBytes) {
-      throw new Error('Uploaded file exceeds maximum allowed size (10 MB).');
+      throw new Error(`Uploaded file exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB).`);
     }
     if (ext === '.svg') {
       const sanitizedSvg = sanitizeSvgMarkup(buf.toString('utf8'));
@@ -2692,12 +2697,23 @@ export class FlatFileCmsStore {
         }
       }
     }
-    const uniqueName = `${Date.now()}_${cleanBase}`;
+    const uniqueName = `${Date.now()}_${crypto.randomBytes(3).toString('hex')}_${cleanBase}`;
     const dest = safeResolve(this.dirs.media, uniqueName);
     fs.writeFileSync(dest, buf);
     return {
       url: `/api/media/file/${encodeURIComponent(uniqueName)}`,
       sizeBytes: buf.length,
+      storedFilename: uniqueName,
+    };
+  }
+
+  public saveUploadedMedia(filename: string, base64Data: string): { url: string; sizeBytes: number } {
+    const stripped = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+    const buf: Buffer = Buffer.from(stripped, 'base64');
+    const saved = this.saveUploadedMediaBuffer(filename, buf, 10 * 1024 * 1024);
+    return {
+      url: saved.url,
+      sizeBytes: saved.sizeBytes,
     };
   }
 
