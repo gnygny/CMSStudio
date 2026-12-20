@@ -512,6 +512,11 @@ export const LampEffectBlockEditor: React.FC<{
         className="relative overflow-hidden rounded-xl border border-slate-800 min-h-[175px] flex flex-col items-center justify-end p-5"
         style={{ backgroundColor: cfg.bgColor, color: cfg.textColor }}
       >
+        {cfg.fullWidth && (
+          <span className="absolute top-2.5 right-2.5 z-20 px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-semibold uppercase tracking-wider text-cyan-200">
+            Full Width
+          </span>
+        )}
         <div
           className="absolute top-6 left-1/2 -translate-x-1/2 h-0.5 rounded-full"
           style={{
@@ -657,6 +662,14 @@ export const LampEffectBlockEditor: React.FC<{
             onChange={(e) => patch({ animateOnScroll: e.target.checked })}
           />
           <span>Illuminate on scroll</span>
+        </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer sm:col-span-2">
+          <input
+            type="checkbox"
+            checked={Boolean(cfg.fullWidth)}
+            onChange={(e) => patch({ fullWidth: e.target.checked })}
+          />
+          <span>Full Width (Edge-to-Edge)</span>
         </label>
       </div>
     </div>

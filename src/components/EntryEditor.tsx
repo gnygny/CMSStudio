@@ -101,6 +101,8 @@ import {
 } from '../utils/fullscreenMedia';
 import { ThreeJsSceneBlockEditor } from './ThreeJsSceneBlockEditor';
 import { createDefaultThreeJsSceneConfig } from '../utils/threeJsScene';
+import { AudioReaderBlockEditor } from './AudioReaderBlockEditor';
+import { createDefaultAudioReaderConfig } from '../utils/audioReader';
 import { ImgAutoParallaxControls, ImgAutoParallaxPreview } from './ImgAutoParallaxPreview';
 import { normalizeImgAutoParallaxConfig } from '../utils/imgAutoParallax';
 import {
@@ -278,6 +280,7 @@ const BLOCK_OPTIONS: Array<{
   { type: 'disintegrating_gallery', label: 'Disintegrating Gallery', group: 'Media & Embeds' },
   { type: 'flickity_slider', label: 'Flickity Slider', group: 'Media & Embeds' },
   { type: 'music_player', label: 'Music Player', group: 'Media & Embeds' },
+  { type: 'audio_reader', label: 'Reader', group: 'Media & Embeds' },
   { type: 'media', label: 'Plyr Audio/Video', group: 'Media & Embeds' },
   { type: 'responsive_embed', label: 'Responsive Embed', group: 'Media & Embeds' },
   { type: 'social_embed', label: 'Social Embed', group: 'Media & Embeds' },
@@ -627,7 +630,25 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                                           ? {
                                                                                               threeJsScene: createDefaultThreeJsSceneConfig(),
                                                                                             }
-                                                                                          : type === 'media'
+                                                                                          : type === 'audio_reader'
+                                                                                            ? (() => {
+                                                                                                const firstAudio = state.media.find(
+                                                                                                  (m) =>
+                                                                                                    m.kind === 'audio' ||
+                                                                                                    /\.(mp3|wav|ogg|m4a|flac|aac)(\?|$)/i.test(
+                                                                                                      m.url
+                                                                                                    )
+                                                                                                );
+                                                                                                return {
+                                                                                                  audioReader: createDefaultAudioReaderConfig(
+                                                                                                    firstAudio?.url || '/api/media/demo-audio',
+                                                                                                    firstAudio
+                                                                                                      ? firstAudio.filename.replace(/\.[^.]+$/, '')
+                                                                                                      : 'Audio Track'
+                                                                                                  ),
+                                                                                                };
+                                                                                              })()
+                                                                                            : type === 'media'
                                                         ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
                                                         : type === 'quote'
                                                           ? { text: '', author: '' }
@@ -1002,7 +1023,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 capitalize truncate">
-                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type.replace(/_/g, ' ')}
+                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
                 </span>
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
@@ -2247,6 +2268,14 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             onChange={(threeJsScene) => patchBlock({ threeJsScene })}
           />
         );
+      case 'audio_reader':
+        return (
+          <AudioReaderBlockEditor
+            value={block.data.audioReader}
+            media={state.media}
+            onChange={(audioReader) => patchBlock({ audioReader })}
+          />
+        );
       case 'custom_file':
       default:
         return (
@@ -2580,7 +2609,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           {idx + 1}
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 capitalize truncate">
-                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : `${block.type.replace(/_/g, ' ')} block`}
+                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">

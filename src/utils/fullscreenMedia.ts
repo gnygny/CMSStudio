@@ -149,9 +149,11 @@ export function renderFullscreenMediaStaticHtml(
 
   if (cfg.backdropMode === 'fixed-page') {
     const fgBlock = nestedHtml
-      ? `<div class="vsl-fsm-stage"><div class="vsl-fsm-content${cfg.contentSurfaceOpacity > 0 ? ' has-surface' : ''}">${nestedHtml}</div></div>`
+      ? `<div class="vsl-fsm-stage"${scrollAttr}><div class="vsl-fsm-content${cfg.contentSurfaceOpacity > 0 ? ' has-surface' : ''}">${nestedHtml}</div></div>`
       : '';
-    return `<section class="vsl-fullscreen-media${modeCls}${alignCls}" data-vsl-fullscreen-media="true" data-fsm-mode="fixed-page"${scrollAttr} style="${escapeHtml(vars)}"><div class="vsl-fsm-fixed-layer" aria-hidden="true">${mediaEl}<div class="vsl-fsm-overlay"></div></div>${fgBlock}</section>`;
+    // Omit scrollAttr on the outer fixed-page section so scroll-reveal transforms cannot trap position:fixed.
+    // Inline CSS variables directly on .vsl-fsm-fixed-layer so they persist after portaling to document.body.
+    return `<section class="vsl-fullscreen-media${modeCls}${alignCls}" data-vsl-fullscreen-media="true" data-fsm-mode="fixed-page" style="${escapeHtml(vars)}"><div class="vsl-fsm-fixed-layer" data-vsl-fsm-fixed-layer="true" style="${escapeHtml(vars)}" aria-hidden="true">${mediaEl}<div class="vsl-fsm-overlay"></div></div>${fgBlock}</section>`;
   }
 
   return `<section class="vsl-fullscreen-media${modeCls}${alignCls}" data-vsl-fullscreen-media="true" data-fsm-mode="section"${scrollAttr} style="${escapeHtml(vars)}"><div class="vsl-fsm-bg-layer" aria-hidden="true">${mediaEl}<div class="vsl-fsm-overlay"></div></div><div class="vsl-fsm-stage"><div class="vsl-fsm-content${cfg.contentSurfaceOpacity > 0 ? ' has-surface' : ''}">${nestedHtml}</div></div></section>`;
@@ -160,6 +162,9 @@ export function renderFullscreenMediaStaticHtml(
 export function buildFullscreenMediaStaticCss(): string {
   return `
 /* Fullscreen Media Background Block (Video / Image with Transparency & Nested Block Compatibility) */
+html, body {
+  overflow-x: clip;
+}
 .vsl-fullscreen-media {
   position: relative;
   width: 100vw;
@@ -173,15 +178,20 @@ export function buildFullscreenMediaStaticCss(): string {
   flex-direction: column;
   justify-content: center;
   color: var(--vsl-fsm-fg, #f8fafc);
-  isolation: isolate;
 }
 .vsl-fullscreen-media.is-section {
   overflow: hidden;
   background: #020617;
+  isolation: isolate;
 }
 .vsl-fullscreen-media.is-fixed-page {
   min-height: auto;
   background: transparent;
+  isolation: auto;
+  transform: none !important;
+  opacity: 1 !important;
+  margin-top: 0;
+  margin-bottom: 0;
 }
 .vsl-fsm-bg-layer {
   position: absolute;
@@ -193,7 +203,9 @@ export function buildFullscreenMediaStaticCss(): string {
 .vsl-fsm-fixed-layer {
   position: fixed;
   inset: 0;
-  z-index: -1;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
   overflow: hidden;
   pointer-events: none;
   background: #020617;
@@ -262,12 +274,31 @@ export function buildFullscreenMediaStaticCss(): string {
 .vsl-fsm-content h1, .vsl-fsm-content h2, .vsl-fsm-content h3, .vsl-fsm-content h4, .vsl-fsm-content p {
   color: inherit;
 }
-body.vsl-has-fixed-media-bg {
+html.vsl-has-fixed-media-html,
+html:has([data-fsm-mode="fixed-page"]) {
+  background: #020617;
+}
+body.vsl-has-fixed-media-bg,
+body:has([data-fsm-mode="fixed-page"]) {
+  background: transparent !important;
+  position: relative;
+}
+body.vsl-has-fixed-media-bg header.site-header,
+body:has([data-fsm-mode="fixed-page"]) header.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+body.vsl-has-fixed-media-bg main#main-content,
+body:has([data-fsm-mode="fixed-page"]) main#main-content {
+  position: relative;
+  z-index: 10;
   background: transparent !important;
 }
-body.vsl-has-fixed-media-bg main#main-content {
+body.vsl-has-fixed-media-bg footer.site-footer,
+body:has([data-fsm-mode="fixed-page"]) footer.site-footer {
   position: relative;
-  z-index: 2;
+  z-index: 10;
 }
 @media (max-width: 640px) {
   .vsl-fullscreen-media.is-section {
@@ -279,12 +310,19 @@ body.vsl-has-fixed-media-bg main#main-content {
 
 export function buildFullscreenMediaStaticJs(): string {
   return `
-  // Fullscreen Media Background Runtime (controls-free video playback + fixed-page compatibility)
+  // Fullscreen Media Background Runtime (controls-free video playback + fixed-page backdrop portal)
   document.querySelectorAll('[data-vsl-fullscreen-media="true"]').forEach(function(section) {
+    var mediaRoot = section;
     if (section.getAttribute('data-fsm-mode') === 'fixed-page') {
+      document.documentElement.classList.add('vsl-has-fixed-media-html');
       document.body.classList.add('vsl-has-fixed-media-bg');
+      var fixedLayer = section.querySelector('.vsl-fsm-fixed-layer');
+      if (fixedLayer && fixedLayer.parentNode !== document.body) {
+        document.body.insertBefore(fixedLayer, document.body.firstChild);
+        mediaRoot = fixedLayer;
+      }
     }
-    var vid = section.querySelector('video.vsl-fsm-media');
+    var vid = mediaRoot.querySelector('video.vsl-fsm-media');
     if (!vid) return;
     vid.controls = false;
     vid.muted = true;

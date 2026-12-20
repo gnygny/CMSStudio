@@ -1,9 +1,10 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { DEMO_AUDIO_SPECS, getDemoAudioBuffer, resolveDemoAudioIdFromUrl } from './demoAudio';
 import { SAMPLE_LOTTIE_ORBIT_JSON } from '../src/utils/lottieRenderer';
-import type { CmsStateBundle, EpubExportOptions, MenuItemNode, PageEntry, PostEntry } from '../src/types/cms';
+import type { ContentBlock, CmsStateBundle, EpubExportOptions, MenuItemNode, PageEntry, PostEntry } from '../src/types/cms';
 import { escapeHtml, markdownToSafeHtml, renderEntryBodyHtml, sanitizeUrl } from '../src/utils/content';
 import {
   buildImageFilterCss,
@@ -54,7 +55,13 @@ import {
   TICKER_PLUGIN_ID,
   TOP_TO_PAGE_PLUGIN_ID,
 } from '../src/utils/sitePlugins';
-import { sanitizeCustomHeadHtml } from '../src/utils/advancedBlocks';
+import {
+  isSafeHttpEmbedUrl,
+  normalizeResponsiveEmbed,
+  normalizeSocialEmbed,
+  resolveSocialEmbed,
+  sanitizeCustomHeadHtml,
+} from '../src/utils/advancedBlocks';
 import { analyzeDeepVaultExport, analyzeExportFeatures } from '../src/utils/exportAnalyzer';
 import {
   buildClientPdfInvoiceHelperJs,
@@ -69,7 +76,11 @@ import {
 import { renderIconSvg } from '../src/utils/iconLibrary';
 import { renderCardStackStaticHtml } from '../src/utils/uiArcBlocks';
 import { buildStaticInteractionSoundsRuntimeJs } from '../src/utils/interactionSounds';
-import { buildThreeJsStaticModuleJs } from '../src/utils/threeJsScene';
+import {
+  buildThreeJsStaticModuleJs,
+  extractCustomThreeJsScenesFromState,
+} from '../src/utils/threeJsScene';
+import { buildAudioReaderStaticModuleJs } from '../src/utils/audioReader';
 import { wrapImgWithAutoParallax } from '../src/utils/imgAutoParallax';
 import {
   buildCustomPointerStaticCss,
@@ -97,6 +108,7 @@ function resolveUiArcExportFlags(
     videoHero: manifest.hasVideoHero,
     fullscreenMedia: manifest.hasFullscreenMedia,
     threeJsScene: manifest.hasThreeJsScene,
+    audioReader: manifest.hasAudioReader,
     imgAutoParallax: manifest.hasImgAutoParallax,
     fullWidthMedia: manifest.hasFullWidthMedia,
     megaMenuMorph: manifest.hasMegaMenuMorph,
@@ -258,14 +270,96 @@ ${body}
 </urlset>`;
 }
 
-const EXPORTED_STRICT_CSP =
-  "default-src 'self'; img-src 'self' data: https:; media-src 'self' data: https:; font-src 'self' data: https:; connect-src 'self' https://api.coingecko.com; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' https://www.openstreetmap.org; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+const BASE_SOCIAL_FRAME_ORIGINS = [
+  'https://www.openstreetmap.org',
+  'https://platform.twitter.com',
+  'https://syndication.twitter.com',
+  'https://www.youtube-nocookie.com',
+  'https://www.youtube.com',
+  'https://player.vimeo.com',
+  'https://www.instagram.com',
+  'https://www.tiktok.com',
+  'https://open.spotify.com',
+  'https://w.soundcloud.com',
+  'https://www.linkedin.com',
+  'https://embed.bsky.app',
+];
+
+function collectEmbedOriginsFromBlocks(
+  blocks: ContentBlock[] | undefined,
+  frameOrigins: Set<string>,
+  connectOrigins: Set<string>,
+  depth = 0
+): void {
+  if (!Array.isArray(blocks) || depth > 4) return;
+  for (const b of blocks) {
+    if (!b || typeof b !== 'object') continue;
+    if (b.type === 'social_embed') {
+      const cfg = normalizeSocialEmbed(b.data?.socialEmbed);
+      const resolved = resolveSocialEmbed(cfg);
+      if (resolved.embedSrc && isSafeHttpEmbedUrl(resolved.embedSrc)) {
+        try {
+          const parsed = new URL(resolved.embedSrc);
+          if (parsed.protocol === 'https:') frameOrigins.add(parsed.origin);
+        } catch {
+          // ignore malformed URL
+        }
+      }
+      if (resolved.blueskyResolve) {
+        connectOrigins.add('https://public.api.bsky.app');
+      }
+    } else if (b.type === 'responsive_embed') {
+      const cfg = normalizeResponsiveEmbed(b.data?.responsiveEmbed);
+      if (cfg.url && isSafeHttpEmbedUrl(cfg.url)) {
+        try {
+          const parsed = new URL(cfg.url);
+          if (parsed.protocol === 'https:') frameOrigins.add(parsed.origin);
+        } catch {
+          // ignore malformed URL
+        }
+      }
+    } else if (b.type === 'layout_grid' && Array.isArray(b.data?.layoutGrid?.columns)) {
+      for (const col of b.data.layoutGrid.columns) {
+        collectEmbedOriginsFromBlocks(col?.blocks, frameOrigins, connectOrigins, depth + 1);
+      }
+    } else if (b.type === 'fullscreen_media' && Array.isArray(b.data?.fullscreenMedia?.blocks)) {
+      collectEmbedOriginsFromBlocks(b.data.fullscreenMedia.blocks, frameOrigins, connectOrigins, depth + 1);
+    } else if (b.type === 'resizable_box' && Array.isArray(b.data?.resizableBox?.blocks)) {
+      collectEmbedOriginsFromBlocks(b.data.resizableBox.blocks, frameOrigins, connectOrigins, depth + 1);
+    } else if (b.type === 'tabs' && Array.isArray(b.data?.tabsBlock?.tabs)) {
+      for (const tab of b.data.tabsBlock.tabs) {
+        collectEmbedOriginsFromBlocks(tab?.blocks, frameOrigins, connectOrigins, depth + 1);
+      }
+    }
+  }
+}
+
+export function buildExportedStrictCsp(state?: CmsStateBundle): string {
+  const frameOrigins = new Set<string>(BASE_SOCIAL_FRAME_ORIGINS);
+  const connectOrigins = new Set<string>(['https://api.coingecko.com']);
+  if (state) {
+    for (const p of state.posts || []) {
+      if (p.status === 'published' && !p.hidden) {
+        collectEmbedOriginsFromBlocks(p.blocks, frameOrigins, connectOrigins);
+      }
+    }
+    for (const pg of state.pages || []) {
+      if (pg.status === 'published' && !pg.hidden) {
+        collectEmbedOriginsFromBlocks(pg.blocks, frameOrigins, connectOrigins);
+      }
+    }
+  }
+  const connectList = ['\'self\'', ...connectOrigins].join(' ');
+  const frameList = ['\'self\'', ...frameOrigins].join(' ');
+  return `default-src 'self'; img-src 'self' data: https:; media-src 'self' data: https:; font-src 'self' data: https:; connect-src ${connectList}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src ${frameList}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`;
+}
 
 function escapeNginxRegex(pathStr: string): string {
   return pathStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function generateWebServerConfigs(state: CmsStateBundle): Record<string, string> {
+  const exportedCsp = buildExportedStrictCsp(state);
   const safeAliases = (state.aliases || [])
     .map((a) => ({
       fromPath: sanitizeAliasPath(a.fromPath),
@@ -309,7 +403,7 @@ export function generateWebServerConfigs(state: CmsStateBundle): Record<string, 
           headers: [
             { key: 'X-Content-Type-Options', value: 'nosniff' },
             { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
-            { key: 'Referrer-Policy', value: 'no-referrer' },
+            { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
             { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
             { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
             { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
@@ -317,7 +411,7 @@ export function generateWebServerConfigs(state: CmsStateBundle): Record<string, 
               key: 'Permissions-Policy',
               value: 'interest-cohort=(), camera=(), microphone=(), geolocation=()',
             },
-            { key: 'Content-Security-Policy', value: EXPORTED_STRICT_CSP },
+            { key: 'Content-Security-Policy', value: exportedCsp },
           ],
         },
         {
@@ -357,12 +451,12 @@ ErrorDocument 404 /404.html
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
-  Header always set Referrer-Policy "no-referrer"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Cross-Origin-Opener-Policy "same-origin"
   Header always set Cross-Origin-Resource-Policy "same-origin"
   Header always set X-Permitted-Cross-Domain-Policies "none"
   Header always set Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
-  Header always set Content-Security-Policy "${EXPORTED_STRICT_CSP}"
+  Header always set Content-Security-Policy "${exportedCsp}"
   <FilesMatch "\\.(css|js|svg|webp|avif|png|jpe?g|gif|woff2)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
@@ -408,12 +502,12 @@ server {
 
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "SAMEORIGIN" always;
-    add_header Referrer-Policy "no-referrer" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Cross-Origin-Opener-Policy "same-origin" always;
     add_header Cross-Origin-Resource-Policy "same-origin" always;
     add_header X-Permitted-Cross-Domain-Policies "none" always;
     add_header Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()" always;
-    add_header Content-Security-Policy "${EXPORTED_STRICT_CSP}" always;
+    add_header Content-Security-Policy "${exportedCsp}" always;
 
 ${aliasRulesNginx || '    # No aliases configured'}
 
@@ -438,12 +532,12 @@ ${aliasRulesNginx || '    # No aliases configured'}
     header {
         X-Content-Type-Options "nosniff"
         X-Frame-Options "SAMEORIGIN"
-        Referrer-Policy "no-referrer"
+        Referrer-Policy "strict-origin-when-cross-origin"
         Cross-Origin-Opener-Policy "same-origin"
         Cross-Origin-Resource-Policy "same-origin"
         X-Permitted-Cross-Domain-Policies "none"
         Permissions-Policy "interest-cohort=(), camera=(), microphone=(), geolocation=()"
-        Content-Security-Policy "${EXPORTED_STRICT_CSP}"
+        Content-Security-Policy "${exportedCsp}"
     }
     @assets path /assets/*
     header @assets Cache-Control "public, max-age=31536000, immutable"
@@ -482,12 +576,12 @@ ${aliasRulesCaddy || '    # No aliases configured'}
       <customHeaders>
         <add name="X-Content-Type-Options" value="nosniff" />
         <add name="X-Frame-Options" value="SAMEORIGIN" />
-        <add name="Referrer-Policy" value="no-referrer" />
+        <add name="Referrer-Policy" value="strict-origin-when-cross-origin" />
         <add name="Cross-Origin-Opener-Policy" value="same-origin" />
         <add name="Cross-Origin-Resource-Policy" value="same-origin" />
         <add name="X-Permitted-Cross-Domain-Policies" value="none" />
         <add name="Permissions-Policy" value="interest-cohort=(), camera=(), microphone=(), geolocation=()" />
-        <add name="Content-Security-Policy" value="${escapeHtml(EXPORTED_STRICT_CSP)}" />
+        <add name="Content-Security-Policy" value="${escapeHtml(exportedCsp)}" />
       </customHeaders>
     </httpProtocol>${
       aliasRulesIis
@@ -501,12 +595,12 @@ ${aliasRulesCaddy || '    # No aliases configured'}
   const netlifyHeaders = `/*
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN
-  Referrer-Policy: no-referrer
+  Referrer-Policy: strict-origin-when-cross-origin
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   X-Permitted-Cross-Domain-Policies: none
   Permissions-Policy: interest-cohort=(), camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: ${EXPORTED_STRICT_CSP}
+  Content-Security-Policy: ${exportedCsp}
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
@@ -3513,6 +3607,7 @@ function buildHtmlDocument(
     pageContext?: PageRenderContext;
     mapAssetUrl?: (url: string, depth?: string) => string;
     hasThreeJsScene?: boolean;
+    hasAudioReader?: boolean;
   }
 ): string {
   const theme =
@@ -3752,7 +3847,7 @@ function buildHtmlDocument(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="referrer" content="no-referrer" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="${escapeHtml(modes.light.canvas)}" />
   <title>${escapeHtml(title)}</title>
@@ -3805,6 +3900,10 @@ function buildHtmlDocument(
   <script src="${depthPrefix}assets/site-fx.js${vQuery}" defer></script>${
     docOpts?.hasThreeJsScene
       ? `\n  <script type="module" src="${depthPrefix}assets/three-scenes.js${vQuery}"></script>`
+      : ''
+  }${
+    docOpts?.hasAudioReader
+      ? `\n  <script type="module" src="${depthPrefix}assets/audio-readers.js${vQuery}"></script>`
       : ''
   }
 </body>
@@ -3914,7 +4013,16 @@ export async function buildStaticSiteZip(
 
   // Bundle self-hosted Three.js ES modules ONLY when published content uses threejs_scene
   if (deepAudit.manifest.hasThreeJsScene) {
-    const threeDir = path.resolve(process.cwd(), 'node_modules', 'three', 'build');
+    let threeDir = path.resolve(process.cwd(), 'node_modules', 'three', 'build');
+    try {
+      const localReq = createRequire(import.meta.url);
+      const resolvedModule = localReq.resolve('three/build/three.module.js');
+      if (resolvedModule) {
+        threeDir = path.dirname(resolvedModule);
+      }
+    } catch {
+      // Fallback to cwd node_modules/three/build
+    }
     const threeFiles = ['three.module.js', 'three.core.js'];
     for (const fname of threeFiles) {
       const srcPath = path.join(threeDir, fname);
@@ -3929,7 +4037,39 @@ export async function buildStaticSiteZip(
         }
       }
     }
-    addText('assets/three-scenes.js', buildThreeJsStaticModuleJs());
+    const customThreeScenes = extractCustomThreeJsScenesFromState(state);
+    addText('assets/three-scenes.js', buildThreeJsStaticModuleJs(customThreeScenes));
+  }
+
+  // Bundle self-hosted WaveSurfer.js ES module ONLY when published content uses audio_reader
+  if (deepAudit.manifest.hasAudioReader) {
+    let waveSrcPath = path.resolve(
+      process.cwd(),
+      'node_modules',
+      'wavesurfer.js',
+      'dist',
+      'wavesurfer.esm.js'
+    );
+    try {
+      const localReq = createRequire(import.meta.url);
+      const resolvedWave = localReq.resolve('wavesurfer.js/dist/wavesurfer.esm.js');
+      if (resolvedWave) {
+        waveSrcPath = resolvedWave;
+      }
+    } catch {
+      // Fallback to cwd node_modules/wavesurfer.js/dist/wavesurfer.esm.js
+    }
+    if (fs.existsSync(waveSrcPath)) {
+      const bin = fs.readFileSync(waveSrcPath);
+      zip.file('assets/wavesurfer.esm.js', bin);
+      files['assets/wavesurfer.esm.js'] = '[wavesurfer-esm-module]';
+      if (publicBuildDir) {
+        const outPath = path.resolve(publicBuildDir, 'assets', 'wavesurfer.esm.js');
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, bin);
+      }
+    }
+    addText('assets/audio-readers.js', buildAudioReaderStaticModuleJs());
   }
 
   // Webserver compatibility configs (Apache, Nginx, Caddy, IIS, Netlify/Cloudflare)
@@ -4002,6 +4142,7 @@ export async function buildStaticSiteZip(
     buildStamp,
     mapAssetUrl,
     hasThreeJsScene: deepAudit.manifest.hasThreeJsScene,
+    hasAudioReader: deepAudit.manifest.hasAudioReader,
   };
   const searchIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 

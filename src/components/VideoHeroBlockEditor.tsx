@@ -175,11 +175,13 @@ export const VideoHeroBlockEditor: React.FC<VideoHeroBlockEditorProps> = ({
   const txt = cfg.textOverlay;
   const scrimBg = resolveVideoHeroOverlayBackground(cfg);
   const previewHeight =
-    cfg.heightPreset === 'compact'
-      ? 240
-      : cfg.heightPreset === 'tall' || cfg.heightPreset === 'viewport'
-        ? 340
-        : 290;
+    cfg.heightPreset === 'custom'
+      ? Math.max(140, Math.min(440, Math.round(cfg.customHeightPx * 0.6)))
+      : cfg.heightPreset === 'compact'
+        ? 240
+        : cfg.heightPreset === 'tall' || cfg.heightPreset === 'viewport'
+          ? 340
+          : 290;
 
   const justifyContent =
     txt.position === 'top' ? 'flex-start' : txt.position === 'bottom' ? 'flex-end' : 'center';
@@ -593,44 +595,30 @@ export const VideoHeroBlockEditor: React.FC<VideoHeroBlockEditorProps> = ({
           <label className={labelCls}>
             Hero Height
             <select
+              data-testid="video-hero-height-select"
               value={cfg.heightPreset}
               onChange={(e) => patch({ heightPreset: e.target.value as VideoHeroHeightPreset })}
               className={`${inputCls} mt-1`}
             >
               {VIDEO_HERO_HEIGHT_PRESETS.map((h) => (
                 <option key={h.id} value={h.id}>
-                  {h.label}
+                  {h.id === 'custom' ? `Custom Pixels (${cfg.customHeightPx}px)` : h.label}
                 </option>
               ))}
             </select>
           </label>
 
-          {cfg.heightPreset === 'custom' ? (
-            <label className={labelCls}>
-              Custom Height (<span className="tabular-nums">{cfg.customHeightPx}px</span>)
-              <input
-                type="range"
-                min={240}
-                max={960}
-                step={20}
-                value={cfg.customHeightPx}
-                onChange={(e) => patch({ customHeightPx: Number(e.target.value) })}
-                className="w-full mt-2 accent-indigo-600"
-              />
-            </label>
-          ) : (
-            <label className={labelCls}>
-              Video Framing
-              <select
-                value={cfg.objectFit}
-                onChange={(e) => patch({ objectFit: e.target.value as 'cover' | 'contain' })}
-                className={`${inputCls} mt-1`}
-              >
-                <option value="cover">Cover (Fill Frame)</option>
-                <option value="contain">Contain (Letterbox)</option>
-              </select>
-            </label>
-          )}
+          <label className={labelCls}>
+            Video Framing
+            <select
+              value={cfg.objectFit}
+              onChange={(e) => patch({ objectFit: e.target.value as 'cover' | 'contain' })}
+              className={`${inputCls} mt-1`}
+            >
+              <option value="cover">Cover (Fill Frame)</option>
+              <option value="contain">Contain (Letterbox)</option>
+            </select>
+          </label>
 
           <label className={labelCls}>
             Corner Radius (<span className="tabular-nums">{cfg.borderRadiusPx}px</span>)
@@ -660,6 +648,76 @@ export const VideoHeroBlockEditor: React.FC<VideoHeroBlockEditorProps> = ({
             </select>
           </label>
         </div>
+
+        {cfg.heightPreset === 'custom' && (
+          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="video-hero-custom-px" className={labelCls}>
+                Custom Height (Pixels)
+              </label>
+              <div className="flex items-center gap-1.5">
+                {[240, 420, 600, 800].map((px) => (
+                  <button
+                    key={px}
+                    type="button"
+                    onClick={() => patch({ customHeightPx: px })}
+                    className={`px-2 py-0.5 text-[11px] font-medium tabular-nums rounded border transition-colors ${
+                      cfg.customHeightPx === px
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                    }`}
+                  >
+                    {px}px
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="relative w-28 shrink-0">
+                <input
+                  id="video-hero-custom-px"
+                  data-testid="video-hero-custom-height-input"
+                  type="number"
+                  min={120}
+                  max={2400}
+                  step={10}
+                  value={cfg.customHeightPx}
+                  onChange={(e) => {
+                    const parsed = parseInt(e.target.value, 10);
+                    if (Number.isFinite(parsed)) {
+                      patch({ customHeightPx: parsed });
+                    }
+                  }}
+                  onBlur={(e) => {
+                    const parsed = parseInt(e.target.value, 10);
+                    patch({
+                      customHeightPx: Number.isFinite(parsed)
+                        ? Math.max(120, Math.min(2400, parsed))
+                        : 520,
+                    });
+                  }}
+                  className={`${inputCls} pr-8 tabular-nums font-medium`}
+                />
+                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400">
+                  px
+                </span>
+              </div>
+              <input
+                type="range"
+                min={120}
+                max={1400}
+                step={10}
+                value={Math.min(1400, Math.max(120, cfg.customHeightPx))}
+                onChange={(e) => patch({ customHeightPx: Number(e.target.value) })}
+                className="flex-1 accent-indigo-600"
+                aria-label="Custom height in pixels"
+              />
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                120–2400px
+              </span>
+            </div>
+          </div>
+        )}
 
         {cfg.overlayStyle !== 'none' && (
           <div className="grid grid-cols-2 gap-3">

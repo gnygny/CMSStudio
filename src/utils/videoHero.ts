@@ -64,7 +64,7 @@ export const VIDEO_HERO_HEIGHT_PRESETS: Array<{
   { id: 'cinematic', label: 'Cinematic (520px)' },
   { id: 'tall', label: 'Tall Editorial (680px)' },
   { id: 'viewport', label: 'Full Viewport (88vh)' },
-  { id: 'custom', label: 'Custom Height' },
+  { id: 'custom', label: 'Custom Pixels (px)' },
 ];
 
 const VALID_TRANSITIONS = new Set<VideoHeroTransitionEffect>(
@@ -226,7 +226,7 @@ export function normalizeVideoHeroConfig(raw?: Partial<VideoHeroConfig>): VideoH
     transitionEasing,
     playbackRate: Math.round(clampNum(raw?.playbackRate, 0.5, 2.0, base.playbackRate) * 100) / 100,
     heightPreset,
-    customHeightPx: Math.round(clampNum(raw?.customHeightPx, 240, 960, base.customHeightPx)),
+    customHeightPx: Math.round(clampNum(raw?.customHeightPx, 120, 2400, base.customHeightPx)),
     objectFit: raw?.objectFit === 'contain' ? 'contain' : 'cover',
     borderRadiusPx: Math.round(clampNum(raw?.borderRadiusPx, 0, 36, base.borderRadiusPx)),
     fullBleed: Boolean(raw?.fullBleed),

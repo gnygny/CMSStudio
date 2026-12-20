@@ -302,9 +302,9 @@ export const SocialEmbedBlockEditor: React.FC<{
   const patch = (u: Partial<SocialEmbedConfig>) => onChange(normalizeSocialEmbed({ ...cfg, ...u }));
   const parsed = resolveSocialEmbed(cfg);
 
-  const handleUrlChange = (url: string) => {
-    const detected = detectSocialPlatformFromUrl(url);
-    patch({ url, ...(detected ? { platform: detected } : {}) });
+  const handleUrlChange = (rawVal: string) => {
+    const detected = detectSocialPlatformFromUrl(rawVal);
+    patch({ url: rawVal, ...(detected ? { platform: detected } : {}) });
   };
 
   return (
@@ -313,7 +313,7 @@ export const SocialEmbedBlockEditor: React.FC<{
         <div>
           <label className="block text-[11px] text-[var(--muted)] mb-1">Social Network</label>
           <select
-            value={cfg.platform}
+            value={parsed.platform}
             onChange={(e) => patch({ platform: e.target.value as SocialEmbedPlatform })}
             className="input-base text-xs"
           >
@@ -325,22 +325,24 @@ export const SocialEmbedBlockEditor: React.FC<{
           </select>
         </div>
         <div className="sm:col-span-2">
-          <label className="block text-[11px] text-[var(--muted)] mb-1">Post / Video / Audio URL (auto-detects network)</label>
+          <label className="block text-[11px] text-[var(--muted)] mb-1">
+            Post URL or Embed Code (X/Twitter, YouTube, Instagram, TikTok, LinkedIn, Bluesky, Mastodon, Spotify, SoundCloud, Vimeo)
+          </label>
           <input
-            type="url"
+            type="text"
             value={cfg.url}
             onChange={(e) => handleUrlChange(e.target.value)}
-            placeholder="https://www.youtube.com/watch?v=... or https://x.com/..."
+            placeholder="https://x.com/user/status/... or paste <blockquote> embed HTML"
             className="input-base text-xs font-mono"
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
         <input
           value={cfg.title || ''}
           onChange={(e) => patch({ title: e.target.value })}
-          placeholder="Card Title / Headline"
+          placeholder="Card Title / Accessible Label"
           className="input-base text-xs"
         />
         <input
@@ -360,19 +362,29 @@ export const SocialEmbedBlockEditor: React.FC<{
           <option value="9/16">9:16 Reel / Short</option>
           <option value="21/9">Compact Audio Bar</option>
         </select>
+        <select
+          aria-label="Social embed theme"
+          value={cfg.theme}
+          onChange={(e) => patch({ theme: e.target.value as 'auto' | 'light' | 'dark' })}
+          className="input-base text-xs"
+        >
+          <option value="auto">Theme: Auto</option>
+          <option value="light">Theme: Light</option>
+          <option value="dark">Theme: Dark</option>
+        </select>
       </div>
 
       <textarea
         rows={2}
         value={cfg.excerpt || ''}
         onChange={(e) => patch({ excerpt: e.target.value })}
-        placeholder="Summary / quote preview shown on privacy-first social embed cards..."
+        placeholder="Optional caption or fallback summary shown below the embed..."
         className="input-base text-xs"
       />
 
       {/* Preview Card */}
       <div className="p-3.5 rounded-xl bg-[var(--canvas)] border border-[var(--border)] flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <span
               className="px-2 py-0.5 rounded text-[10px] font-bold text-white uppercase tracking-wider"
@@ -383,9 +395,18 @@ export const SocialEmbedBlockEditor: React.FC<{
             <span className="text-xs font-semibold text-[var(--ink)]">{cfg.authorHandle || '@channel'}</span>
           </div>
           <span className="text-[11px] font-mono text-[var(--muted)]">
-            {parsed.embedSrc ? 'Privacy-Enhanced Iframe Ready' : 'Responsive Social Card'}
+            {parsed.embedSrc
+              ? `Live ${parsed.platformLabel} Iframe Ready`
+              : parsed.blueskyResolve
+                ? 'Live Bluesky Auto-Resolve Embed Ready'
+                : 'Responsive Social Card'}
           </span>
         </div>
+        {parsed.embedSrc && (
+          <div className="text-[11px] font-mono text-[var(--muted)] truncate">
+            {parsed.embedSrc}
+          </div>
+        )}
         {cfg.title && <div className="text-sm font-semibold text-[var(--ink)]">{cfg.title}</div>}
         {cfg.excerpt && <p className="text-xs text-[var(--muted)] leading-relaxed">{cfg.excerpt}</p>}
       </div>

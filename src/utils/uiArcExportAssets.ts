@@ -5,6 +5,7 @@ import {
   buildFullscreenMediaStaticJs,
 } from './fullscreenMedia';
 import { buildThreeJsSceneStaticCss } from './threeJsScene';
+import { buildAudioReaderStaticCss } from './audioReader';
 import {
   buildImgAutoParallaxStaticCss,
   buildImgAutoParallaxStaticJs,
@@ -25,6 +26,7 @@ export interface UiArcExportFeatureFlags {
   videoHero?: boolean;
   fullscreenMedia?: boolean;
   threeJsScene?: boolean;
+  audioReader?: boolean;
   imgAutoParallax?: boolean;
   fullWidthMedia?: boolean;
   megaMenuMorph: boolean;
@@ -462,6 +464,10 @@ export function buildUiArcStaticCss(flags: UiArcExportFeatureFlags): string {
 
   if (flags.threeJsScene) {
     parts.push(buildThreeJsSceneStaticCss());
+  }
+
+  if (flags.audioReader) {
+    parts.push(buildAudioReaderStaticCss());
   }
 
   if (flags.imgAutoParallax) {

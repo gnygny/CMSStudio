@@ -1,10 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { ThreeJsLightingPreset, ThreeJsSceneConfig } from '../types/cms';
 import {
   normalizeThreeJsSceneConfig,
+  prepareCustomThreeJsCodeForRunner,
   resolveThreeJsContainerBackground,
 } from '../utils/threeJsScene';
 
@@ -61,7 +62,7 @@ function buildCompositeGroup(cfg: ThreeJsSceneConfig): BuiltModel {
     metalness: Math.min(1, cfg.metalness + 0.15),
     roughness: Math.max(0.08, cfg.roughness - 0.08),
     emissive: accent,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.28,
     wireframe: cfg.wireframe,
   });
   const matStone = new THREE.MeshStandardMaterial({
@@ -72,15 +73,15 @@ function buildCompositeGroup(cfg: ThreeJsSceneConfig): BuiltModel {
   });
   const matGlass = new THREE.MeshPhysicalMaterial({
     color: primary,
-    metalness: 0.05,
-    roughness: 0.12,
-    transmission: 0.45,
+    metalness: 0.12,
+    roughness: 0.09,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
     transparent: true,
-    opacity: 0.8,
+    opacity: 0.84,
     wireframe: cfg.wireframe,
   });
 
-  // Grounding contact shadow disc + architectural horizon ring
   const groundDisc = new THREE.Mesh(
     new THREE.CircleGeometry(3.2, 48),
     new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.32 })
@@ -94,7 +95,7 @@ function buildCompositeGroup(cfg: ThreeJsSceneConfig): BuiltModel {
     new THREE.MeshBasicMaterial({
       color: primary,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.32,
       side: THREE.DoubleSide,
     })
   );
@@ -309,19 +310,24 @@ function buildLightRig(preset: ThreeJsLightingPreset): THREE.Group {
 export interface ThreeJsSceneCanvasProps {
   config: ThreeJsSceneConfig;
   previewHeightPx?: number;
+  onRuntimeError?: (err: string | null) => void;
 }
 
 export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
   config,
   previewHeightPx = 320,
+  onRuntimeError,
 }) => {
   const cfg = normalizeThreeJsSceneConfig(config);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const cfgRef = useRef<ThreeJsSceneConfig>(cfg);
   const rebuildRef = useRef<(() => void) | null>(null);
   const resetCamRef = useRef<(() => void) | null>(null);
+  const onRuntimeErrorRef = useRef(onRuntimeError);
+  const [sceneError, setSceneError] = useState<string | null>(null);
 
   cfgRef.current = cfg;
+  onRuntimeErrorRef.current = onRuntimeError;
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -331,11 +337,20 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
     const width = Math.max(240, mount.clientWidth || 560);
     const height = Math.max(220, mount.clientHeight || previewHeightPx);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to initialize WebGL context';
+      setSceneError(msg);
+      onRuntimeErrorRef.current?.(msg);
+      return;
+    }
+
     const swGl = detectSoftwareGl(renderer);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, swGl ? 1 : 2));
     renderer.setSize(width, height);
@@ -353,29 +368,62 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
     roomEnv.dispose();
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(initCfg.cameraFov, width / height, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(initCfg.cameraFov, width / height, 0.1, 200);
     camera.position.set(3.4, 2.2, 4.9);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
-    controls.minDistance = 3.2;
-    controls.maxDistance = 13.5;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 28;
     controls.target.set(0, -0.05, 0);
     controls.update();
 
     let model: BuiltModel | null = null;
     let lightRig: THREE.Group | null = null;
+    let customObjects: THREE.Object3D[] = [];
+    let customUpdate: ((dt: number, elapsed: number) => void) | null = null;
+    let customDispose: (() => void) | null = null;
     let alive = true;
     let rafId = 0;
     let swTimer: ReturnType<typeof setTimeout> | null = null;
     let t = 0;
+    let elapsed = 0;
     let lastTs = performance.now();
 
+    const clearCustomScene = () => {
+      if (customDispose) {
+        try {
+          customDispose();
+        } catch {
+          // ignore user cleanup errors
+        }
+      }
+      customUpdate = null;
+      customDispose = null;
+      for (const obj of customObjects) {
+        scene.remove(obj);
+        disposeObjectTree(obj);
+      }
+      customObjects = [];
+    };
+
     const stepModel = (dt: number) => {
-      if (!model) return;
+      elapsed += dt;
       const cur = cfgRef.current;
+      if (customUpdate) {
+        try {
+          customUpdate(dt, elapsed);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setSceneError(`Animation error: ${msg}`);
+          onRuntimeErrorRef.current?.(`Animation error: ${msg}`);
+          customUpdate = null;
+        }
+        return;
+      }
+      if (!model) return;
       t += dt * cur.rotateSpeed;
       if (model.kind === 'orbital-orrery') {
         for (let i = 0; i < model.items.length - 1; i++) {
@@ -427,13 +475,17 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
 
     const rebuildScene = () => {
       const cur = cfgRef.current;
+      clearCustomScene();
       if (model) {
         scene.remove(model.root);
         disposeObjectTree(model.root);
+        model = null;
       }
       if (lightRig) {
         scene.remove(lightRig);
+        lightRig = null;
       }
+
       scene.background = cur.bgMode === 'solid' ? new THREE.Color(cur.bgColor) : null;
       scene.fog =
         cur.fogDensity > 0 ? new THREE.FogExp2(new THREE.Color(cur.bgColor), cur.fogDensity) : null;
@@ -449,8 +501,50 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
       lightRig = buildLightRig(cur.lightingPreset);
       scene.add(lightRig);
 
-      model = buildCompositeGroup(cur);
-      scene.add(model.root);
+      if (cur.sourceMode === 'custom' && cur.customCode && cur.customCode.trim()) {
+        const prepared = prepareCustomThreeJsCodeForRunner(cur.customCode);
+        const beforeChildren = new Set(scene.children);
+        try {
+          // Preview-only Studio sandboxed execution (exported static sites compile directly into assets/three-scenes.js with zero eval)
+          // eslint-disable-next-line no-new-func
+          const fn = new Function(
+            'THREE',
+            'scene',
+            'camera',
+            'renderer',
+            'container',
+            'config',
+            'controls',
+            prepared
+          );
+          const result = fn(THREE, scene, camera, renderer, mount, cur, controls);
+          if (typeof result === 'function') {
+            customUpdate = result as (dt: number, elapsed: number) => void;
+          } else if (result && typeof result === 'object') {
+            if (typeof result.update === 'function') {
+              customUpdate = result.update;
+            }
+            if (typeof result.dispose === 'function') {
+              customDispose = result.dispose;
+            }
+          }
+          customObjects = scene.children.filter((ch) => !beforeChildren.has(ch));
+          setSceneError(null);
+          onRuntimeErrorRef.current?.(null);
+        } catch (err) {
+          customObjects = scene.children.filter((ch) => !beforeChildren.has(ch));
+          const msg = err instanceof Error ? err.message : String(err);
+          setSceneError(msg);
+          onRuntimeErrorRef.current?.(msg);
+        }
+      } else {
+        setSceneError(null);
+        onRuntimeErrorRef.current?.(null);
+        model = buildCompositeGroup(cur);
+        scene.add(model.root);
+      }
+
+      elapsed = 0;
       stepModel(0.016);
       drawOnce();
     };
@@ -510,6 +604,7 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
       controls.removeEventListener('change', onControlChange);
       controls.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      clearCustomScene();
       if (model) {
         scene.remove(model.root);
         disposeObjectTree(model.root);
@@ -520,11 +615,18 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
     };
   }, [previewHeightPx]);
 
-  // Live update scene properties without recreating WebGL context
   useEffect(() => {
-    rebuildRef.current?.();
+    const timer = setTimeout(
+      () => {
+        rebuildRef.current?.();
+      },
+      cfg.sourceMode === 'custom' ? 220 : 0
+    );
+    return () => clearTimeout(timer);
   }, [
     cfg.preset,
+    cfg.sourceMode,
+    cfg.customCode,
     cfg.bgMode,
     cfg.bgColor,
     cfg.bgSecondaryColor,
@@ -549,16 +651,24 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
       className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700"
       style={{ height: `${previewHeightPx}px`, background: bgCss }}
     >
-      {/* Isolated WebGL mount container with zero React children */}
       <div
         ref={mountRef}
         data-vsl-three-studio-canvas="true"
         className="w-full h-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* Opaque HUD overlays — zero backdrop-filter over WebGL canvas */}
+      {sceneError && (
+        <div
+          role="alert"
+          className="absolute inset-x-3 top-3 z-20 px-3 py-2 rounded-lg bg-rose-950/92 border border-rose-500/60 text-rose-100 text-xs font-mono"
+        >
+          <div className="font-sans font-semibold text-rose-200 mb-0.5">Custom Three.js Error</div>
+          <div className="break-words">{sceneError}</div>
+        </div>
+      )}
+
       {cfg.showHudBadge && (cfg.title || cfg.subtitle) && (
-        <div className="pointer-events-none absolute left-3 bottom-3 z-10 px-3 py-1.5 rounded-lg bg-slate-950/85 border border-slate-700/80 text-white max-w-[70%]">
+        <div className="pointer-events-none absolute left-3 bottom-3 z-10 px-3 py-1.5 rounded-lg bg-slate-950/85 border border-slate-700/80 text-white max-w-[68%]">
           {cfg.title && <div className="text-xs font-bold leading-tight truncate">{cfg.title}</div>}
           {cfg.subtitle && (
             <div className="text-[10.5px] text-slate-300 truncate">{cfg.subtitle}</div>
@@ -567,6 +677,11 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
       )}
 
       <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1.5">
+        {cfg.sourceMode === 'custom' && (
+          <span className="px-2 py-1 rounded-md bg-emerald-600/90 text-white text-[10px] font-semibold">
+            Custom Code
+          </span>
+        )}
         {cfg.fullWidth && (
           <span className="px-2 py-1 rounded-md bg-indigo-600/90 text-white text-[10px] font-semibold">
             Full Width

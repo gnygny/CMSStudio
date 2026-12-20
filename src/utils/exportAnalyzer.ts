@@ -64,6 +64,7 @@ export interface ExportFeatureManifest {
   hasVideoHero: boolean;
   hasFullscreenMedia: boolean;
   hasThreeJsScene: boolean;
+  hasAudioReader: boolean;
   hasImgAutoParallax: boolean;
   hasFullWidthMedia: boolean;
   hasMegaMenuMorph: boolean;
@@ -220,6 +221,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const hasVideoHero = blockSet.has('video_hero');
   const hasFullscreenMedia = blockSet.has('fullscreen_media');
   const hasThreeJsScene = blockSet.has('threejs_scene');
+  const hasAudioReader = blockSet.has('audio_reader');
   const hasImgAutoParallax =
     flags.imgAutoParallax || Boolean(activeTheme?.postCardDesign?.autoParallax?.enabled);
   const hasFullWidthMedia = flags.fullWidthMedia;
@@ -635,6 +637,17 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedJsBytes: 12800,
     },
     {
+      id: 'mod-audio-reader',
+      label: 'Audio Reader Waveform Player (wavesurfer.js)',
+      kind: 'block',
+      included: hasAudioReader,
+      reason: hasAudioReader
+        ? 'Used in published content (self-hosted wavesurfer.esm.js + audio-readers.js)'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1850,
+      estimatedJsBytes: 56000,
+    },
+    {
       id: 'mod-img-auto-parallax',
       label: 'Auto-Parallax Image Depth (img-auto-parallax)',
       kind: 'feature',
@@ -754,6 +767,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasVideoHero,
     hasFullscreenMedia,
     hasThreeJsScene,
+    hasAudioReader,
     hasImgAutoParallax,
     hasFullWidthMedia,
     hasMegaMenuMorph,

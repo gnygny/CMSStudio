@@ -21,6 +21,7 @@ import { buildGeometricClipPath } from './masks';
 import { renderVideoHeroStaticHtml } from './videoHero';
 import { renderFullscreenMediaStaticHtml } from './fullscreenMedia';
 import { renderThreeJsSceneStaticHtml } from './threeJsScene';
+import { renderAudioReaderStaticHtml } from './audioReader';
 import {
   normalizeImgAutoParallaxConfig,
   wrapImgWithAutoParallax,
@@ -1279,23 +1280,43 @@ export function renderBlocksToStaticHtml(
           const cfg = normalizeSocialEmbed(d.socialEmbed);
           const resolved = resolveSocialEmbed(cfg);
           const themeCls = cfg.theme === 'dark' ? ' is-dark' : cfg.theme === 'light' ? ' is-light' : '';
+          const safeLink = resolved.safeLinkUrl || '#';
           if (resolved.embedSrc) {
             const aspectMap: Record<string, string> = {
               '16/9': '56.25%',
               '4/3': '75%',
               '1/1': '100%',
-              '9/16': '125%',
+              '9/16': '177.778%',
               '21/9': '42.857%',
             };
-            const isAudioCard = resolved.platform === 'spotify' || resolved.platform === 'soundcloud';
+            const isAudioCard = resolved.embedKind === 'audio';
+            const isPostCard = resolved.embedKind === 'post';
+            const frameCls = isAudioCard
+              ? `vsl-embed-frame is-audio is-platform-${escapeHtml(resolved.platform)}`
+              : isPostCard
+                ? `vsl-embed-frame is-post is-platform-${escapeHtml(resolved.platform)}`
+                : `vsl-embed-frame is-video is-platform-${escapeHtml(resolved.platform)}`;
             const boxStyle = isAudioCard
               ? `height:${cfg.compact ? 152 : 232}px;padding-bottom:0;`
-              : `padding-bottom:${aspectMap[cfg.aspectRatio] || aspectMap[resolved.defaultAspect] || '56.25%'};`;
-            return `<figure class="vsl-social-embed vsl-social-${escapeHtml(resolved.platform)}${themeCls}"${scrollAttr}><div class="vsl-embed-frame" style="${boxStyle}"><iframe src="${escapeHtml(resolved.embedSrc)}" title="${escapeHtml(cfg.title || resolved.platformLabel)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" allowfullscreen></iframe></div>${
+              : isPostCard
+                ? `height:${cfg.compact ? Math.max(320, Math.round(resolved.preferredHeightPx * 0.8)) : resolved.preferredHeightPx}px;padding-bottom:0;`
+                : `padding-bottom:${aspectMap[cfg.aspectRatio] || aspectMap[resolved.defaultAspect] || '56.25%'};`;
+            const footerLinkHtml =
+              isPostCard && resolved.safeLinkUrl
+                ? `<div class="vsl-social-embed-meta"><a class="vsl-social-fallback-link" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">View original on ${escapeHtml(resolved.platformLabel)} →</a></div>`
+                : '';
+            return `<figure class="vsl-social-embed vsl-social-${escapeHtml(resolved.platform)}${themeCls}"${scrollAttr}><div class="${frameCls}" data-vsl-social-frame="${escapeHtml(resolved.platform)}" style="${boxStyle}"><iframe src="${escapeHtml(resolved.embedSrc)}" title="${escapeHtml(cfg.title || resolved.platformLabel)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox" allow="autoplay; clipboard-write; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>${footerLinkHtml}${
               cfg.excerpt ? `<figcaption>${escapeHtml(cfg.excerpt)}</figcaption>` : ''
             }</figure>`;
           }
-          const safeLink = resolved.safeLinkUrl || '#';
+          if (resolved.blueskyResolve) {
+            const bskyHeight = cfg.compact ? 360 : resolved.preferredHeightPx;
+            return `<figure class="vsl-social-embed vsl-social-bluesky${themeCls}" data-vsl-bsky-handle="${escapeHtml(resolved.blueskyResolve.handle)}" data-vsl-bsky-rkey="${escapeHtml(resolved.blueskyResolve.rkey)}" data-vsl-bsky-height="${bskyHeight}" data-vsl-bsky-title="${escapeHtml(cfg.title || 'Bluesky Post')}"${scrollAttr}><article class="vsl-social-card vsl-social-bluesky${themeCls}"><div class="vsl-social-card-head"><span class="vsl-social-badge" style="color:${escapeHtml(resolved.brandColor)}">${escapeHtml(resolved.platformLabel)}</span>${
+              cfg.authorHandle ? `<span class="vsl-social-handle">${escapeHtml(cfg.authorHandle)}</span>` : ''
+            }</div><div class="vsl-social-card-body"><h4>${escapeHtml(cfg.title || resolved.platformLabel)}</h4>${
+              cfg.excerpt ? `<p>${escapeHtml(cfg.excerpt)}</p>` : ''
+            }</div><div class="vsl-social-card-foot"><a href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">Open on ${escapeHtml(resolved.platformLabel)} →</a></div></article></figure>`;
+          }
           return `<article class="vsl-social-card vsl-social-${escapeHtml(resolved.platform)}${themeCls}"${scrollAttr}><div class="vsl-social-card-head"><span class="vsl-social-badge" style="color:${escapeHtml(resolved.brandColor)}">${escapeHtml(resolved.platformLabel)}</span>${
             cfg.authorHandle ? `<span class="vsl-social-handle">${escapeHtml(cfg.authorHandle)}</span>` : ''
           }</div><div class="vsl-social-card-body"><h4>${escapeHtml(cfg.title || resolved.platformLabel)}</h4>${
@@ -2100,7 +2121,7 @@ export function renderBlocksToStaticHtml(
             cfg.ctaLabel && safeHref
               ? `<div class="vsl-lamp-actions"><a class="vsl-lamp-cta" href="${escapeHtml(safeHref)}">${escapeHtml(cfg.ctaLabel)}</a></div>`
               : '';
-          return `<section class="vsl-lamp-block${cfg.animateOnScroll ? '' : ' is-lit'}" data-vsl-lamp="true" data-lamp-scroll="${cfg.animateOnScroll ? 'true' : 'false'}" style="${styleVars}"${scrollAttr}>
+          return `<section class="vsl-lamp-block${cfg.animateOnScroll ? '' : ' is-lit'}${cfg.fullWidth ? ' is-full-width' : ''}" data-vsl-lamp="true" data-lamp-scroll="${cfg.animateOnScroll ? 'true' : 'false'}" style="${styleVars}"${scrollAttr}>
   <div class="vsl-lamp-stage" aria-hidden="true">
     <div class="vsl-lamp-cone is-left"></div>
     <div class="vsl-lamp-cone is-right"></div>
@@ -2305,6 +2326,16 @@ export function renderBlocksToStaticHtml(
 
         case 'threejs_scene': {
           return renderThreeJsSceneStaticHtml(d.threeJsScene, scrollAttr);
+        }
+
+        case 'audio_reader': {
+          const ar = d.audioReader
+            ? {
+                ...d.audioReader,
+                audioUrl: d.audioReader.audioUrl ? mapUrl(d.audioReader.audioUrl) : '',
+              }
+            : undefined;
+          return renderAudioReaderStaticHtml(ar, scrollAttr);
         }
 
         default:

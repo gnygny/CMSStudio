@@ -1,10 +1,60 @@
 import type {
+  CmsStateBundle,
+  ContentBlock,
   ThreeJsBgMode,
   ThreeJsLightingPreset,
   ThreeJsSceneConfig,
   ThreeJsScenePreset,
+  ThreeJsSceneSourceMode,
 } from '../types/cms';
 import { escapeHtml, sanitizeCssColor } from './security';
+
+export const THREEJS_CUSTOM_CODE_MAX_CHARS = 64_000;
+
+export const DEFAULT_CUSTOM_THREEJS_CODE = `// Custom Three.js Scene
+// Available in scope: THREE, scene, camera, renderer, container, config, controls
+// Optional: return a function (dt, elapsed) => { ... } or { update(dt, elapsed), dispose() }
+
+const group = new THREE.Group();
+
+const knotGeo = new THREE.TorusKnotGeometry(1.15, 0.34, 160, 28);
+const knotMat = new THREE.MeshStandardMaterial({
+  color: config.primaryColor || '#38bdf8',
+  metalness: config.metalness ?? 0.6,
+  roughness: config.roughness ?? 0.22,
+  wireframe: Boolean(config.wireframe),
+});
+const knot = new THREE.Mesh(knotGeo, knotMat);
+group.add(knot);
+
+const ringGeo = new THREE.TorusGeometry(2.1, 0.035, 16, 80);
+const ringMat = new THREE.MeshStandardMaterial({
+  color: config.accentColor || '#f59e0b',
+  emissive: new THREE.Color(config.accentColor || '#f59e0b'),
+  emissiveIntensity: 0.35,
+  metalness: 0.75,
+  roughness: 0.2,
+});
+const ring = new THREE.Mesh(ringGeo, ringMat);
+ring.rotation.x = Math.PI * 0.35;
+group.add(ring);
+
+scene.add(group);
+
+return {
+  update(dt, elapsed) {
+    knot.rotation.y += dt * 0.65;
+    knot.rotation.x = Math.sin(elapsed * 0.7) * 0.35;
+    ring.rotation.z -= dt * 0.45;
+  },
+  dispose() {
+    knotGeo.dispose();
+    knotMat.dispose();
+    ringGeo.dispose();
+    ringMat.dispose();
+  },
+};
+`;
 
 export const THREEJS_SCENE_PRESETS: Array<{
   id: ThreeJsScenePreset;
@@ -63,6 +113,9 @@ export function createDefaultThreeJsSceneConfig(
 ): ThreeJsSceneConfig {
   return {
     preset,
+    sourceMode: 'preset',
+    customCode: '',
+    customCodeFilename: '',
     fullWidth: false,
     heightPx: 480,
     bgMode: 'gradient',
@@ -94,15 +147,27 @@ export function normalizeThreeJsSceneConfig(
   const preset = VALID_PRESETS.has(src.preset as ThreeJsScenePreset)
     ? (src.preset as ThreeJsScenePreset)
     : def.preset;
+  const sourceMode: ThreeJsSceneSourceMode = src.sourceMode === 'custom' ? 'custom' : 'preset';
   const lightingPreset = VALID_LIGHTING.has(src.lightingPreset as ThreeJsLightingPreset)
     ? (src.lightingPreset as ThreeJsLightingPreset)
     : def.lightingPreset;
   const bgMode = VALID_BG_MODES.has(src.bgMode as ThreeJsBgMode)
     ? (src.bgMode as ThreeJsBgMode)
     : def.bgMode;
+  const customCode =
+    typeof src.customCode === 'string'
+      ? src.customCode.replace(/\0/g, '').slice(0, THREEJS_CUSTOM_CODE_MAX_CHARS)
+      : '';
+  const customCodeFilename =
+    typeof src.customCodeFilename === 'string'
+      ? src.customCodeFilename.replace(/[^a-zA-Z0-9._\-\s]/g, '').trim().slice(0, 120)
+      : '';
 
   return {
     preset,
+    sourceMode,
+    customCode,
+    customCodeFilename,
     fullWidth: Boolean(src.fullWidth),
     heightPx: Math.round(clampNum(src.heightPx, 280, 860, def.heightPx)),
     bgMode,
@@ -126,6 +191,115 @@ export function normalizeThreeJsSceneConfig(
   };
 }
 
+/**
+ * Normalizes imported Three.js code so users can paste standard ES module snippets
+ * (`import * as THREE from 'three'; ...` or `export default function(...)`) cleanly.
+ */
+export function prepareCustomThreeJsCodeForRunner(rawCode: string): string {
+  let code = String(rawCode || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\0/g, '')
+    .trim();
+  if (!code) return '';
+
+  // Strip top-level ES module imports of `three` (THREE is already injected into scope)
+  code = code.replace(
+    /^\s*import\s+\*\s+as\s+THREE\s+from\s+['"][^'"]*three[^'"]*['"]\s*;?\s*$/gim,
+    ''
+  );
+  code = code.replace(
+    /^\s*import\s+\{([^}]+)\}\s+from\s+['"][^'"]*three[^'"]*['"]\s*;?\s*$/gim,
+    (_m, specifiers: string) => {
+      const cleaned = specifiers
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => {
+          const asMatch = s.match(/^([a-zA-Z_$][\w$]*)\s+as\s+([a-zA-Z_$][\w$]*)$/);
+          return asMatch ? `${asMatch[1]}: ${asMatch[2]}` : s;
+        })
+        .join(', ');
+      return cleaned ? `const { ${cleaned} } = THREE;` : '';
+    }
+  );
+  // Strip any remaining bare ES import statements that would fail inside a function body
+  code = code.replace(/^\s*import\s+[^;\n]+;?\s*$/gm, '');
+  // Convert `export default function ...` into `return (function ...)(...)` compatible return
+  if (/^\s*export\s+default\s+/m.test(code)) {
+    code = code.replace(/^\s*export\s+default\s+/m, 'const __vslDefaultExport = ');
+    code +=
+      '\nif (typeof __vslDefaultExport === "function") { return __vslDefaultExport.length >= 2 ? __vslDefaultExport(THREE, scene, camera, renderer, container, config, controls) : __vslDefaultExport({ THREE, scene, camera, renderer, container, config, controls }); } else if (__vslDefaultExport) { return __vslDefaultExport; }';
+  } else {
+    code = code.replace(/^\s*export\s+(?=(?:const|let|var|function|class)\b)/gm, '');
+  }
+
+  return code.trim();
+}
+
+export function hashThreeJsCustomCode(code: string): string {
+  const normalized = prepareCustomThreeJsCodeForRunner(code);
+  let h = 2166136261;
+  for (let i = 0; i < normalized.length; i++) {
+    h ^= normalized.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `custom_${(h >>> 0).toString(36)}`;
+}
+
+export interface CompiledCustomThreeScene {
+  key: string;
+  code: string;
+}
+
+export function extractCustomThreeJsScenesFromBlocks(
+  blocks: ContentBlock[] | undefined,
+  acc: Map<string, string>
+): void {
+  if (!Array.isArray(blocks)) return;
+  for (const b of blocks) {
+    if (!b || !b.type) continue;
+    if (b.type === 'threejs_scene' && b.data?.threeJsScene) {
+      const cfg = normalizeThreeJsSceneConfig(b.data.threeJsScene);
+      if (cfg.sourceMode === 'custom' && cfg.customCode && cfg.customCode.trim()) {
+        const prepared = prepareCustomThreeJsCodeForRunner(cfg.customCode);
+        if (prepared) {
+          acc.set(hashThreeJsCustomCode(cfg.customCode), prepared);
+        }
+      }
+    }
+    if (b.type === 'layout_grid' && b.data?.layoutGrid?.columns) {
+      for (const col of b.data.layoutGrid.columns) {
+        extractCustomThreeJsScenesFromBlocks(col.blocks, acc);
+      }
+    }
+    if (b.type === 'resizable_box' && b.data?.resizableBox?.blocks) {
+      extractCustomThreeJsScenesFromBlocks(b.data.resizableBox.blocks, acc);
+    }
+    if (b.type === 'tabs' && b.data?.tabsBlock?.tabs) {
+      for (const tab of b.data.tabsBlock.tabs) {
+        extractCustomThreeJsScenesFromBlocks(tab.blocks, acc);
+      }
+    }
+    if (b.type === 'fullscreen_media' && b.data?.fullscreenMedia?.blocks) {
+      extractCustomThreeJsScenesFromBlocks(b.data.fullscreenMedia.blocks, acc);
+    }
+  }
+}
+
+export function extractCustomThreeJsScenesFromState(
+  state: CmsStateBundle
+): CompiledCustomThreeScene[] {
+  const acc = new Map<string, string>();
+  const publishedPosts = (state.posts || []).filter((p) => p.status === 'published' && !p.hidden);
+  const publishedPages = (state.pages || []).filter((p) => p.status === 'published' && !p.hidden);
+  for (const entry of [...publishedPosts, ...publishedPages]) {
+    if (entry.editorMode === 'blocks') {
+      extractCustomThreeJsScenesFromBlocks(entry.blocks, acc);
+    }
+  }
+  return Array.from(acc.entries()).map(([key, code]) => ({ key, code }));
+}
+
 export function resolveThreeJsContainerBackground(cfg: ThreeJsSceneConfig): string {
   if (cfg.bgMode === 'transparent') return 'transparent';
   if (cfg.bgMode === 'solid') return cfg.bgColor;
@@ -142,11 +316,41 @@ function safeInlineJson(data: unknown): string {
 
 export function renderThreeJsSceneStaticHtml(
   raw?: Partial<ThreeJsSceneConfig> | null,
-  scrollAttr = ''
+  _scrollAttr = ''
 ): string {
   const cfg = normalizeThreeJsSceneConfig(raw);
   const bgCss = resolveThreeJsContainerBackground(cfg);
   const fullCls = cfg.fullWidth ? ' is-full-width' : '';
+  const hasCustom = cfg.sourceMode === 'custom' && Boolean(cfg.customCode && cfg.customCode.trim());
+  const customSceneKey = hasCustom ? hashThreeJsCustomCode(cfg.customCode || '') : undefined;
+
+  // Omit raw custom JS string from HTML JSON payload — compiled directly into assets/three-scenes.js (strict CSP)
+  const runtimeCfg = {
+    preset: cfg.preset,
+    sourceMode: hasCustom ? 'custom' : 'preset',
+    customSceneKey,
+    fullWidth: cfg.fullWidth,
+    heightPx: cfg.heightPx,
+    bgMode: cfg.bgMode,
+    bgColor: cfg.bgColor,
+    bgSecondaryColor: cfg.bgSecondaryColor,
+    primaryColor: cfg.primaryColor,
+    accentColor: cfg.accentColor,
+    metalness: cfg.metalness,
+    roughness: cfg.roughness,
+    wireframe: cfg.wireframe,
+    autoRotate: cfg.autoRotate,
+    rotateSpeed: cfg.rotateSpeed,
+    enableOrbit: cfg.enableOrbit,
+    enableZoom: cfg.enableZoom,
+    cameraFov: cfg.cameraFov,
+    lightingPreset: cfg.lightingPreset,
+    fogDensity: cfg.fogDensity,
+    showHudBadge: cfg.showHudBadge,
+    title: cfg.title,
+    subtitle: cfg.subtitle,
+  };
+
   const hudHtml =
     cfg.showHudBadge && (cfg.title || cfg.subtitle)
       ? `<div class="vsl-three-hud">${cfg.title ? `<strong class="vsl-three-title">${escapeHtml(cfg.title)}</strong>` : ''}${cfg.subtitle ? `<span class="vsl-three-sub">${escapeHtml(cfg.subtitle)}</span>` : ''}</div>`
@@ -155,14 +359,19 @@ export function renderThreeJsSceneStaticHtml(
     ? `<button type="button" class="vsl-three-reset" data-three-reset="true" aria-label="Reset 3D camera view">Reset View</button>`
     : '';
 
-  return `<figure class="vsl-three-block${fullCls}" data-vsl-three-scene="true"${scrollAttr} style="--vsl-three-h:${cfg.heightPx}px;--vsl-three-bg:${escapeHtml(bgCss)}"><div class="vsl-three-stage" data-three-mount="true"></div>${hudHtml}${resetBtn}<script type="application/json" class="vsl-three-config">${safeInlineJson(cfg)}</script></figure>`;
+  return `<figure class="vsl-three-block${fullCls}" data-vsl-three-scene="true" style="--vsl-three-h:${cfg.heightPx}px;--vsl-three-bg:${escapeHtml(bgCss)}"><div class="vsl-three-stage" data-three-mount="true"></div>${hudHtml}${resetBtn}<script type="application/json" class="vsl-three-config">${safeInlineJson(runtimeCfg)}</script></figure>`;
 }
 
 export function buildThreeJsSceneStaticCss(): string {
   return `
 /* Three.js Embedded Interactive 3D Scene Block */
+html, body {
+  overflow-x: clip;
+}
 .vsl-three-block {
   position: relative;
+  display: block;
+  width: 100%;
   margin: 1.75rem 0;
   border-radius: 16px;
   overflow: hidden;
@@ -198,6 +407,29 @@ export function buildThreeJsSceneStaticCss(): string {
   width: 100% !important;
   height: 100% !important;
 }
+.vsl-three-error {
+  position: absolute;
+  inset: 16px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 18px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  text-align: center;
+  font-size: 0.84rem;
+}
+.vsl-three-error code {
+  font-size: 0.76rem;
+  color: #fde68a;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .vsl-three-hud {
   position: absolute;
   left: 16px;
@@ -208,7 +440,7 @@ export function buildThreeJsSceneStaticCss(): string {
   gap: 2px;
   padding: 9px 14px;
   border-radius: 10px;
-  background: rgba(9, 13, 24, 0.78);
+  background: rgba(9, 13, 24, 0.8);
   border: 1px solid rgba(148, 163, 184, 0.26);
   color: #f8fafc;
   pointer-events: none;
@@ -231,7 +463,7 @@ export function buildThreeJsSceneStaticCss(): string {
   padding: 6px 11px;
   border-radius: 8px;
   border: 1px solid rgba(148, 163, 184, 0.34);
-  background: rgba(9, 13, 24, 0.82);
+  background: rgba(9, 13, 24, 0.84);
   color: #f8fafc;
   font-size: 0.74rem;
   font-weight: 600;
@@ -249,13 +481,47 @@ export function buildThreeJsSceneStaticCss(): string {
 `;
 }
 
+function buildCompiledCustomRegistryJs(customScenes: CompiledCustomThreeScene[]): string {
+  if (!customScenes.length) return 'var CUSTOM_SCENES = {};';
+  const entries: string[] = [];
+  for (const item of customScenes) {
+    const safeKey = JSON.stringify(item.key);
+    const prepared = prepareCustomThreeJsCodeForRunner(item.code);
+    // Validate JS syntax at build time so a typo in one custom scene never breaks assets/three-scenes.js
+    let syntaxError: string | null = null;
+    try {
+      // Syntax parse only (never invokes the function during static export)
+      // eslint-disable-next-line no-new-func
+      new Function('THREE', 'scene', 'camera', 'renderer', 'container', 'config', 'controls', prepared);
+    } catch (err) {
+      syntaxError = err instanceof Error ? err.message : 'Invalid custom Three.js syntax';
+    }
+    if (syntaxError) {
+      entries.push(
+        `  ${safeKey}: function() { throw new Error(${JSON.stringify(`Custom Three.js syntax error: ${syntaxError}`)}); }`
+      );
+    } else {
+      entries.push(
+        `  ${safeKey}: function(THREE, scene, camera, renderer, container, config, controls) {\n${prepared}\n  }`
+      );
+    }
+  }
+  return `var CUSTOM_SCENES = {\n${entries.join(',\n')}\n};`;
+}
+
 /**
  * Generates the self-contained ES module (`assets/three-scenes.js`) loaded ONLY when
  * a published page contains at least one Three.js Scene block.
- * Imports `./three.module.js` bundled locally in `assets/` — zero external CDN calls!
+ * Imports `./three.module.js` bundled locally in `assets/` — zero external CDN calls,
+ * zero eval/new Function at runtime (100% strict CSP compliant even with custom user code!).
  */
-export function buildThreeJsStaticModuleJs(): string {
+export function buildThreeJsStaticModuleJs(
+  customScenes: CompiledCustomThreeScene[] = []
+): string {
+  const customRegistryJs = buildCompiledCustomRegistryJs(customScenes);
   return `import * as THREE from './three.module.js';
+
+${customRegistryJs}
 
 function isSoftwareWebGL(renderer) {
   try {
@@ -269,27 +535,31 @@ function isSoftwareWebGL(renderer) {
 }
 
 function buildStudioEnvMap(renderer) {
-  var pmrem = new THREE.PMREMGenerator(renderer);
-  var envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x0f172a);
-  var panelGeo = new THREE.PlaneGeometry(10, 6);
-  var p1 = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ color: 0xfff5e4, side: THREE.DoubleSide }));
-  p1.position.set(6, 5, 6);
-  p1.lookAt(0, 0, 0);
-  var p2 = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ color: 0x93c5fd, side: THREE.DoubleSide }));
-  p2.position.set(-7, 4, -4);
-  p2.lookAt(0, 0, 0);
-  var p3 = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ color: 0xfde68a, side: THREE.DoubleSide }));
-  p3.position.set(0, 8, -2);
-  p3.lookAt(0, 0, 0);
-  envScene.add(p1, p2, p3);
-  var rt = pmrem.fromScene(envScene, 0.04);
-  panelGeo.dispose();
-  p1.material.dispose();
-  p2.material.dispose();
-  p3.material.dispose();
-  pmrem.dispose();
-  return rt;
+  try {
+    var pmrem = new THREE.PMREMGenerator(renderer);
+    var envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x0f172a);
+    var panelGeo = new THREE.PlaneGeometry(10, 6);
+    var p1 = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ color: 0xfff5e4, side: THREE.DoubleSide }));
+    p1.position.set(6, 5, 6);
+    p1.lookAt(0, 0, 0);
+    var p2 = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ color: 0x93c5fd, side: THREE.DoubleSide }));
+    p2.position.set(-7, 4, -4);
+    p2.lookAt(0, 0, 0);
+    var p3 = new THREE.Mesh(panelGeo, new THREE.MeshBasicMaterial({ color: 0xfde68a, side: THREE.DoubleSide }));
+    p3.position.set(0, 8, -2);
+    p3.lookAt(0, 0, 0);
+    envScene.add(p1, p2, p3);
+    var rt = pmrem.fromScene(envScene, 0.04);
+    panelGeo.dispose();
+    p1.material.dispose();
+    p2.material.dispose();
+    p3.material.dispose();
+    pmrem.dispose();
+    return rt;
+  } catch (_e) {
+    return null;
+  }
 }
 
 function buildCompositeSceneModel(preset, cfg) {
@@ -307,7 +577,7 @@ function buildCompositeSceneModel(preset, cfg) {
     metalness: Math.min(1, cfg.metalness + 0.15),
     roughness: Math.max(0.08, cfg.roughness - 0.08),
     emissive: accent,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.28,
     wireframe: Boolean(cfg.wireframe),
   });
   var matStone = new THREE.MeshStandardMaterial({
@@ -318,15 +588,15 @@ function buildCompositeSceneModel(preset, cfg) {
   });
   var matGlass = new THREE.MeshPhysicalMaterial({
     color: primary,
-    metalness: 0.05,
-    roughness: 0.12,
-    transmission: 0.45,
+    metalness: 0.12,
+    roughness: 0.09,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.84,
     wireframe: Boolean(cfg.wireframe),
   });
 
-  // Grounding contact shadow disc + subtle architectural horizon ring
   var groundDisc = new THREE.Mesh(
     new THREE.CircleGeometry(3.2, 48),
     new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.32 })
@@ -337,7 +607,7 @@ function buildCompositeSceneModel(preset, cfg) {
 
   var horizonRing = new THREE.Mesh(
     new THREE.RingGeometry(2.65, 2.74, 64),
-    new THREE.MeshBasicMaterial({ color: primary, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: primary, transparent: true, opacity: 0.32, side: THREE.DoubleSide })
   );
   horizonRing.rotation.x = -Math.PI / 2;
   horizonRing.position.y = -1.46;
@@ -457,7 +727,6 @@ function buildCompositeSceneModel(preset, cfg) {
     animParts.waveBase = basePos;
     animParts.items = [beacons];
   } else {
-    // Default: orbital-orrery
     var ped = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.15, 0.3, 32), matStone);
     ped.position.y = -1.3;
     var pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 1.05, 16), matStone);
@@ -518,20 +787,44 @@ function applyLighting(scene, preset) {
   scene.add(fill);
 }
 
+function showSceneError(mount, message) {
+  mount.innerHTML = '';
+  var box = document.createElement('div');
+  box.className = 'vsl-three-error';
+  var title = document.createElement('strong');
+  title.textContent = '3D Scene Render Notice';
+  var detail = document.createElement('code');
+  detail.textContent = String(message || 'WebGL context unavailable');
+  box.appendChild(title);
+  box.appendChild(detail);
+  mount.appendChild(box);
+}
+
 function mountScene(block) {
+  if (!block || block.getAttribute('data-vsl-three-mounted') === 'true') return;
   var mount = block.querySelector('[data-three-mount="true"]');
   var cfgEl = block.querySelector('script.vsl-three-config');
   if (!mount || !cfgEl) return;
   var cfg;
   try { cfg = JSON.parse(cfgEl.textContent || '{}'); } catch (_e) { return; }
 
-  var width = Math.max(240, mount.clientWidth || 640);
-  var height = Math.max(220, mount.clientHeight || cfg.heightPx || 480);
+  block.setAttribute('data-vsl-three-mounted', 'true');
 
-  var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  var rect = mount.getBoundingClientRect();
+  var width = Math.max(240, Math.round(rect.width || mount.clientWidth || block.clientWidth || 640));
+  var height = Math.max(220, Math.round(rect.height || mount.clientHeight || cfg.heightPx || 480));
+
+  var renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  } catch (err) {
+    showSceneError(mount, err && err.message ? err.message : 'Unable to initialize WebGLRenderer');
+    return;
+  }
+
   var swGl = isSoftwareWebGL(renderer);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, swGl ? 1 : 2));
-  renderer.setSize(width, height);
+  renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -546,32 +839,66 @@ function mountScene(block) {
     scene.fog = new THREE.FogExp2(new THREE.Color(cfg.bgColor || '#0b1220'), cfg.fogDensity);
   }
   var envRt = buildStudioEnvMap(renderer);
-  scene.environment = envRt.texture;
+  if (envRt && envRt.texture) {
+    scene.environment = envRt.texture;
+  }
   applyLighting(scene, cfg.lightingPreset);
 
-  var built = buildCompositeSceneModel(cfg.preset, cfg);
-  scene.add(built.root);
-
-  var camera = new THREE.PerspectiveCamera(cfg.cameraFov || 44, width / height, 0.1, 100);
+  var camera = new THREE.PerspectiveCamera(cfg.cameraFov || 44, width / height, 0.1, 200);
   var sph = { radius: 6.2, theta: 0.55, phi: 1.18 };
   var targetSph = { radius: 6.2, theta: 0.55, phi: 1.18 };
+  var targetVec = new THREE.Vector3(0, -0.05, 0);
 
   function syncCamera() {
     sph.phi = Math.max(0.28, Math.min(Math.PI - 0.35, sph.phi));
-    sph.radius = Math.max(3.2, Math.min(13.5, sph.radius));
+    sph.radius = Math.max(2.2, Math.min(28, sph.radius));
     camera.position.set(
-      sph.radius * Math.sin(sph.phi) * Math.sin(sph.theta),
-      sph.radius * Math.cos(sph.phi),
-      sph.radius * Math.sin(sph.phi) * Math.cos(sph.theta)
+      targetVec.x + sph.radius * Math.sin(sph.phi) * Math.sin(sph.theta),
+      targetVec.y + sph.radius * Math.cos(sph.phi),
+      targetVec.z + sph.radius * Math.sin(sph.phi) * Math.cos(sph.theta)
     );
-    camera.lookAt(0, -0.05, 0);
+    camera.lookAt(targetVec);
   }
   syncCamera();
+
+  var controlsApi = {
+    target: targetVec,
+    reset: function() {
+      targetSph.radius = 6.2;
+      targetSph.theta = 0.55;
+      targetSph.phi = 1.18;
+      targetVec.set(0, -0.05, 0);
+      syncCamera();
+    },
+    update: syncCamera,
+  };
+
+  var built = null;
+  var customUpdate = null;
+  var customMode = cfg.sourceMode === 'custom' && cfg.customSceneKey && typeof CUSTOM_SCENES[cfg.customSceneKey] === 'function';
+
+  if (customMode) {
+    try {
+      var res = CUSTOM_SCENES[cfg.customSceneKey](THREE, scene, camera, renderer, mount, cfg, controlsApi);
+      if (typeof res === 'function') {
+        customUpdate = res;
+      } else if (res && typeof res.update === 'function') {
+        customUpdate = res.update;
+      }
+    } catch (customErr) {
+      showSceneError(mount, customErr && customErr.message ? customErr.message : String(customErr));
+      return;
+    }
+  } else {
+    built = buildCompositeSceneModel(cfg.preset, cfg);
+    scene.add(built.root);
+  }
 
   var dragging = false;
   var prevX = 0, prevY = 0;
   var alive = true;
   var t = 0;
+  var elapsed = 0;
   var lastTime = performance.now();
 
   if (cfg.enableOrbit) {
@@ -599,21 +926,20 @@ function mountScene(block) {
     mount.addEventListener('wheel', function(e) {
       if (!e.ctrlKey && Math.abs(e.deltaY) < 4) return;
       e.preventDefault();
-      targetSph.radius = Math.max(3.2, Math.min(13.5, targetSph.radius + e.deltaY * 0.004));
+      targetSph.radius = Math.max(2.2, Math.min(28, targetSph.radius + e.deltaY * 0.004));
       if (swGl) requestSwDraw();
     }, { passive: false });
   }
   var resetBtn = block.querySelector('[data-three-reset="true"]');
   if (resetBtn) {
     resetBtn.addEventListener('click', function() {
-      targetSph.radius = 6.2;
-      targetSph.theta = 0.55;
-      targetSph.phi = 1.18;
+      controlsApi.reset();
       if (swGl) requestSwDraw();
     });
   }
 
   function stepAnimation(dt) {
+    elapsed += dt;
     t += dt * (cfg.rotateSpeed || 0.65);
     if (cfg.autoRotate && !dragging) {
       targetSph.theta += dt * 0.28 * (cfg.rotateSpeed || 0.65);
@@ -623,6 +949,14 @@ function mountScene(block) {
     sph.radius += (targetSph.radius - sph.radius) * Math.min(1, dt * 8);
     syncCamera();
 
+    if (customUpdate) {
+      try {
+        customUpdate(dt, elapsed);
+      } catch (_uErr) {}
+      return;
+    }
+
+    if (!built) return;
     var ap = built.animParts;
     if (ap.kind === 'orbital-orrery') {
       for (var i = 0; i < ap.items.length - 1; i++) {
@@ -676,24 +1010,39 @@ function mountScene(block) {
     }
   }
 
-  // Initial crisp frame immediately; software GL renders on demand so it never stalls the main thread
   stepAnimation(0.016);
   renderer.render(scene, camera);
   if (!swGl) {
     requestAnimationFrame(animate);
   }
 
-  var ro = new ResizeObserver(function() {
-    var nw = Math.max(240, mount.clientWidth || 640);
-    var nh = Math.max(220, mount.clientHeight || cfg.heightPx || 480);
-    camera.aspect = nw / nh;
-    camera.updateProjectionMatrix();
-    renderer.setSize(nw, nh);
-    renderer.render(scene, camera);
-  });
-  ro.observe(mount);
+  if (typeof ResizeObserver !== 'undefined') {
+    var ro = new ResizeObserver(function() {
+      var r = mount.getBoundingClientRect();
+      var nw = Math.max(240, Math.round(r.width || mount.clientWidth || 640));
+      var nh = Math.max(220, Math.round(r.height || mount.clientHeight || cfg.heightPx || 480));
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh, false);
+      renderer.render(scene, camera);
+    });
+    ro.observe(mount);
+  }
 }
 
-document.querySelectorAll('[data-vsl-three-scene="true"]').forEach(mountScene);
+function mountAllThreeScenes() {
+  var nodes = document.querySelectorAll('[data-vsl-three-scene="true"]');
+  for (var i = 0; i < nodes.length; i++) {
+    mountScene(nodes[i]);
+  }
+}
+
+window.__vslMountThreeScenes = mountAllThreeScenes;
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', mountAllThreeScenes);
+} else {
+  mountAllThreeScenes();
+}
 `;
 }

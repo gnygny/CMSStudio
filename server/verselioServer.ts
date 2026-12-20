@@ -2421,12 +2421,24 @@ export async function startVerselioServer(
       const vaultChangedSinceBuild = metaVersion !== store.vaultVersion;
       const storeVisible = !stateSnapshot.siteSettings.storeHidden;
       const searchVisible = stateSnapshot.siteSettings.searchEnabled !== false;
+      const previewFeatures = analyzeExportFeatures(stateSnapshot);
       const stylePath = path.join(store.dirs.publicBuild, 'assets', 'style.css');
       const storePath = path.join(store.dirs.publicBuild, 'store.html');
       const indexPath = path.join(store.dirs.publicBuild, 'index.html');
       const fxPath = path.join(store.dirs.publicBuild, 'assets', 'site-fx.js');
+      const threeMissing =
+        previewFeatures.hasThreeJsScene &&
+        (!fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'three-scenes.js')) ||
+          !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'three.module.js')) ||
+          !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'three.core.js')));
+      const audioReaderMissing =
+        previewFeatures.hasAudioReader &&
+        (!fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'audio-readers.js')) ||
+          !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'wavesurfer.esm.js')));
       const needsBuild =
         vaultChangedSinceBuild ||
+        threeMissing ||
+        audioReaderMissing ||
         !fs.existsSync(stylePath) ||
         !fs.existsSync(indexPath) ||
         !fs.existsSync(fxPath) ||

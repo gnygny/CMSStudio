@@ -51,7 +51,8 @@ export type ContentBlockType =
   | 'card_stack'
   | 'video_hero'
   | 'fullscreen_media'
-  | 'threejs_scene';
+  | 'threejs_scene'
+  | 'audio_reader';
 
 export interface FlexGallerySlide {
   id: string;
@@ -362,9 +363,53 @@ export interface ContentBlock {
     videoHero?: VideoHeroConfig;
     fullscreenMedia?: FullscreenMediaConfig;
     threeJsScene?: ThreeJsSceneConfig;
+    audioReader?: AudioReaderConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
+}
+
+export type AudioReaderWidthPreset = 'compact' | 'medium' | 'wide' | 'full' | 'full-bleed';
+export type AudioReaderButtonShape = 'circle' | 'rounded' | 'square' | 'pill';
+export type AudioReaderButtonSize = 'sm' | 'md' | 'lg';
+export type AudioReaderButtonStyle = 'solid' | 'outline' | 'soft' | 'gradient';
+export type AudioReaderShadowPreset =
+  | 'none'
+  | 'subtle'
+  | 'medium'
+  | 'elevated'
+  | 'colored-glow'
+  | 'hard-offset';
+
+export interface AudioReaderConfig {
+  audioUrl: string;
+  title: string;
+  subtitle: string;
+  showTime: boolean;
+  widthPreset: AudioReaderWidthPreset;
+  waveformHeightPx: number;
+  paddingPx: number;
+  borderRadiusPx: number;
+  barWidth: number;
+  barGap: number;
+  barRadius: number;
+  cursorWidth: number;
+  normalize: boolean;
+  backgroundColor: string;
+  borderColor: string;
+  showBorder: boolean;
+  textColor: string;
+  waveColor: string;
+  progressColor: string;
+  cursorColor: string;
+  buttonBgColor: string;
+  buttonIconColor: string;
+  buttonShape: AudioReaderButtonShape;
+  buttonSize: AudioReaderButtonSize;
+  buttonStyle: AudioReaderButtonStyle;
+  buttonPosition: 'left' | 'right';
+  shadowPreset: AudioReaderShadowPreset;
+  shadowColor: string;
 }
 
 export type ImgAutoParallaxTrigger = 'auto' | 'hover' | 'scroll' | 'gyro';
@@ -416,9 +461,13 @@ export type ThreeJsScenePreset =
 
 export type ThreeJsLightingPreset = 'studio' | 'sunset' | 'noir' | 'arctic';
 export type ThreeJsBgMode = 'solid' | 'gradient' | 'transparent';
+export type ThreeJsSceneSourceMode = 'preset' | 'custom';
 
 export interface ThreeJsSceneConfig {
   preset: ThreeJsScenePreset;
+  sourceMode?: ThreeJsSceneSourceMode;
+  customCode?: string;
+  customCodeFilename?: string;
   fullWidth: boolean;
   heightPx: number; // 280 - 860
   bgMode: ThreeJsBgMode;
@@ -808,6 +857,7 @@ export interface LampEffectConfig {
   beamWidthPct: number; // 35 - 90
   heightPx: number; // 280 - 720
   animateOnScroll: boolean;
+  fullWidth?: boolean;
   textAlign: 'left' | 'center' | 'right';
 }
 

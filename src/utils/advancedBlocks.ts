@@ -175,14 +175,53 @@ export function createDefaultSocialEmbed(): SocialEmbedConfig {
   };
 }
 
+/**
+ * Extracts a clean http(s) URL even if the author pastes raw social embed HTML
+ * such as Twitter `<blockquote class="twitter-tweet">`, Instagram permalink, TikTok embed, or `<iframe>`.
+ */
+export function extractSocialUrlFromInput(rawInput: string): string {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) return '';
+  if (!trimmed.includes('<')) return trimmed;
+
+  // Prefer explicit social post links inside pasted blockquote/embed HTML
+  const attrPatterns = [
+    /data-instgrm-permalink=["'](https?:\/\/[^"']+)["']/i,
+    /cite=["'](https?:\/\/[^"']+)["']/i,
+    /<iframe[^>]+src=["'](https?:\/\/[^"']+)["']/i,
+  ];
+  for (const re of attrPatterns) {
+    const m = trimmed.match(re);
+    if (m?.[1]) return m[1].trim();
+  }
+
+  // Twitter/X blockquote embeds place the canonical status link as the last <a href=".../status/...">
+  const statusMatches = [
+    ...trimmed.matchAll(/href=["'](https?:\/\/(?:mobile\.|www\.)?(?:twitter\.com|x\.com)\/[^"']*\/status\/\d+[^"']*)["']/gi),
+  ];
+  if (statusMatches.length > 0) {
+    return statusMatches[statusMatches.length - 1][1].trim();
+  }
+
+  // General fallback: first https?:// URL inside href/src
+  const anyHref = trimmed.match(/(?:href|src)=["'](https?:\/\/[^"']+)["']/i);
+  if (anyHref?.[1]) return anyHref[1].trim();
+
+  const bareUrl = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  return bareUrl?.[0] ? bareUrl[0].trim() : trimmed;
+}
+
 export function normalizeSocialEmbed(raw?: Partial<SocialEmbedConfig>): SocialEmbedConfig {
   const base = createDefaultSocialEmbed();
   const r = raw || {};
+  const rawUrlStr = typeof r.url === 'string' ? extractSocialUrlFromInput(r.url).slice(0, 1200) : base.url;
+  const detected = detectSocialPlatformFromUrl(rawUrlStr);
+  const explicitPlatform = VALID_SOCIAL_PLATFORMS.has(r.platform as SocialEmbedPlatform)
+    ? (r.platform as SocialEmbedPlatform)
+    : null;
   return {
-    platform: VALID_SOCIAL_PLATFORMS.has(r.platform as SocialEmbedPlatform)
-      ? (r.platform as SocialEmbedPlatform)
-      : base.platform,
-    url: typeof r.url === 'string' ? r.url.trim().slice(0, 1200) : base.url,
+    platform: explicitPlatform || detected || base.platform,
+    url: rawUrlStr,
     title: typeof r.title === 'string' ? r.title.slice(0, 160) : base.title,
     authorHandle: typeof r.authorHandle === 'string' ? r.authorHandle.slice(0, 80) : base.authorHandle,
     excerpt: typeof r.excerpt === 'string' ? r.excerpt.slice(0, 420) : base.excerpt,
@@ -201,52 +240,74 @@ export interface ParsedSocialEmbed {
   embedSrc: string | null;
   safeLinkUrl: string;
   defaultAspect: ResponsiveEmbedAspect;
+  embedKind: 'video' | 'audio' | 'post';
+  preferredHeightPx: number;
+  blueskyResolve?: { handle: string; rkey: string } | null;
 }
 
 export const SOCIAL_PLATFORM_META: Record<
   SocialEmbedPlatform,
-  { label: string; color: string; defaultAspect: ResponsiveEmbedAspect }
+  {
+    label: string;
+    color: string;
+    defaultAspect: ResponsiveEmbedAspect;
+    embedKind: 'video' | 'audio' | 'post';
+    preferredHeightPx: number;
+  }
 > = {
-  youtube: { label: 'YouTube', color: '#dc2626', defaultAspect: '16/9' },
-  vimeo: { label: 'Vimeo', color: '#0ea5e9', defaultAspect: '16/9' },
-  x: { label: 'X / Twitter', color: '#0f172a', defaultAspect: '16/9' },
-  instagram: { label: 'Instagram', color: '#db2777', defaultAspect: '1/1' },
-  tiktok: { label: 'TikTok', color: '#111827', defaultAspect: '9/16' },
-  linkedin: { label: 'LinkedIn', color: '#0a66c2', defaultAspect: '4/3' },
-  spotify: { label: 'Spotify', color: '#16a34a', defaultAspect: '21/9' },
-  soundcloud: { label: 'SoundCloud', color: '#ea580c', defaultAspect: '21/9' },
-  mastodon: { label: 'Mastodon', color: '#6366f1', defaultAspect: '4/3' },
-  bluesky: { label: 'Bluesky', color: '#0284c7', defaultAspect: '4/3' },
+  youtube: { label: 'YouTube', color: '#dc2626', defaultAspect: '16/9', embedKind: 'video', preferredHeightPx: 420 },
+  vimeo: { label: 'Vimeo', color: '#0ea5e9', defaultAspect: '16/9', embedKind: 'video', preferredHeightPx: 420 },
+  x: { label: 'X / Twitter', color: '#0f172a', defaultAspect: '4/3', embedKind: 'post', preferredHeightPx: 520 },
+  instagram: { label: 'Instagram', color: '#db2777', defaultAspect: '1/1', embedKind: 'post', preferredHeightPx: 620 },
+  tiktok: { label: 'TikTok', color: '#111827', defaultAspect: '9/16', embedKind: 'post', preferredHeightPx: 740 },
+  linkedin: { label: 'LinkedIn', color: '#0a66c2', defaultAspect: '4/3', embedKind: 'post', preferredHeightPx: 540 },
+  spotify: { label: 'Spotify', color: '#16a34a', defaultAspect: '21/9', embedKind: 'audio', preferredHeightPx: 232 },
+  soundcloud: { label: 'SoundCloud', color: '#ea580c', defaultAspect: '21/9', embedKind: 'audio', preferredHeightPx: 232 },
+  mastodon: { label: 'Mastodon', color: '#6366f1', defaultAspect: '4/3', embedKind: 'post', preferredHeightPx: 460 },
+  bluesky: { label: 'Bluesky', color: '#0284c7', defaultAspect: '4/3', embedKind: 'post', preferredHeightPx: 460 },
 };
 
 export function detectSocialPlatformFromUrl(rawUrl: string): SocialEmbedPlatform | null {
-  const s = String(rawUrl || '').toLowerCase();
-  if (s.includes('youtube.com') || s.includes('youtu.be')) return 'youtube';
+  const extracted = extractSocialUrlFromInput(rawUrl);
+  const s = String(extracted || '').toLowerCase();
+  if (s.includes('youtube.com') || s.includes('youtu.be') || s.includes('youtube-nocookie.com')) return 'youtube';
   if (s.includes('vimeo.com')) return 'vimeo';
-  if (s.includes('twitter.com') || s.includes('x.com')) return 'x';
+  if (s.includes('twitter.com') || s.includes('x.com') || s.includes('platform.twitter.com')) return 'x';
   if (s.includes('instagram.com')) return 'instagram';
   if (s.includes('tiktok.com')) return 'tiktok';
   if (s.includes('linkedin.com')) return 'linkedin';
   if (s.includes('spotify.com')) return 'spotify';
   if (s.includes('soundcloud.com')) return 'soundcloud';
   if (s.includes('bsky.app')) return 'bluesky';
-  if (s.includes('mastodon') || s.includes('/@')) return 'mastodon';
+  if (s.includes('mastodon') || /https?:\/\/[^/]+\/@[^/]+\/\d+/.test(s) || /\/users\/[^/]+\/statuses\/\d+/.test(s)) {
+    return 'mastodon';
+  }
   return null;
 }
 
 export function resolveSocialEmbed(cfg: SocialEmbedConfig): ParsedSocialEmbed {
-  const meta = SOCIAL_PLATFORM_META[cfg.platform] || SOCIAL_PLATFORM_META.youtube;
-  const safeLinkUrl = isSafeHttpEmbedUrl(cfg.url) ? cfg.url : '';
+  const extractedUrl = extractSocialUrlFromInput(cfg.url);
+  const detectedFromUrl = detectSocialPlatformFromUrl(extractedUrl);
+  // If user pasted a valid link from another network without switching the dropdown, honor the link's network
+  const activePlatform: SocialEmbedPlatform = detectedFromUrl || cfg.platform;
+  const meta = SOCIAL_PLATFORM_META[activePlatform] || SOCIAL_PLATFORM_META.youtube;
+  const safeLinkUrl = isSafeHttpEmbedUrl(extractedUrl) ? extractedUrl : '';
   let embedSrc: string | null = null;
+  let blueskyResolve: { handle: string; rkey: string } | null = null;
 
   if (safeLinkUrl) {
     try {
       const u = new URL(safeLinkUrl);
-      if (cfg.platform === 'youtube') {
+      const host = u.hostname.toLowerCase();
+      const themeParam = cfg.theme === 'dark' ? 'dark' : 'light';
+
+      if (activePlatform === 'youtube') {
         let id = '';
-        if (u.hostname.includes('youtu.be')) {
-          id = u.pathname.replace(/^\//, '').split('/')[0];
+        if (host.includes('youtu.be')) {
+          id = u.pathname.replace(/^\//, '').split('/')[0] || '';
         } else if (u.pathname.startsWith('/shorts/')) {
+          id = u.pathname.split('/')[2] || '';
+        } else if (u.pathname.startsWith('/live/')) {
           id = u.pathname.split('/')[2] || '';
         } else if (u.pathname.startsWith('/embed/')) {
           id = u.pathname.split('/')[2] || '';
@@ -256,20 +317,87 @@ export function resolveSocialEmbed(cfg: SocialEmbedConfig): ParsedSocialEmbed {
         if (/^[a-zA-Z0-9_-]{6,16}$/.test(id)) {
           embedSrc = `https://www.youtube-nocookie.com/embed/${id}?rel=0`;
         }
-      } else if (cfg.platform === 'vimeo') {
-        const m = u.pathname.match(/\/(\d{5,14})/);
+      } else if (activePlatform === 'vimeo') {
+        const m = u.pathname.match(/\/(?:video\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/)?(\d{5,14})/);
         if (m) {
           embedSrc = `https://player.vimeo.com/video/${m[1]}?dnt=1`;
         }
-      } else if (cfg.platform === 'spotify') {
-        const m = u.pathname.match(/\/(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/);
-        if (m) {
-          embedSrc = `https://open.spotify.com/embed/${m[1]}/${m[2]}`;
+      } else if (activePlatform === 'x') {
+        // Supports x.com/<user>/status/<id>, twitter.com/<user>/status/<id>, /i/status/<id>, /i/web/status/<id>, or platform.twitter.com/embed/Tweet.html?id=<id>
+        let tweetId = '';
+        if (host === 'platform.twitter.com' && u.searchParams.get('id')) {
+          tweetId = u.searchParams.get('id') || '';
+        } else {
+          const m = u.pathname.match(/\/status(?:es)?\/(\d{1,24})/i);
+          if (m) tweetId = m[1];
         }
-      } else if (cfg.platform === 'tiktok') {
-        const m = u.pathname.match(/\/video\/(\d{6,24})/);
+        if (/^\d{1,24}$/.test(tweetId)) {
+          embedSrc = `https://platform.twitter.com/embed/Tweet.html?id=${tweetId}&dnt=true&theme=${themeParam}`;
+        }
+      } else if (activePlatform === 'instagram') {
+        const m = u.pathname.match(/\/(p|reel|reels|tv)\/([a-zA-Z0-9_-]{5,32})/i);
+        if (m) {
+          const kind = m[1].toLowerCase() === 'reels' ? 'reel' : m[1].toLowerCase();
+          embedSrc = `https://www.instagram.com/${kind}/${m[2]}/embed/captioned/`;
+        }
+      } else if (activePlatform === 'tiktok') {
+        const m = u.pathname.match(/\/(?:video|embed\/v2|embed)\/(\d{6,24})/i);
         if (m) {
           embedSrc = `https://www.tiktok.com/embed/v2/${m[1]}`;
+        }
+      } else if (activePlatform === 'spotify') {
+        const m = u.pathname.match(/\/(?:intl-[a-z-]+\/)?(?:embed\/)?(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/i);
+        if (m) {
+          embedSrc = `https://open.spotify.com/embed/${m[1].toLowerCase()}/${m[2]}?utm_source=generator${cfg.theme === 'dark' ? '&theme=0' : ''}`;
+        }
+      } else if (activePlatform === 'soundcloud') {
+        if (host === 'w.soundcloud.com' && u.pathname.startsWith('/player')) {
+          embedSrc = safeLinkUrl;
+        } else if (host.endsWith('soundcloud.com') && u.pathname.length > 1) {
+          embedSrc = `https://w.soundcloud.com/player/?url=${encodeURIComponent(safeLinkUrl)}&color=%232563eb&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false`;
+        }
+      } else if (activePlatform === 'linkedin') {
+        if (u.pathname.startsWith('/embed/feed/update/')) {
+          embedSrc = `https://www.linkedin.com${u.pathname}`;
+        } else {
+          const urnMatch = u.pathname.match(/(urn:li:(?:activity|share|ugcPost):\d{8,24})/i);
+          if (urnMatch) {
+            embedSrc = `https://www.linkedin.com/embed/feed/update/${urnMatch[1]}`;
+          } else {
+            const postMatch = u.pathname.match(/-(activity|ugcPost|share)-(\d{8,24})/i);
+            if (postMatch) {
+              const kind =
+                postMatch[1].toLowerCase() === 'ugcpost'
+                  ? 'ugcPost'
+                  : postMatch[1].toLowerCase();
+              embedSrc = `https://www.linkedin.com/embed/feed/update/urn:li:${kind}:${postMatch[2]}`;
+            }
+          }
+        }
+      } else if (activePlatform === 'bluesky') {
+        if (host === 'embed.bsky.app' && u.pathname.startsWith('/embed/')) {
+          embedSrc = safeLinkUrl;
+        } else {
+          const m = u.pathname.match(/\/profile\/([^/]+)\/post\/([a-zA-Z0-9]+)/i);
+          if (m) {
+            const actor = m[1];
+            const rkey = m[2];
+            if (/^did:[a-z0-9]+:[a-zA-Z0-9._:%-]+$/i.test(actor)) {
+              embedSrc = `https://embed.bsky.app/embed/${encodeURIComponent(actor)}/app.bsky.feed.post/${rkey}`;
+            } else if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(actor)) {
+              blueskyResolve = { handle: actor, rkey };
+            }
+          }
+        }
+      } else if (activePlatform === 'mastodon') {
+        if (u.protocol === 'https:') {
+          const mAt = u.pathname.match(/^\/(@[^/]+)\/(\d{6,24})(?:\/embed)?\/?$/i);
+          const mUsers = u.pathname.match(/^\/users\/([^/]+)\/statuses\/(\d{6,24})(?:\/embed)?\/?$/i);
+          if (mAt) {
+            embedSrc = `https://${u.hostname}/${mAt[1]}/${mAt[2]}/embed`;
+          } else if (mUsers) {
+            embedSrc = `https://${u.hostname}/@${mUsers[1]}/${mUsers[2]}/embed`;
+          }
         }
       }
     } catch {
@@ -278,12 +406,15 @@ export function resolveSocialEmbed(cfg: SocialEmbedConfig): ParsedSocialEmbed {
   }
 
   return {
-    platform: cfg.platform,
+    platform: activePlatform,
     platformLabel: meta.label,
     brandColor: meta.color,
     embedSrc,
     safeLinkUrl,
     defaultAspect: meta.defaultAspect,
+    embedKind: meta.embedKind,
+    preferredHeightPx: meta.preferredHeightPx,
+    blueskyResolve,
   };
 }
 

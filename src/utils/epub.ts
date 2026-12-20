@@ -181,6 +181,7 @@ export const ALL_EPUB_BLOCK_TYPES: ContentBlockType[] = [
   'video_hero',
   'fullscreen_media',
   'threejs_scene',
+  'audio_reader',
 ];
 
 export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
@@ -234,6 +235,7 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   video_hero: 'Video Heroes',
   fullscreen_media: 'Fullscreen Media Backgrounds',
   threejs_scene: 'Three.js 3D Scenes',
+  audio_reader: 'Audio Readers',
 };
 
 export function createDefaultEpubOptions(

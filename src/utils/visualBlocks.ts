@@ -483,6 +483,7 @@ export function normalizeLampEffect(input?: Partial<LampEffectConfig>): LampEffe
     heightPx: Math.max(280, Math.min(720, Math.round(Number(input?.heightPx) || 440))),
     animateOnScroll: input?.animateOnScroll !== false,
     textAlign,
+    fullWidth: Boolean(input?.fullWidth),
   };
 }
 
