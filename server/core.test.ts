@@ -605,7 +605,7 @@ test('GitHub Actions cross-platform workflow avoids startup_failure expression t
     wf.includes('GH_REPO: ${{ github.repository }}'),
     'Workflow must pass GH_REPO so gh release commands work without requiring a local git checkout'
   );
-  assert.ok(wf.includes('ubuntu-latest') && wf.includes('macos-latest') && wf.includes('windows-latest'));
+  assert.ok(wf.includes('ubuntu-latest') && wf.includes('macos-15') && wf.includes('windows-latest'));
   assert.ok(wf.includes('assembleDebug'));
   assert.ok(
     !wf.includes('actions/checkout@v4') &&
@@ -1341,6 +1341,9 @@ test('Native Laptop Desktop App embeds pure built-in webserver inside Electron G
   const wf = fs.readFileSync(wfPath, 'utf8').replace(/\r\n/g, '\n');
   const builderPath = path.resolve(process.cwd(), 'scripts', 'build-executable.mjs');
   const builder = fs.readFileSync(builderPath, 'utf8').replace(/\r\n/g, '\n');
+  const helpersPath = path.resolve(process.cwd(), 'scripts', 'desktop-build-helpers.mjs');
+  const helpers = fs.readFileSync(helpersPath, 'utf8').replace(/\r\n/g, '\n');
+  const builderCombined = `${builder}\n${helpers}`;
   const electronMainPath = path.resolve(process.cwd(), 'electron', 'main.ts');
   const electronMain = fs.readFileSync(electronMainPath, 'utf8').replace(/\r\n/g, '\n');
   const embeddedServerPath = path.resolve(process.cwd(), 'server', 'verselioServer.ts');
@@ -1349,9 +1352,9 @@ test('Native Laptop Desktop App embeds pure built-in webserver inside Electron G
 
   assert.equal(fs.existsSync(legacyLauncherPath), false, 'Legacy .bat/.command launcher script must be removed');
   assert.ok(
-    !builder.includes('start-verselio.bat') &&
-      !builder.includes('Start-Verselio.command') &&
-      !builder.includes('[Desktop Entry]'),
+    !builderCombined.includes('start-verselio.bat') &&
+      !builderCombined.includes('Start-Verselio.command') &&
+      !builderCombined.includes('[Desktop Entry]'),
     'Desktop builder must never emit .bat, .command, or .desktop external launchers'
   );
 
@@ -1367,8 +1370,8 @@ test('Native Laptop Desktop App embeds pure built-in webserver inside Electron G
 
   assert.ok(builder.includes('electron-builder'), 'Builder must package real GUI executables via electron-builder');
   assert.ok(builder.includes('runPackagedElectronBinarySmokeTest'), 'Builder must execute real packaged Electron binary smoke test');
-  assert.ok(builder.includes("target: 'portable'") && builder.includes("target: 'nsis'"), 'Builder must produce Windows Portable .exe and NSIS Setup .exe');
-  assert.ok(builder.includes("target: 'dmg'") && builder.includes("target: 'AppImage'"), 'Builder must produce macOS .dmg and Linux .AppImage desktop apps');
+  assert.ok(builderCombined.includes("target: 'portable'") && builderCombined.includes("target: 'nsis'"), 'Builder must produce Windows Portable .exe and NSIS Setup .exe');
+  assert.ok(builderCombined.includes('createMacDmgFromAppBundle') && builderCombined.includes("target: 'AppImage'"), 'Builder must produce macOS .dmg (via native hdiutil) and Linux .AppImage desktop apps');
 
   assert.ok(!wf.includes('\t'), 'Workflow YAML must not contain tabs');
   assert.ok(!wf.includes('actions/upload-artifact'), 'Workflow must not use actions/upload-artifact (quota exhausted)');
@@ -1378,7 +1381,12 @@ test('Native Laptop Desktop App embeds pure built-in webserver inside Electron G
   assert.ok(wf.includes('release_version:'), 'Workflow dispatch must allow specifying a release version');
   assert.ok(wf.includes('outputs:\n      publish:') && wf.includes('version: ${{ steps.meta.outputs.version }}'), 'prepare-release must expose resolved version output');
   assert.ok(wf.includes('node scripts/build-executable.mjs ${{ matrix.target }} --arch=${{ matrix.arch }} --smoke-test'), 'Desktop matrix must build and smoke-test native desktop apps');
-  assert.ok(wf.includes('extra_arch: x64') && wf.includes('extra_arch: arm64'), 'Desktop matrix must build both arm64 and x64 for macOS and Linux');
+  assert.ok(
+    wf.includes('target: macos\n            arch: arm64') &&
+      wf.includes('target: macos\n            arch: x64') &&
+      wf.includes('extra_arch: arm64'),
+    'Desktop matrix must build both arm64 and x64 for macOS (parallel jobs) and Linux'
+  );
   assert.ok(wf.includes('verselio-v${ver}-windows-x64-portable.exe') && wf.includes('verselio-v${ver}-windows-x64-setup.exe'), 'Release summary must verify Windows Portable and Setup EXEs');
   assert.ok(wf.includes('verselio-v${ver}-macos-arm64.dmg') && wf.includes('verselio-v${ver}-macos-x64.dmg'), 'Release summary must verify macOS arm64 and x64 DMGs');
   assert.ok(wf.includes('verselio-v${ver}-linux-x64.AppImage') && wf.includes('verselio-v${ver}-linux-arm64.AppImage'), 'Release summary must verify Linux x64 and arm64 AppImages');

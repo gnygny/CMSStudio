@@ -19,53 +19,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { build as esbuild } from 'esbuild';
-
-const VALID_TARGETS = new Set(['windows', 'macos', 'linux']);
-const VALID_ARCHS = new Set(['x64', 'arm64']);
-
-function parseArgs(argv) {
-  let target = '';
-  let versionArg = '';
-  let archArg = '';
-  let smokeTest = false;
-  for (const arg of argv.slice(2)) {
-    if (arg === '--smoke-test') {
-      smokeTest = true;
-    } else if (arg.startsWith('--version=')) {
-      versionArg = arg.slice('--version='.length).trim();
-    } else if (arg.startsWith('--arch=')) {
-      archArg = arg.slice('--arch='.length).trim().toLowerCase();
-    } else if (!arg.startsWith('-') && !target) {
-      target = arg.toLowerCase();
-    }
-  }
-  if (!target) {
-    target = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
-  }
-  const arch = archArg || (process.env.TARGET_ARCH || process.arch).toLowerCase();
-  return { target, versionArg, arch: VALID_ARCHS.has(arch) ? arch : 'x64', smokeTest };
-}
-
-function resolveReleaseVersion(versionArg, pkgJson) {
-  const raw = versionArg || process.env.RELEASE_VERSION || (pkgJson.version !== '0.0.0' ? pkgJson.version : '1.0.0');
-  const cleaned = String(raw || '1.0.0')
-    .trim()
-    .replace(/^v/i, '')
-    .replace(/[^a-zA-Z0-9._-]/g, '-');
-  return cleaned || '1.0.0';
-}
-
-function toSemver(version) {
-  const match = String(version).match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(.*)$/);
-  if (!match) return '1.0.0';
-  const major = match[1] || '1';
-  const minor = match[2] || '0';
-  const patch = match[3] || '0';
-  const suffix = (match[4] || '').replace(/^[^0-9A-Za-z-]+/, '');
-  if (!suffix) return `${major}.${minor}.${patch}`;
-  const cleanPre = suffix.replace(/^-+/, '').replace(/[^0-9A-Za-z.-]/g, '-');
-  return cleanPre ? `${major}.${minor}.${patch}-${cleanPre}` : `${major}.${minor}.${patch}`;
-}
+import {
+  VALID_TARGETS,
+  parseArgs,
+  resolveReleaseVersion,
+  toSemver,
+  buildElectronBuilderConfig,
+  findMacAppBundle,
+  createMacDmgFromAppBundle,
+} from './desktop-build-helpers.mjs';
 
 function sha256File(filePath) {
   const hash = crypto.createHash('sha256');
@@ -233,6 +195,29 @@ function findPackagedExecutable(stagingOutDir, target) {
   return null;
 }
 
+function prepareMacAppBundle(appBundlePath) {
+  if (process.platform !== 'darwin') return;
+  try {
+    execFileSync('xattr', ['-cr', appBundlePath], {
+      stdio: 'ignore',
+      timeout: 30_000,
+      killSignal: 'SIGKILL',
+    });
+  } catch {
+    // Non-fatal if no extended attributes are present
+  }
+  try {
+    console.log(`Applying ad-hoc macOS code signature to ${appBundlePath}...`);
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', appBundlePath], {
+      stdio: 'inherit',
+      timeout: 90_000,
+      killSignal: 'SIGKILL',
+    });
+  } catch (err) {
+    console.warn(`Warning: ad-hoc codesign failed (continuing): ${err?.message || err}`);
+  }
+}
+
 function runPackagedElectronBinarySmokeTest(stagingOutDir, target, arch) {
   // Only execute binary matching the host OS & CPU architecture
   const hostTarget =
@@ -251,6 +236,7 @@ function runPackagedElectronBinarySmokeTest(stagingOutDir, target, arch) {
     ...process.env,
     VERSELIO_DESKTOP_SMOKE_TEST: '1',
     VERSELIO_DATA_DIR: tmpVault,
+    ELECTRON_ENABLE_LOGGING: '1',
   };
 
   try {
@@ -267,20 +253,31 @@ function runPackagedElectronBinarySmokeTest(stagingOutDir, target, arch) {
           env: smokeEnv,
           stdio: 'inherit',
           timeout: 30_000,
+          killSignal: 'SIGKILL',
         });
       } else {
         execFileSync('xvfb-run', ['-a', execBin, '--no-sandbox', '--smoke-test'], {
           env: smokeEnv,
           stdio: 'inherit',
           timeout: 30_000,
+          killSignal: 'SIGKILL',
         });
       }
+    } else if (target === 'macos') {
+      console.log(`Launching real packaged Electron binary smoke test: ${execBin}`);
+      execFileSync(execBin, ['--smoke-test', '--disable-gpu'], {
+        env: smokeEnv,
+        stdio: 'inherit',
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+      });
     } else {
       console.log(`Launching real packaged Electron binary smoke test: ${execBin}`);
       execFileSync(execBin, ['--smoke-test'], {
         env: smokeEnv,
         stdio: 'inherit',
         timeout: 30_000,
+        killSignal: 'SIGKILL',
       });
     }
   } finally {
@@ -349,63 +346,15 @@ async function main() {
   }
 
   // 4. Write deterministic electron-builder config (pure self-contained GUI executable)
-  const ebConfig = {
-    appId: 'com.verselio.cms',
-    productName: 'Verselio',
-    copyright: 'Copyright © Verselio Flat-File CMS',
-    asar: true,
-    npmRebuild: false,
-    compression: 'normal',
-    directories: {
-      output: stagingOutDir,
-    },
-    extraMetadata: {
-      name: 'verselio',
-      version: semverVersion,
-      main: 'electron-dist/main.cjs',
-    },
-    files: ['electron-dist/**/*', 'package.json', '!node_modules/**/*'],
+  const ebConfig = buildElectronBuilderConfig({
+    arch,
+    version,
+    semverVersion,
+    stagingOutDir,
+    iconPng,
+    hasIcon,
     extraResources,
-    win: {
-      ...(hasIcon ? { icon: iconPng } : {}),
-      target: [
-        { target: 'portable', arch: [arch] },
-        { target: 'nsis', arch: [arch] },
-      ],
-      verifyUpdateCodeSignature: false,
-    },
-    portable: {
-      artifactName: `verselio-v${version}-windows-${arch}-portable.\${ext}`,
-    },
-    nsis: {
-      artifactName: `verselio-v${version}-windows-${arch}-setup.\${ext}`,
-      oneClick: false,
-      allowToChangeInstallationDirectory: true,
-      createDesktopShortcut: true,
-      createStartMenuShortcut: true,
-      shortcutName: 'Verselio',
-    },
-    mac: {
-      ...(hasIcon ? { icon: iconPng } : {}),
-      category: 'public.app-category.developer-tools',
-      hardenedRuntime: false,
-      gatekeeperAssess: false,
-      identity: null,
-      target: [{ target: 'dmg', arch: [arch] }],
-      artifactName: `verselio-v${version}-macos-${arch}.\${ext}`,
-    },
-    dmg: {
-      title: `Verselio v${version}`,
-    },
-    linux: {
-      ...(hasIcon ? { icon: iconPng } : {}),
-      category: 'Development',
-      maintainer: 'Verselio <support@verselio.app>',
-      target: [{ target: 'AppImage', arch: [arch] }],
-      artifactName: `verselio-v${version}-linux-${arch}.\${ext}`,
-    },
-    publish: null,
-  };
+  });
 
   const configPath = path.join(workDir, 'electron-builder.json');
   fs.writeFileSync(configPath, `${JSON.stringify(ebConfig, null, 2)}\n`, 'utf8');
@@ -422,23 +371,46 @@ async function main() {
   }
 
   console.log(`Packaging native desktop application via electron-builder (${platformFlag} ${archFlag})...`);
+  const ebExecOpts = {
+    cwd: rootDir,
+    env,
+    stdio: 'inherit',
+    timeout: 12 * 60 * 1000,
+    killSignal: 'SIGKILL',
+  };
   if (process.platform === 'win32' && ebBin.endsWith('.cmd')) {
-    execFileSync('cmd.exe', ['/d', '/s', '/c', ebBin, ...ebArgs], {
-      cwd: rootDir,
-      env,
-      stdio: 'inherit',
-    });
+    execFileSync('cmd.exe', ['/d', '/s', '/c', ebBin, ...ebArgs], ebExecOpts);
   } else {
-    execFileSync(ebBin, ebArgs, {
-      cwd: rootDir,
-      env,
-      stdio: 'inherit',
-    });
+    execFileSync(ebBin, ebArgs, ebExecOpts);
+  }
+
+  // 5b. On macOS, ad-hoc sign Verselio.app before smoke-testing, then package the DMG
+  // directly via single-pass `hdiutil create` (APFS) so we never hang on dmg-builder's HFS+ mount/osascript.
+  let macAppBundlePath = null;
+  if (target === 'macos') {
+    macAppBundlePath = findMacAppBundle(stagingOutDir, arch);
+    if (!macAppBundlePath) {
+      const listing = fs.readdirSync(stagingOutDir).join(', ');
+      throw new Error(
+        `electron-builder completed but produced no Verselio.app bundle in ${stagingOutDir} (found: ${listing || 'none'})`
+      );
+    }
+    prepareMacAppBundle(macAppBundlePath);
   }
 
   // 6. Execute the REAL packaged Electron binary (Verselio.exe / Verselio.app / verselio) to prove it boots cleanly
   if (smokeTest) {
     runPackagedElectronBinarySmokeTest(stagingOutDir, target, arch);
+  }
+
+  if (target === 'macos' && macAppBundlePath) {
+    const dmgPath = path.join(stagingOutDir, `verselio-v${version}-macos-${arch}.dmg`);
+    await createMacDmgFromAppBundle({
+      appBundlePath: macAppBundlePath,
+      dmgPath,
+      volumeName: `Verselio v${version}`,
+      stageParentDir: workDir,
+    });
   }
 
   // 7. Collect final executable deliverables into release/ and write SHA-256 checksums

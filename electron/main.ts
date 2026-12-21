@@ -275,6 +275,16 @@ const isSmokeMode =
   process.env.VERSELIO_DESKTOP_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 
 if (isSmokeMode) {
+  app.disableHardwareAcceleration();
+  if (process.platform === 'darwin') {
+    app.dock?.hide();
+  }
+  const watchdog = setTimeout(() => {
+    console.error('Packaged Electron smoke test timed out after 25s.');
+    app.exit(1);
+  }, 25_000);
+  watchdog.unref();
+
   app.whenReady().then(async () => {
     try {
       await runPackagedSmokeTest();

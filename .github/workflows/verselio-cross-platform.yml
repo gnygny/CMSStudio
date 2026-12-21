@@ -39,6 +39,7 @@ jobs:
   prepare-release:
     name: Prepare Versioned Release Target
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       publish: ${{ steps.meta.outputs.publish }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -145,6 +146,7 @@ jobs:
     needs:
       - prepare-release
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -154,11 +156,16 @@ jobs:
             target: linux
             arch: x64
             extra_arch: arm64
-          - label: macOS (Apple Silicon & Intel DMG)
-            os: macos-latest
+          - label: macOS (Apple Silicon arm64 DMG)
+            os: macos-15
             target: macos
             arch: arm64
-            extra_arch: x64
+            extra_arch: ''
+          - label: macOS (Intel x64 DMG)
+            os: macos-15
+            target: macos
+            arch: x64
+            extra_arch: ''
           - label: Windows (x64 Portable & Setup EXE)
             os: windows-latest
             target: windows
@@ -188,6 +195,7 @@ jobs:
         run: npm run build
 
       - name: Build & smoke-test primary ${{ matrix.label }} desktop app (${{ matrix.arch }})
+        timeout-minutes: 15
         env:
           RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
           TARGET_ARCH: ${{ matrix.arch }}
@@ -195,6 +203,7 @@ jobs:
 
       - name: Build secondary ${{ matrix.target }} desktop app (${{ matrix.extra_arch }})
         if: matrix.extra_arch != ''
+        timeout-minutes: 15
         env:
           RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
           TARGET_ARCH: ${{ matrix.extra_arch }}
@@ -238,6 +247,7 @@ jobs:
   android-build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     needs:
       - prepare-release
     env:
@@ -381,6 +391,7 @@ jobs:
   release-summary:
     name: Verify & Publish Native Application Download Links
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs:
       - prepare-release
       - desktop-matrix
