@@ -2399,6 +2399,7 @@ export function renderBlocksToStaticHtml(
         case 'kinetic_text': {
           return renderKineticTextStaticHtml(d.kineticText, {
             blockId: block.id,
+            mapUrl,
             scrollAttr,
           });
         }

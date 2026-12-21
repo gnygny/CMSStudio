@@ -834,8 +834,11 @@ function mountScene(block) {
   var scene = new THREE.Scene();
   if (cfg.bgMode === 'solid') {
     scene.background = new THREE.Color(cfg.bgColor || '#0b1220');
+  } else {
+    scene.background = null;
+    renderer.setClearColor(0x000000, 0);
   }
-  if (cfg.fogDensity > 0) {
+  if (cfg.bgMode !== 'transparent' && cfg.fogDensity > 0) {
     scene.fog = new THREE.FogExp2(new THREE.Color(cfg.bgColor || '#0b1220'), cfg.fogDensity);
   }
   var envRt = buildStudioEnvMap(renderer);
@@ -939,10 +942,11 @@ function mountScene(block) {
   }
 
   function stepAnimation(dt) {
+    var rotSpd = typeof cfg.rotateSpeed === 'number' ? cfg.rotateSpeed : 0.65;
     elapsed += dt;
-    t += dt * (cfg.rotateSpeed || 0.65);
+    t += dt * rotSpd;
     if (cfg.autoRotate && !dragging) {
-      targetSph.theta += dt * 0.28 * (cfg.rotateSpeed || 0.65);
+      targetSph.theta += dt * 0.28 * rotSpd;
     }
     sph.theta += (targetSph.theta - sph.theta) * Math.min(1, dt * 8);
     sph.phi += (targetSph.phi - sph.phi) * Math.min(1, dt * 8);
@@ -987,16 +991,46 @@ function mountScene(block) {
     }
   }
 
-  var swQueued = false;
+  var frameCount = 0;
+  function renderFrame() {
+    renderer.render(scene, camera);
+    frameCount += 1;
+    mount.setAttribute('data-vsl-three-frames', String(frameCount));
+  }
+
+  function afterSwDraw(next) {
+    if (!alive) return;
+    var gl = renderer.getContext();
+    if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+      var sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) {
+        gl.flush();
+        var polls = 0;
+        var poll = function() {
+          if (!alive) {
+            try { gl.deleteSync(sync); } catch (_ds) {}
+            return;
+          }
+          polls += 1;
+          var status = gl.clientWaitSync(sync, gl.SYNC_FLUSH_COMMANDS_BIT, 0);
+          if (status === gl.TIMEOUT_EXPIRED && polls < 18) {
+            setTimeout(poll, 16);
+          } else {
+            try { gl.deleteSync(sync); } catch (_ds2) {}
+            setTimeout(next, 60);
+          }
+        };
+        setTimeout(poll, 16);
+        return;
+      }
+    }
+    setTimeout(next, 65);
+  }
+
   function requestSwDraw() {
-    if (swQueued || !alive) return;
-    swQueued = true;
-    setTimeout(function() {
-      swQueued = false;
-      if (!alive) return;
-      stepAnimation(0.03);
-      renderer.render(scene, camera);
-    }, 32);
+    if (!alive) return;
+    stepAnimation(0.016);
+    renderFrame();
   }
 
   function animate(now) {
@@ -1004,15 +1038,25 @@ function mountScene(block) {
     var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     stepAnimation(dt);
-    renderer.render(scene, camera);
-    if (!swGl) {
-      requestAnimationFrame(animate);
-    }
+    renderFrame();
+    requestAnimationFrame(animate);
+  }
+
+  function swTick() {
+    if (!alive) return;
+    var now = performance.now();
+    var dt = Math.min(0.12, Math.max(0.016, (now - lastTime) / 1000));
+    lastTime = now;
+    stepAnimation(dt);
+    renderFrame();
+    afterSwDraw(swTick);
   }
 
   stepAnimation(0.016);
-  renderer.render(scene, camera);
-  if (!swGl) {
+  renderFrame();
+  if (swGl) {
+    afterSwDraw(swTick);
+  } else {
     requestAnimationFrame(animate);
   }
 

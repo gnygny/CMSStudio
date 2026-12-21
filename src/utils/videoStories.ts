@@ -95,6 +95,7 @@ export function normalizeVideoStories(input?: Partial<VideoStoriesConfig>): Vide
     progressTrackColor: sanitizeCssColor(input?.progressTrackColor, 'rgba(255,255,255,0.3)'),
     borderRadiusPx: Math.max(0, Math.min(36, Math.round(Number(input?.borderRadiusPx ?? 20)))),
     backgroundColor: sanitizeCssColor(input?.backgroundColor, '#050507'),
+    transparentBackground: Boolean(input?.transparentBackground),
     showTitleOverlay: Boolean(input?.showTitleOverlay),
     shadowPreset,
     accentColor: sanitizeCssColor(input?.accentColor, '#38bdf8'),
@@ -102,9 +103,41 @@ export function normalizeVideoStories(input?: Partial<VideoStoriesConfig>): Vide
 }
 
 /**
+ * Pure vertical-swipe volume calculation:
+ * Swiping UP (dyPx < 0) increases volume; swiping DOWN (dyPx > 0) decreases volume down to mute (0).
+ */
+export function computeVideoStoriesVerticalVolume(
+  startVolume: number,
+  dyPx: number,
+  stageHeightPx = 360
+): { volume: number; muted: boolean } {
+  const base = Math.max(0, Math.min(100, Number(startVolume) || 0));
+  const travel = Math.max(120, Math.min(260, (Number(stageHeightPx) || 360) * 0.65));
+  const delta = (-dyPx / travel) * 100;
+  const volume = Math.max(0, Math.min(100, Math.round(base + delta)));
+  return { volume, muted: volume === 0 };
+}
+
+/**
+ * Pure horizontal-swipe direction helper:
+ * Left-to-Right swipe (dxPx >= threshold) jumps to NEXT video (+1).
+ * Right-to-Left swipe (dxPx <= -threshold) jumps to PREVIOUS video (-1).
+ */
+export function resolveVideoStoriesHorizontalSwipe(
+  dxPx: number,
+  dyPx: number,
+  thresholdPx = 36
+): -1 | 0 | 1 {
+  if (Math.abs(dxPx) >= thresholdPx && Math.abs(dxPx) >= Math.abs(dyPx)) {
+    return dxPx > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
  * Renders an Instagram-style swipeable video story deck.
- * Strictly hides ALL native/custom player controls EXCEPT audio level (mute + volume slider)
- * and the top segmented progress bar.
+ * Hides ALL video controls & persistent audio UI — volume is controlled via vertical swipe
+ * (up to increase, down to decrease until mute) and Left-to-Right swipe jumps to the next video.
  */
 export function renderVideoStoriesStaticHtml(
   input: Partial<VideoStoriesConfig> | undefined,
@@ -126,13 +159,15 @@ export function renderVideoStoriesStaticHtml(
   const orientMeta = VIDEO_STORIES_ORIENTATIONS.find((o) => o.id === cfg.orientation);
   const aspectRule =
     cfg.orientation === 'custom'
-      ? `width:${cfg.customWidthPx}px;height:${cfg.customHeightPx}px;max-width:100%`
+      ? cfg.fullWidth
+        ? `width:100%;height:${cfg.customHeightPx}px;max-width:100%`
+        : `width:${cfg.customWidthPx}px;height:${cfg.customHeightPx}px;max-width:100%`
       : `aspect-ratio:${orientMeta?.aspectCss || '9 / 16'};width:100%`;
 
   const styleVars = [
     `--vsl-vs-max-w:${cfg.fullWidth ? '100%' : `${cfg.maxWidthPx}px`}`,
-    `--vsl-vs-bg:${cfg.backgroundColor}`,
-    `--vsl-vs-r:${cfg.borderRadiusPx}px`,
+    `--vsl-vs-bg:${cfg.transparentBackground ? 'transparent' : cfg.backgroundColor}`,
+    `--vsl-vs-r:${cfg.fullWidth ? 0 : cfg.borderRadiusPx}px`,
     `--vsl-vs-prog-h:${cfg.progressHeightPx}px`,
     `--vsl-vs-prog-fg:${cfg.progressColor}`,
     `--vsl-vs-prog-bg:${cfg.progressTrackColor}`,
@@ -163,16 +198,13 @@ export function renderVideoStoriesStaticHtml(
     })
     .join('');
 
-  const soundOnIcon = `<svg class="vsl-vs-ico-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
-  const soundOffIcon = `<svg class="vsl-vs-ico-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
-
-  return `<section class="vsl-vs-wrap${cfg.fullWidth ? ' is-full-width' : ''} vsl-vs-sh-${escapeHtml(cfg.shadowPreset)}" data-vsl-video-stories="true" data-vs-transition="${escapeHtml(cfg.transition)}" data-vs-autoplay="${cfg.autoplay ? '1' : '0'}" data-vs-loop="${cfg.loopDeck ? '1' : '0'}" data-vs-autoadvance="${cfg.autoAdvanceOnEnd ? '1' : '0'}" data-vs-muted="${cfg.startMuted ? '1' : '0'}" data-vs-volume="${cfg.initialVolume}" style="${styleVars}"${scrollAttr}>
+  return `<section class="vsl-vs-wrap${cfg.fullWidth ? ' is-full-width' : ''}${cfg.transparentBackground ? ' is-transparent' : ''} vsl-vs-sh-${escapeHtml(cfg.shadowPreset)}" data-vsl-video-stories="true" data-vs-transition="${escapeHtml(cfg.transition)}" data-vs-autoplay="${cfg.autoplay ? '1' : '0'}" data-vs-loop="${cfg.loopDeck ? '1' : '0'}" data-vs-autoadvance="${cfg.autoAdvanceOnEnd ? '1' : '0'}" data-vs-muted="${cfg.startMuted ? '1' : '0'}" data-vs-volume="${cfg.initialVolume}" style="${styleVars}"${scrollAttr}>
   <div class="vsl-vs-stage" data-vs-stage="true" style="${aspectRule}" tabindex="0" role="region" aria-roledescription="video stories" aria-label="Swipeable video stories">
     <div class="vsl-vs-progress" aria-hidden="true">${barsHtml}</div>
     <div class="vsl-vs-slides" data-vs-slides="true">${slidesHtml}</div>
-    <div class="vsl-vs-audio" data-vs-audio-wrap="true">
-      <button type="button" class="vsl-vs-mute" data-vs-mute="true" aria-label="Toggle audio" aria-pressed="${cfg.startMuted ? 'true' : 'false'}">${soundOnIcon}${soundOffIcon}</button>
-      <input type="range" class="vsl-vs-vol" data-vs-vol="true" min="0" max="100" value="${cfg.startMuted ? 0 : cfg.initialVolume}" aria-label="Audio level" />
+    <div class="vsl-vs-vol-hud" data-vs-vol-hud="true" aria-live="polite" aria-hidden="true">
+      <div class="vsl-vs-vol-bar"><span class="vsl-vs-vol-fill" data-vs-vol-fill="true"></span></div>
+      <span class="vsl-vs-vol-label" data-vs-vol-label="true">${cfg.startMuted ? 'Muted' : `${cfg.initialVolume}%`}</span>
     </div>
   </div>
 </section>`;
@@ -180,14 +212,17 @@ export function renderVideoStoriesStaticHtml(
 
 export function buildVideoStoriesStaticCss(): string {
   return `
-/* Instagram-Style Swipeable Video Stories (Progress Bar + Audio Level Only) */
+/* Instagram-Style Swipeable Video Stories (Swipe Volume + Left-to-Right Next Video) */
 .vsl-vs-wrap { display: flex; justify-content: center; margin: 1.5rem auto; width: 100%; }
 .vsl-vs-wrap.is-full-width { width: 100vw; max-width: 100vw; margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); }
-.vsl-vs-stage { position: relative; max-width: var(--vsl-vs-max-w, 390px); background: var(--vsl-vs-bg, #050507); border-radius: var(--vsl-vs-r, 20px); overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: pan-y; cursor: grab; perspective: 1200px; }
+.vsl-vs-stage { position: relative; max-width: var(--vsl-vs-max-w, 390px); background: var(--vsl-vs-bg, #050507); border-radius: var(--vsl-vs-r, 20px); overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; cursor: grab; perspective: 1200px; }
+.vsl-vs-wrap.is-full-width .vsl-vs-stage { width: 100%; max-width: 100%; border-radius: 0; }
+.vsl-vs-wrap.is-transparent .vsl-vs-stage { background: transparent; }
 .vsl-vs-stage:active { cursor: grabbing; }
 .vsl-vs-sh-subtle .vsl-vs-stage { box-shadow: 0 10px 26px -12px rgba(2,6,23,0.4); }
 .vsl-vs-sh-elevated .vsl-vs-stage { box-shadow: 0 28px 64px -22px rgba(2,6,23,0.68); }
 .vsl-vs-sh-glow .vsl-vs-stage { box-shadow: 0 22px 60px -16px color-mix(in srgb, var(--vsl-vs-accent, #38bdf8) 55%, rgba(2,6,23,0.7)); }
+.vsl-vs-wrap.is-transparent.vsl-vs-sh-none .vsl-vs-stage { box-shadow: none; }
 .vsl-vs-progress { position: absolute; top: 0; left: 0; right: 0; padding: 12px 12px 20px; background: linear-gradient(to bottom, rgba(0,0,0,0.48) 0%, rgba(0,0,0,0) 100%); z-index: 10; display: flex; gap: 5px; pointer-events: none; }
 .vsl-vs-seg { flex: 1; height: var(--vsl-vs-prog-h, 3px); border-radius: 999px; background: var(--vsl-vs-prog-bg, rgba(255,255,255,0.34)); box-shadow: 0 1px 2px rgba(0,0,0,0.35); overflow: hidden; }
 .vsl-vs-seg-fill { display: block; width: 0%; height: 100%; background: var(--vsl-vs-prog-fg, #ffffff); border-radius: inherit; transition: width 80ms linear; }
@@ -197,7 +232,7 @@ export function buildVideoStoriesStaticCss(): string {
 .vsl-vs-slide.is-active { opacity: 1; pointer-events: auto; z-index: 2; transform: none; filter: none; }
 .vsl-vs-video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .vsl-vs-video::-webkit-media-controls { display: none !important; }
-.vsl-vs-caption { position: absolute; left: 14px; right: 92px; bottom: 16px; z-index: 6; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,0.65); display: flex; flex-direction: column; gap: 2px; pointer-events: none; }
+.vsl-vs-caption { position: absolute; left: 14px; right: 24px; bottom: 16px; z-index: 6; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,0.65); display: flex; flex-direction: column; gap: 2px; pointer-events: none; }
 .vsl-vs-caption strong { font-size: 0.92rem; font-weight: 700; }
 .vsl-vs-caption span { font-size: 0.76rem; opacity: 0.85; }
 
@@ -215,46 +250,62 @@ export function buildVideoStoriesStaticCss(): string {
 [data-vs-transition="blur-dissolve"] .vsl-vs-slide.is-next { filter: blur(18px); transform: scale(1.04); opacity: 0; }
 [data-vs-transition="none"] .vsl-vs-slide { transition: none; }
 
-/* Audio Level Control ONLY (compact top-right or bottom-right glass pill) */
-.vsl-vs-audio { position: absolute; right: 12px; bottom: 14px; z-index: 12; display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; background: rgba(5,8,16,0.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.2); color: #fff; }
-.vsl-vs-mute { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: none; background: transparent; color: inherit; cursor: pointer; padding: 0; }
-.vsl-vs-mute[aria-pressed="true"] .vsl-vs-ico-on { display: none; }
-.vsl-vs-mute[aria-pressed="false"] .vsl-vs-ico-off { display: none; }
-.vsl-vs-vol { width: 64px; height: 4px; accent-color: var(--vsl-vs-prog-fg, #ffffff); cursor: pointer; }
+/* Transient Vertical-Swipe Volume HUD (hidden at rest, visible ONLY during vertical swipe) */
+.vsl-vs-vol-hud { position: absolute; right: 14px; top: 50%; transform: translateY(-50%) scale(0.94); z-index: 14; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px; border-radius: 14px; background: rgba(5,8,16,0.72); border: 1px solid rgba(255,255,255,0.2); color: #fff; opacity: 0; pointer-events: none; transition: opacity 180ms ease, transform 180ms ease; }
+.vsl-vs-vol-hud.is-visible { opacity: 1; transform: translateY(-50%) scale(1); }
+.vsl-vs-vol-bar { width: 6px; height: 92px; border-radius: 999px; background: rgba(255,255,255,0.24); overflow: hidden; display: flex; align-items: flex-end; }
+.vsl-vs-vol-fill { display: block; width: 100%; height: 0%; background: var(--vsl-vs-prog-fg, #ffffff); border-radius: inherit; transition: height 50ms linear; }
+.vsl-vs-vol-label { font-size: 0.68rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; min-width: 34px; text-align: center; }
 .vsl-vs-empty { padding: 1.5rem; text-align: center; border-radius: 14px; border: 1px dashed rgba(148,163,184,0.4); opacity: 0.75; }
 `;
 }
 
 export function buildVideoStoriesStaticJs(): string {
   return `
-  // Instagram-Style Swipeable Video Stories Runtime
+  // Instagram-Style Swipeable Video Stories Runtime (Vertical Swipe Volume + Left-to-Right Next Video)
   document.querySelectorAll('[data-vsl-video-stories="true"]').forEach(function(wrap) {
     var stage = wrap.querySelector('[data-vs-stage="true"]');
     var slides = Array.prototype.slice.call(wrap.querySelectorAll('[data-vs-slide]'));
     var segs = Array.prototype.slice.call(wrap.querySelectorAll('[data-vs-seg]'));
     var fills = Array.prototype.slice.call(wrap.querySelectorAll('[data-vs-seg-fill]'));
-    var muteBtn = wrap.querySelector('[data-vs-mute="true"]');
-    var volInput = wrap.querySelector('[data-vs-vol="true"]');
+    var volHud = wrap.querySelector('[data-vs-vol-hud="true"]');
+    var volFill = wrap.querySelector('[data-vs-vol-fill="true"]');
+    var volLabel = wrap.querySelector('[data-vs-vol-label="true"]');
     if (!stage || !slides.length) return;
 
     var autoplay = wrap.getAttribute('data-vs-autoplay') !== '0';
     var loopDeck = wrap.getAttribute('data-vs-loop') !== '0';
     var autoAdvance = wrap.getAttribute('data-vs-autoadvance') !== '0';
     var muted = wrap.getAttribute('data-vs-muted') !== '0';
-    var volPct = Math.max(0, Math.min(100, parseInt(wrap.getAttribute('data-vs-volume') || '75', 10) || 75));
+    var volPct = muted ? 0 : Math.max(0, Math.min(100, parseInt(wrap.getAttribute('data-vs-volume') || '75', 10) || 75));
     var active = 0;
     var rafId = 0;
+    var hudTimer = 0;
+
+    function showVolumeHud() {
+      if (!volHud) return;
+      if (volFill) volFill.style.height = (muted ? 0 : volPct) + '%';
+      if (volLabel) volLabel.textContent = (muted || volPct === 0) ? 'Muted' : (volPct + '%');
+      volHud.classList.add('is-visible');
+      volHud.setAttribute('aria-hidden', 'false');
+      if (hudTimer) clearTimeout(hudTimer);
+      hudTimer = setTimeout(function() {
+        volHud.classList.remove('is-visible');
+        volHud.setAttribute('aria-hidden', 'true');
+      }, 900);
+    }
 
     function applyAudio() {
-      var vNorm = muted ? 0 : (volPct / 100);
+      var effectiveVol = muted ? 0 : volPct;
+      var vNorm = effectiveVol / 100;
       slides.forEach(function(sl) {
         var vid = sl.querySelector('video');
         if (!vid) return;
-        vid.muted = muted || volPct === 0;
+        vid.muted = muted || effectiveVol === 0;
         vid.volume = Math.max(0, Math.min(1, vNorm));
       });
-      if (muteBtn) muteBtn.setAttribute('aria-pressed', (muted || volPct === 0) ? 'true' : 'false');
-      if (volInput) volInput.value = String(muted ? 0 : volPct);
+      stage.setAttribute('data-vs-current-vol', String(effectiveVol));
+      stage.setAttribute('data-vs-current-muted', (muted || effectiveVol === 0) ? '1' : '0');
     }
 
     function syncProgressOnce() {
@@ -290,6 +341,7 @@ export function buildVideoStoriesStaticJs(): string {
         nextIdx = total - 1;
       }
       active = nextIdx;
+      stage.setAttribute('data-vs-active-idx', String(active));
       slides.forEach(function(sl, i) {
         var vid = sl.querySelector('video');
         sl.classList.remove('is-active', 'is-prev', 'is-next');
@@ -336,53 +388,81 @@ export function buildVideoStoriesStaticJs(): string {
       });
     });
 
-    if (muteBtn) {
-      muteBtn.addEventListener('click', function(e) {
-        e.stopPropagation();
-        muted = !muted;
-        if (!muted && volPct === 0) volPct = 70;
-        applyAudio();
-      });
-    }
-    if (volInput) {
-      volInput.addEventListener('pointerdown', function(e) { e.stopPropagation(); });
-      volInput.addEventListener('input', function(e) {
-        e.stopPropagation();
-        volPct = Math.max(0, Math.min(100, parseInt(volInput.value || '0', 10) || 0));
-        muted = volPct === 0;
-        applyAudio();
-      });
-    }
-
-    // Cursor drag & touch swipe + edge tap to swap videos
-    var down = false, startX = 0, startY = 0, dragged = false;
+    // Vertical swipe controls audio level (UP increases, DOWN decreases until mute).
+    // Horizontal Left-to-Right swipe jumps to NEXT video (Right-to-Left = previous).
+    var down = false, startX = 0, startY = 0, startVol = 0, axis = '';
     stage.addEventListener('pointerdown', function(e) {
-      if (e.target && e.target.closest && e.target.closest('[data-vs-audio-wrap="true"]')) return;
-      down = true; dragged = false; startX = e.clientX; startY = e.clientY;
+      down = true;
+      axis = '';
+      startX = e.clientX;
+      startY = e.clientY;
+      startVol = muted ? 0 : volPct;
+      if (stage.setPointerCapture) {
+        try { stage.setPointerCapture(e.pointerId); } catch (_pc) {}
+      }
     });
     stage.addEventListener('pointermove', function(e) {
       if (!down) return;
-      if (Math.abs(e.clientX - startX) > 12 || Math.abs(e.clientY - startY) > 12) dragged = true;
+      var dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      if (!axis) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+          axis = 'v';
+        } else if (Math.abs(dx) > 12 && Math.abs(dx) >= Math.abs(dy)) {
+          axis = 'h';
+        }
+      }
+      if (axis === 'v') {
+        var rect = stage.getBoundingClientRect();
+        var travel = Math.max(120, Math.min(260, (rect.height || 360) * 0.65));
+        var nextV = Math.max(0, Math.min(100, Math.round(startVol + (-dy / travel) * 100)));
+        volPct = nextV;
+        muted = nextV === 0;
+        applyAudio();
+        showVolumeHud();
+      }
     });
-    stage.addEventListener('pointerup', function(e) {
+    function finishPointer(e) {
       if (!down) return;
       down = false;
       var dx = e.clientX - startX;
       var dy = e.clientY - startY;
-      if (Math.abs(dx) > 36 && Math.abs(dx) >= Math.abs(dy)) {
-        goTo(dx < 0 ? active + 1 : active - 1);
+      if (axis === 'v') {
+        axis = '';
         return;
       }
-      if (!dragged) {
+      axis = '';
+      if (Math.abs(dx) >= 36 && Math.abs(dx) >= Math.abs(dy)) {
+        // Left-to-Right swipe (dx > 0) jumps to NEXT video
+        goTo(dx > 0 ? active + 1 : active - 1);
+        return;
+      }
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
         var r = stage.getBoundingClientRect();
         var relX = (e.clientX - r.left) / Math.max(1, r.width);
         if (relX < 0.34) goTo(active - 1);
         else goTo(active + 1);
       }
-    });
+    }
+    stage.addEventListener('pointerup', finishPointer);
+    stage.addEventListener('pointercancel', function() { down = false; axis = ''; });
     stage.addEventListener('keydown', function(e) {
       if (e.key === 'ArrowRight') { e.preventDefault(); goTo(active + 1); }
       if (e.key === 'ArrowLeft') { e.preventDefault(); goTo(active - 1); }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        volPct = Math.min(100, (muted ? 0 : volPct) + 10);
+        muted = volPct === 0;
+        applyAudio();
+        showVolumeHud();
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        volPct = Math.max(0, (muted ? 0 : volPct) - 10);
+        muted = volPct === 0;
+        applyAudio();
+        showVolumeHud();
+      }
     });
 
     if ('IntersectionObserver' in window) {

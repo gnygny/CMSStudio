@@ -94,6 +94,7 @@ function collectBlocksRecursive(
     imgAutoParallax: boolean;
     fullWidthMedia: boolean;
     animatedGradient: boolean;
+    kineticBackgroundGenerator: boolean;
   }
 ) {
   if (!Array.isArray(blocks)) return;
@@ -109,6 +110,26 @@ function collectBlocksRecursive(
       if (
         b.data?.backgroundBlock?.fullWidth ||
         b.data?.backgroundBlock?.animatedGradient?.enabled ||
+        v === 'grain-gradient' ||
+        v === 'glass' ||
+        v === 'smoke' ||
+        v === 'swirl' ||
+        v === 'waves' ||
+        v === 'layer-linear' ||
+        v === 'mesh-gradient'
+      ) {
+        flags.animatedGradient = true;
+      }
+    }
+    if (
+      b.type === 'kinetic_text' &&
+      b.data?.kineticText?.useBackgroundGenerator &&
+      !b.data?.kineticText?.transparentBackground
+    ) {
+      flags.kineticBackgroundGenerator = true;
+      const v = b.data.kineticText.backgroundGenerator?.variant;
+      if (
+        b.data.kineticText.backgroundGenerator?.animatedGradient?.enabled ||
         v === 'grain-gradient' ||
         v === 'glass' ||
         v === 'smoke' ||
@@ -177,6 +198,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     imgAutoParallax: false,
     fullWidthMedia: false,
     animatedGradient: false,
+    kineticBackgroundGenerator: false,
   };
   for (const entry of allPublished) {
     if (entry.editorMode === 'blocks') {
@@ -203,7 +225,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const hasStockTicker = blockSet.has('stock_ticker');
   const hasPixelImage = flags.pixelImage;
   const hasChromaticImage = flags.chromaticImage;
-  const hasBackgroundBlock = blockSet.has('background');
+  const hasBackgroundBlock = blockSet.has('background') || flags.kineticBackgroundGenerator;
   const hasLampEffect = blockSet.has('lamp_effect');
   const hasPin3d = blockSet.has('pin_3d');
   const hasDisintegratingGallery = blockSet.has('disintegrating_gallery');

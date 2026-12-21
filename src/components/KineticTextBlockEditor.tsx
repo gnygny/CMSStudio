@@ -24,6 +24,7 @@ import type {
   KineticTextShadowPreset,
   KineticTextTimelineStep,
   KineticTextTrigger,
+  MediaItem,
 } from '../types/cms';
 import {
   computeKineticTimelineSchedule,
@@ -35,7 +36,9 @@ import {
   KINETIC_TEXT_CATEGORIES,
   normalizeKineticTextConfig,
 } from '../utils/kineticTextAnimation';
+import { normalizeBackgroundBlock } from '../utils/visualBlocks';
 import { KineticSpecimenThumb, KineticStagePreview } from './KineticTextPreview';
+import { BackgroundBlockEditor } from './VisualBlocksEditors';
 
 const DRAG_NEW_MIME = 'application/x-verselio-kinetic-new';
 const DRAG_CLIP_MIME = 'application/x-verselio-kinetic-clip';
@@ -69,11 +72,13 @@ const CATEGORY_ACCENT: Record<KineticTextCategory, string> = {
 
 interface KineticTextBlockEditorProps {
   value?: Partial<KineticTextConfig>;
+  media?: MediaItem[];
   onChange: (next: KineticTextConfig) => void;
 }
 
 export const KineticTextBlockEditor: React.FC<KineticTextBlockEditorProps> = ({
   value,
+  media = [],
   onChange,
 }) => {
   const cfg = useMemo(() => normalizeKineticTextConfig(value), [value]);
@@ -1166,33 +1171,110 @@ export const KineticTextBlockEditor: React.FC<KineticTextBlockEditorProps> = ({
 
         {styleTab === 'colors' && (
           <div className="space-y-4">
-            {/* Quick Editorial Surface Swatches */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
-                Surface Presets:
-              </span>
-              {SURFACE_SWATCHES.map((sw) => (
-                <button
-                  key={sw.label}
-                  type="button"
-                  onClick={() =>
-                    update({
-                      backgroundColor: sw.bg,
-                      textColor: sw.text,
-                      borderColor: sw.border,
-                      transparentBackground: false,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:border-[#FF5722] dark:border-neutral-700 dark:text-neutral-200"
-                >
-                  <span
-                    className="h-3 w-3 rounded-full border border-neutral-400/50"
-                    style={{ backgroundColor: sw.bg }}
-                  />
-                  {sw.label}
-                </button>
-              ))}
+            {/* Background Mode & Full Width Quick Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-neutral-200 bg-[#FAF8F4] p-3 dark:border-neutral-800 dark:bg-neutral-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                  Background Mode
+                </span>
+                <div className="inline-flex overflow-hidden rounded-lg border border-neutral-300 bg-white text-xs dark:border-neutral-700 dark:bg-neutral-900">
+                  {(
+                    [
+                      { id: 'solid', label: 'Solid Color' },
+                      { id: 'transparent', label: 'Transparent' },
+                      { id: 'generator', label: 'Background Generator' },
+                    ] as const
+                  ).map((mode) => {
+                    const active =
+                      mode.id === 'transparent'
+                        ? cfg.transparentBackground
+                        : mode.id === 'generator'
+                          ? cfg.useBackgroundGenerator && !cfg.transparentBackground
+                          : !cfg.transparentBackground && !cfg.useBackgroundGenerator;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        data-testid={`kinetic-bg-mode-${mode.id}`}
+                        onClick={() => {
+                          if (mode.id === 'transparent') {
+                            update({
+                              transparentBackground: true,
+                              useBackgroundGenerator: false,
+                            });
+                          } else if (mode.id === 'generator') {
+                            update({
+                              transparentBackground: false,
+                              useBackgroundGenerator: true,
+                              backgroundGenerator:
+                                cfg.backgroundGenerator ||
+                                normalizeBackgroundBlock({
+                                  variant: 'mesh-gradient',
+                                  overlayOpacity: 0.15,
+                                }),
+                            });
+                          } else {
+                            update({
+                              transparentBackground: false,
+                              useBackgroundGenerator: false,
+                            });
+                          }
+                        }}
+                        className={`cursor-pointer px-3 py-1.5 font-semibold transition ${
+                          active
+                            ? 'bg-[#171717] text-white dark:bg-[#FF5722]'
+                            : 'text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
+                <input
+                  type="checkbox"
+                  data-testid="kinetic-fullwidth-toggle"
+                  checked={cfg.fullWidth}
+                  onChange={(e) => update({ fullWidth: e.target.checked })}
+                  className="accent-[#FF5722]"
+                />
+                <span>Full Width (Edge-to-Edge)</span>
+              </label>
             </div>
+
+            {/* Quick Editorial Surface Swatches */}
+            {!cfg.useBackgroundGenerator && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                  Surface Presets:
+                </span>
+                {SURFACE_SWATCHES.map((sw) => (
+                  <button
+                    key={sw.label}
+                    type="button"
+                    onClick={() =>
+                      update({
+                        backgroundColor: sw.bg,
+                        textColor: sw.text,
+                        borderColor: sw.border,
+                        transparentBackground: false,
+                        useBackgroundGenerator: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:border-[#FF5722] dark:border-neutral-700 dark:text-neutral-200"
+                  >
+                    <span
+                      className="h-3 w-3 rounded-full border border-neutral-400/50"
+                      style={{ backgroundColor: sw.bg }}
+                    />
+                    {sw.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Text Color */}
@@ -1246,38 +1328,45 @@ export const KineticTextBlockEditor: React.FC<KineticTextBlockEditorProps> = ({
                 </div>
               </div>
 
-              {/* Background Color */}
-              <div className="space-y-1.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-neutral-700 dark:text-neutral-200">Background</span>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-500">
+              {/* Background Color (when Solid mode) */}
+              {!cfg.useBackgroundGenerator && (
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-neutral-700 dark:text-neutral-200">Background</span>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-500">
+                      <input
+                        type="checkbox"
+                        checked={cfg.transparentBackground}
+                        onChange={(e) =>
+                          update({
+                            transparentBackground: e.target.checked,
+                            useBackgroundGenerator: e.target.checked ? false : cfg.useBackgroundGenerator,
+                          })
+                        }
+                        className="accent-[#FF5722]"
+                      />
+                      Transparent
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <input
-                      type="checkbox"
-                      checked={cfg.transparentBackground}
-                      onChange={(e) => update({ transparentBackground: e.target.checked })}
-                      className="accent-[#FF5722]"
+                      type="color"
+                      aria-label="Background color picker"
+                      disabled={cfg.transparentBackground}
+                      value={cfg.backgroundColor}
+                      onChange={(e) => update({ backgroundColor: e.target.value })}
+                      className="h-8 w-10 shrink-0 cursor-pointer rounded border border-neutral-300 bg-transparent disabled:opacity-40"
                     />
-                    Transparent
-                  </label>
+                    <input
+                      type="text"
+                      disabled={cfg.transparentBackground}
+                      value={cfg.backgroundColor}
+                      onChange={(e) => update({ backgroundColor: e.target.value })}
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-2.5 font-mono text-xs disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-950"
+                    />
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    aria-label="Background color picker"
-                    disabled={cfg.transparentBackground}
-                    value={cfg.backgroundColor}
-                    onChange={(e) => update({ backgroundColor: e.target.value })}
-                    className="h-8 w-10 shrink-0 cursor-pointer rounded border border-neutral-300 bg-transparent disabled:opacity-40"
-                  />
-                  <input
-                    type="text"
-                    disabled={cfg.transparentBackground}
-                    value={cfg.backgroundColor}
-                    onChange={(e) => update({ backgroundColor: e.target.value })}
-                    className="h-8 min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-2.5 font-mono text-xs disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-950"
-                  />
-                </div>
-              </div>
+              )}
 
               {/* Text Outline Stroke */}
               <div className="space-y-1.5 text-xs">
@@ -1306,6 +1395,36 @@ export const KineticTextBlockEditor: React.FC<KineticTextBlockEditorProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Full Background Generator Studio (Exact Same Options as Background Block) */}
+            {cfg.useBackgroundGenerator && !cfg.transparentBackground && (
+              <div
+                data-testid="kinetic-bg-generator-studio"
+                className="rounded-xl border border-indigo-200 bg-indigo-50/25 p-3.5 dark:border-indigo-900/60 dark:bg-indigo-950/20"
+              >
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                    <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                    <span>Background Generator Studio</span>
+                  </div>
+                  <span className="text-[10.5px] text-neutral-500 dark:text-neutral-400">
+                    All 21 animated gradients, mesh, shaders, video &amp; vector presets
+                  </span>
+                </div>
+                <BackgroundBlockEditor
+                  embeddedMode
+                  value={cfg.backgroundGenerator}
+                  media={media}
+                  onChange={(nextBg) =>
+                    update({
+                      backgroundGenerator: nextBg,
+                      useBackgroundGenerator: true,
+                      transparentBackground: false,
+                    })
+                  }
+                />
+              </div>
+            )}
 
             {/* Text Shadow Controls */}
             <div className="rounded-lg border border-neutral-200 bg-[#FAF8F4] p-3 dark:border-neutral-800 dark:bg-neutral-950">

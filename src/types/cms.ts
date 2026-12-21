@@ -513,6 +513,7 @@ export interface VideoStoriesConfig {
   progressTrackColor: string;
   borderRadiusPx: number; // 0 - 36
   backgroundColor: string;
+  transparentBackground: boolean;
   showTitleOverlay: boolean;
   shadowPreset: 'none' | 'subtle' | 'elevated' | 'glow';
   accentColor: string;
@@ -548,6 +549,7 @@ export interface Carousel3dConfig {
   borderRadiusPx: number; // 0 - 32
   heightPx: number; // 320 - 720
   backgroundColor: string;
+  transparentBackground: boolean;
   accentColor: string;
   captionColor: string;
   showCaptions: boolean;
@@ -3226,6 +3228,8 @@ export interface KineticTextConfig {
   accentColor: string;
   backgroundColor: string;
   transparentBackground: boolean;
+  useBackgroundGenerator: boolean;
+  backgroundGenerator?: BackgroundBlockConfig;
   borderColor: string;
   showBorder: boolean;
   paddingX: number;

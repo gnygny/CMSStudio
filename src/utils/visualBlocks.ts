@@ -15,8 +15,12 @@ import type {
   Pin3dCardTheme,
   Pin3dConfig,
 } from '../types/cms';
-import { sanitizeCssColor, isPrivateOrReservedHost } from './security';
-import { isAnimatedGradientVariant, normalizeAnimatedGradient } from './animatedGradients';
+import { escapeHtml, sanitizeCssColor, isPrivateOrReservedHost } from './security';
+import {
+  isAnimatedGradientVariant,
+  normalizeAnimatedGradient,
+  renderAnimatedGradientLayerHtml,
+} from './animatedGradients';
 
 export interface BackgroundThemePreset {
   id: string;
@@ -997,3 +1001,90 @@ export function samplePointOnPathPoints(
   return { x: last.x, y: last.y, angleDeg: (Math.atan2(last.dy, last.dx) * 180) / Math.PI };
 }
 
+function safeInlineJsonForBg(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/<\/script/gi, '<\\/script');
+}
+
+export function buildBackgroundBlockStyleVars(cfg: BackgroundBlockConfig): string {
+  const durSec = Number((12 / Math.max(0.25, cfg.animationSpeed)).toFixed(2));
+  return [
+    `--vsl-bg-base:${cfg.baseColor}`,
+    `--vsl-bg-c1:${cfg.primaryColor}`,
+    `--vsl-bg-c2:${cfg.secondaryColor}`,
+    `--vsl-bg-c3:${cfg.tertiaryColor}`,
+    `--vsl-bg-scale:${cfg.patternScale}px`,
+    `--vsl-bg-pop:${cfg.patternOpacity}`,
+    `--vsl-bg-scrim:${cfg.overlayOpacity}`,
+    `--vsl-bg-h:${cfg.heightPx}px`,
+    `--vsl-bg-rad:${cfg.borderRadiusPx}px`,
+    `--vsl-bg-ink:${cfg.textColor}`,
+    `--vsl-bg-dur:${durSec}s`,
+  ].join(';');
+}
+
+export function renderBackgroundGeneratorLayerHtml(
+  rawCfg: Partial<BackgroundBlockConfig> | undefined,
+  safeId: string,
+  mapUrl: (url: string) => string = (u) => u
+): { layerHtml: string; scrimHtml: string; cfg: BackgroundBlockConfig } {
+  const cfg = normalizeBackgroundBlock(rawCfg);
+  let layerHtml = '';
+  if (isAnimatedGradientVariant(cfg.variant)) {
+    layerHtml = renderAnimatedGradientLayerHtml(
+      {
+        ...cfg.animatedGradient,
+        enabled: true,
+        mode: cfg.variant,
+        speed: cfg.animatedGradient?.speed ?? cfg.animationSpeed,
+      },
+      `${safeId}-ag`,
+      cfg.animated
+    );
+  } else if (cfg.variant === 'video') {
+    const safeVid = cfg.videoUrl ? escapeHtml(mapUrl(cfg.videoUrl)) : '';
+    const safePoster = cfg.videoPosterUrl ? escapeHtml(mapUrl(cfg.videoPosterUrl)) : '';
+    layerHtml = safeVid
+      ? `<video class="vsl-bg-video" src="${safeVid}"${safePoster ? ` poster="${safePoster}"` : ''} autoplay playsinline${cfg.videoMuted ? ' muted' : ''}${cfg.videoLoop ? ' loop' : ''} preload="metadata"></video>`
+      : `<div class="vsl-bg-layer vsl-bg-video-fallback" aria-hidden="true"></div>`;
+  } else if (
+    cfg.variant === 'dot-distortion-shader' ||
+    cfg.variant === 'ribbon-gradient-shader' ||
+    cfg.variant === 'line-gradient-shader'
+  ) {
+    const shaderPayload = safeInlineJsonForBg({
+      variant: cfg.variant,
+      animated: cfg.animated,
+      speed: cfg.animationSpeed,
+      interactive: cfg.interactive,
+      base: cfg.baseColor,
+      c1: cfg.primaryColor,
+      c2: cfg.secondaryColor,
+      c3: cfg.tertiaryColor,
+      scale: cfg.patternScale,
+      opacity: cfg.patternOpacity,
+    });
+    layerHtml = `<div class="vsl-bg-layer vsl-bg-fallback-${escapeHtml(cfg.variant)}" aria-hidden="true"></div><canvas class="vsl-bg-canvas" data-vsl-bg-canvas="true" aria-hidden="true"></canvas><script type="application/json" class="vsl-bg-shader-cfg">${shaderPayload}</script>`;
+  } else if (cfg.variant === 'spotlight-shader') {
+    layerHtml = `<div class="vsl-bg-layer vsl-bg-spotlight" aria-hidden="true"><span class="vsl-bg-spot-cone"></span><span class="vsl-bg-spot-orb"></span></div>`;
+  } else if (cfg.variant === 'ripple-boxes') {
+    const cells = Array.from({ length: 72 }, (_, i) => `<span class="vsl-bg-rbox" data-rbox="${i}"></span>`).join('');
+    layerHtml = `<div class="vsl-bg-layer vsl-bg-ripple-grid" data-vsl-bg-ripple-grid="true" aria-hidden="true">${cells}</div>`;
+  } else if (cfg.variant === 'noise-grid') {
+    layerHtml = `<div class="vsl-bg-layer vsl-bg-pat-grid" aria-hidden="true"></div><svg class="vsl-bg-noise-svg" aria-hidden="true"><filter id="${safeId}-nf"><feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch"/></filter><rect width="100%" height="100%" filter="url(#${safeId}-nf)" opacity="0.24"/></svg>`;
+  } else if (cfg.variant === 'solid-color' || cfg.variant === 'blank') {
+    layerHtml = '';
+  } else {
+    layerHtml = `<div class="vsl-bg-layer vsl-bg-pat-${escapeHtml(cfg.variant)}" aria-hidden="true"></div>`;
+  }
+
+  const scrimHtml =
+    cfg.overlayOpacity > 0 && cfg.variant !== 'blank'
+      ? `<div class="vsl-bg-scrim" aria-hidden="true"></div>`
+      : '';
+
+  return { layerHtml, scrimHtml, cfg };
+}

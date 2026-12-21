@@ -1,5 +1,6 @@
 import React from 'react';
 import type {
+  AnimatedGradientMode,
   KineticTextAnimationId,
   KineticTextConfig,
   KineticTextTimelineStep,
@@ -11,6 +12,13 @@ import {
   formatKineticDisplayText,
   KINETIC_TEXT_ANIMATION_MAP,
 } from '../utils/kineticTextAnimation';
+import { normalizeBackgroundBlock } from '../utils/visualBlocks';
+import {
+  isAnimatedGradientVariant,
+  normalizeAnimatedGradient,
+  renderAnimatedGradientLayerHtml,
+} from '../utils/animatedGradients';
+import { buildBackgroundPreviewStyle } from './VisualBlocksEditors';
 
 const CIPHER_CHARS = ['#', '>', '?', '%', '@', '$', '<', '=', '/', '&', '!', '*'];
 
@@ -718,40 +726,119 @@ export const KineticStagePreview: React.FC<KineticStagePreviewProps> = ({
   const primary = formatKineticDisplayText(config.text || 'MOTION', config.textTransform);
   const secondary = formatKineticDisplayText(config.secondaryText || 'DRAFT', config.textTransform);
   const shadowCss = buildKineticTextShadowCss(config);
+  const hasGeneratedBg = Boolean(config.useBackgroundGenerator && !config.transparentBackground);
+  const bgCfg = hasGeneratedBg ? normalizeBackgroundBlock(config.backgroundGenerator) : null;
+  const isAnimGradBg = bgCfg ? isAnimatedGradientVariant(bgCfg.variant) : false;
+  const resolvedAnimGrad =
+    bgCfg && isAnimGradBg
+      ? normalizeAnimatedGradient({
+          ...(bgCfg.animatedGradient || {}),
+          mode: bgCfg.variant as AnimatedGradientMode,
+          colors:
+            bgCfg.animatedGradient?.colors && bgCfg.animatedGradient.colors.length >= 4
+              ? bgCfg.animatedGradient.colors
+              : [bgCfg.baseColor, bgCfg.primaryColor, bgCfg.secondaryColor, bgCfg.tertiaryColor],
+          speed: bgCfg.animatedGradient?.speed ?? bgCfg.animationSpeed,
+        })
+      : null;
+  const bgPreviewStyle = bgCfg ? buildBackgroundPreviewStyle(bgCfg) : undefined;
 
   return (
     <div
       data-testid="kinetic-stage-canvas"
+      data-bg-mode={
+        config.transparentBackground
+          ? 'transparent'
+          : hasGeneratedBg
+            ? bgCfg?.variant || 'generator'
+            : 'solid'
+      }
       className="relative flex w-full items-center justify-center overflow-hidden transition-colors"
       style={{
         minHeight: '176px',
         padding: `${Math.min(72, Math.max(24, config.paddingY))}px ${Math.min(56, Math.max(16, config.paddingX))}px`,
-        backgroundColor: config.transparentBackground ? 'transparent' : config.backgroundColor,
+        ...(bgPreviewStyle || {}),
+        backgroundColor: config.transparentBackground
+          ? 'transparent'
+          : hasGeneratedBg
+            ? bgPreviewStyle?.backgroundColor
+            : config.backgroundColor,
         backgroundImage: config.transparentBackground
-          ? 'repeating-conic-gradient(rgba(148,163,184,0.14) 0% 25%, transparent 0% 50%)'
-          : undefined,
-        backgroundSize: config.transparentBackground ? '16px 16px' : undefined,
+          ? 'repeating-conic-gradient(rgba(148,163,184,0.16) 0% 25%, transparent 0% 50%)'
+          : hasGeneratedBg
+            ? bgPreviewStyle?.backgroundImage
+            : undefined,
+        backgroundSize: config.transparentBackground
+          ? '16px 16px'
+          : hasGeneratedBg
+            ? bgPreviewStyle?.backgroundSize
+            : undefined,
         border: config.showBorder ? `1px solid ${config.borderColor}` : '1px dashed rgba(148,163,184,0.35)',
-        borderRadius: `${config.borderRadiusPx}px`,
+        borderRadius: config.fullWidth ? '0px' : `${config.borderRadiusPx}px`,
         perspective: '900px',
       }}
     >
-      <KineticWordVisual
-        primaryText={primary}
-        secondaryText={secondary}
-        activeSteps={activeSteps}
-        textColor={config.textColor}
-        accentColor={config.accentColor}
-        fontFamily={config.fontFamily}
-        fontSizePx={Math.min(96, config.fontSizePx)}
-        fontWeight={config.fontWeight}
-        letterSpacingEm={config.letterSpacingEm}
-        lineHeight={config.lineHeight}
-        textAlign={config.textAlign}
-        baseShadowCss={shadowCss}
-        strokeWidthPx={config.strokeWidthPx}
-        strokeColor={config.strokeColor}
-      />
+      {bgCfg && resolvedAnimGrad && (
+        <div
+          className="pointer-events-none absolute inset-0 z-0"
+          dangerouslySetInnerHTML={{
+            __html: renderAnimatedGradientLayerHtml(
+              resolvedAnimGrad,
+              `kt-bg-${bgCfg.variant}`,
+              bgCfg.animated
+            ),
+          }}
+        />
+      )}
+      {bgCfg && bgCfg.variant === 'video' && bgCfg.videoUrl && (
+        <video
+          src={bgCfg.videoUrl}
+          poster={bgCfg.videoPosterUrl || undefined}
+          muted
+          loop
+          playsInline
+          autoPlay
+          className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover"
+        />
+      )}
+      {bgCfg && bgCfg.variant === 'ripple-boxes' && (
+        <div className="pointer-events-none absolute inset-0 z-0 grid grid-cols-10 grid-rows-4 gap-0.5 p-1">
+          {Array.from({ length: 40 }, (_, idx) => (
+            <span
+              key={idx}
+              className="rounded-sm border"
+              style={{
+                borderColor: `${bgCfg.primaryColor}33`,
+                backgroundColor: `${bgCfg.primaryColor}10`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+      {bgCfg && bgCfg.overlayOpacity > 0 && bgCfg.variant !== 'blank' && (
+        <div
+          className="pointer-events-none absolute inset-0 z-[1]"
+          style={{ backgroundColor: '#020617', opacity: bgCfg.overlayOpacity }}
+        />
+      )}
+      <div className="relative z-[2] w-full">
+        <KineticWordVisual
+          primaryText={primary}
+          secondaryText={secondary}
+          activeSteps={activeSteps}
+          textColor={config.textColor}
+          accentColor={config.accentColor}
+          fontFamily={config.fontFamily}
+          fontSizePx={Math.min(96, config.fontSizePx)}
+          fontWeight={config.fontWeight}
+          letterSpacingEm={config.letterSpacingEm}
+          lineHeight={config.lineHeight}
+          textAlign={config.textAlign}
+          baseShadowCss={shadowCss}
+          strokeWidthPx={config.strokeWidthPx}
+          strokeColor={config.strokeColor}
+        />
+      </div>
     </div>
   );
 };

@@ -295,8 +295,8 @@ test('buildRevisionBulletSummary emits readable bullet points comparing revision
   assert.ok(bullets.some((b) => /Status changed/i.test(b)));
 });
 
-// 5. Instagram-Style Swipeable Video Stories (Audio-Only Controls)
-test('Video Stories renders segmented progress bar, transitions, orientation, and ONLY audio level controls', () => {
+// 5. Instagram-Style Swipeable Video Stories (Swipe Volume & Left-to-Right Next Video)
+test('Video Stories renders segmented progress bar, transitions, orientation, removes persistent audio controls, and supports swipe volume HUD + full-width + transparent background', () => {
   assert.ok(VIDEO_STORIES_TRANSITIONS.length >= 7);
   assert.ok(VIDEO_STORIES_ORIENTATIONS.some((o) => o.id === 'horizontal-16-9'));
   assert.ok(VIDEO_STORIES_ORIENTATIONS.some((o) => o.id === 'vertical-9-16'));
@@ -307,18 +307,25 @@ test('Video Stories renders segmented progress bar, transitions, orientation, an
   ]);
   cfg.orientation = 'vertical-9-16';
   cfg.transition = 'cube-3d';
+  cfg.fullWidth = true;
+  cfg.transparentBackground = true;
 
   const html = renderVideoStoriesStaticHtml(cfg);
   assert.match(html, /data-vsl-video-stories="true"/);
   assert.match(html, /class="vsl-vs-progress"/);
-  assert.match(html, /data-vs-mute="true"/);
-  assert.match(html, /data-vs-vol="true"/);
-  // Strictly NO native video controls attribute!
+  assert.match(html, /data-vs-vol-hud="true"/);
+  assert.match(html, /is-full-width/);
+  assert.match(html, /is-transparent/);
+  // Strictly NO persistent audio controls or native video controls!
+  assert.doesNotMatch(html, /data-vs-mute=/);
+  assert.doesNotMatch(html, /data-vs-vol=/);
+  assert.doesNotMatch(html, /vsl-vs-audio/);
   assert.doesNotMatch(html, /<video[^>]*\bcontrols\b/i);
 
   const css = buildVideoStoriesStaticCss();
   const js = buildVideoStoriesStaticJs();
   assert.match(css, /::-webkit-media-controls/);
+  assert.match(css, /touch-action:\s*none/);
   assert.match(js, /data-vsl-video-stories/);
   assert.match(js, /pointerdown/);
 });

@@ -93,6 +93,7 @@ export function normalizeCarousel3d(input?: Partial<Carousel3dConfig>): Carousel
     borderRadiusPx: Math.max(0, Math.min(32, Math.round(Number(input?.borderRadiusPx ?? 14)))),
     heightPx: Math.max(320, Math.min(720, Math.round(Number(input?.heightPx || 440)))),
     backgroundColor: sanitizeCssColor(input?.backgroundColor, '#050507'),
+    transparentBackground: Boolean(input?.transparentBackground),
     accentColor: sanitizeCssColor(input?.accentColor, '#38bdf8'),
     captionColor: sanitizeCssColor(input?.captionColor, '#f8fafc'),
     showCaptions: input?.showCaptions !== false,
@@ -265,7 +266,7 @@ export function renderCarousel3dStaticHtml(
       : '';
 
   const styleVars = [
-    `--vsl-c3d-bg:${cfg.backgroundColor}`,
+    `--vsl-c3d-bg:${cfg.transparentBackground ? 'transparent' : cfg.backgroundColor}`,
     `--vsl-c3d-accent:${cfg.accentColor}`,
     `--vsl-c3d-cap:${cfg.captionColor}`,
     `--vsl-c3d-persp:${cfg.perspectivePx}px`,
@@ -275,7 +276,7 @@ export function renderCarousel3dStaticHtml(
     `--vsl-c3d-h:${cfg.heightPx}px`,
   ].join(';');
 
-  return `<section id="${safeId}" class="vsl-c3d-block${cfg.fullWidth ? ' is-full-width' : ''}" data-vsl-carousel-3d="true" data-c3d-curvature="${escapeHtml(cfg.curvature)}" data-c3d-angle="${cfg.curveAngleDeg}" data-c3d-cw="${cfg.cardWidthPx}" data-c3d-gap="${cfg.cardGapPx}" data-c3d-autorotate="${cfg.autoRotate ? cfg.autoRotateIntervalMs : 0}" data-c3d-wheel="${cfg.enableWheel ? '1' : '0'}" data-c3d-lightbox="${cfg.enableFullscreenLightbox ? '1' : '0'}" data-c3d-action="${escapeHtml(cfg.clickAction)}" style="${styleVars}"${scrollAttr}>
+  return `<section id="${safeId}" class="vsl-c3d-block${cfg.fullWidth ? ' is-full-width' : ''}${cfg.transparentBackground ? ' is-transparent' : ''}" data-vsl-carousel-3d="true" data-c3d-curvature="${escapeHtml(cfg.curvature)}" data-c3d-angle="${cfg.curveAngleDeg}" data-c3d-cw="${cfg.cardWidthPx}" data-c3d-gap="${cfg.cardGapPx}" data-c3d-autorotate="${cfg.autoRotate ? cfg.autoRotateIntervalMs : 0}" data-c3d-wheel="${cfg.enableWheel ? '1' : '0'}" data-c3d-lightbox="${cfg.enableFullscreenLightbox ? '1' : '0'}" data-c3d-action="${escapeHtml(cfg.clickAction)}" style="${styleVars}"${scrollAttr}>
   ${headerHtml}
   <div class="vsl-c3d-viewport" data-c3d-viewport="true">
     <div class="vsl-c3d-stage" data-c3d-stage="true">${cardsHtml}</div>
@@ -305,6 +306,8 @@ export function buildCarousel3dStaticCss(): string {
   return `
 /* 3D Perspective Rotative Carousel + Fullscreen Lightbox */
 .vsl-c3d-block { position: relative; margin: 1.75rem 0; padding: 2rem 0 1.65rem; background: var(--vsl-c3d-bg, #050507); color: var(--vsl-c3d-cap, #f8fafc); border-radius: 18px; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.vsl-c3d-block.is-transparent { background: transparent; color: inherit; }
+.vsl-c3d-block.is-transparent .vsl-c3d-dot { background: rgba(100,116,139,0.45); }
 .vsl-c3d-block.is-full-width { width: 100vw; max-width: 100vw; margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); border-radius: 0; }
 .vsl-c3d-head { text-align: center; padding: 0 1.25rem 0.85rem; }
 .vsl-c3d-head h3 { margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }

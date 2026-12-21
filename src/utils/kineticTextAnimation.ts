@@ -1,4 +1,5 @@
 import type {
+  BackgroundBlockConfig,
   KineticTextAnimationId,
   KineticTextCategory,
   KineticTextConfig,
@@ -8,6 +9,11 @@ import type {
   KineticTextTimelineStep,
   KineticTextTrigger,
 } from '../types/cms';
+import {
+  buildBackgroundBlockStyleVars,
+  normalizeBackgroundBlock,
+  renderBackgroundGeneratorLayerHtml,
+} from './visualBlocks';
 
 export interface KineticTextAnimationMeta {
   id: KineticTextAnimationId;
@@ -522,6 +528,15 @@ export function createDefaultKineticTextConfig(): KineticTextConfig {
     accentColor: '#FF5722',
     backgroundColor: '#F5F3EE',
     transparentBackground: false,
+    useBackgroundGenerator: false,
+    backgroundGenerator: normalizeBackgroundBlock({
+      variant: 'mesh-gradient',
+      heading: '',
+      subtitle: '',
+      ctaLabel: '',
+      ctaUrl: '',
+      overlayOpacity: 0.15,
+    }),
     borderColor: '#E4DFD6',
     showBorder: true,
     paddingX: 40,
@@ -594,6 +609,16 @@ export function normalizeKineticTextConfig(input?: Partial<KineticTextConfig> | 
     accentColor: sanitizeKineticColor(input.accentColor, def.accentColor),
     backgroundColor: sanitizeKineticColor(input.backgroundColor, def.backgroundColor),
     transparentBackground: Boolean(input.transparentBackground),
+    useBackgroundGenerator: Boolean(input.useBackgroundGenerator) && !Boolean(input.transparentBackground),
+    backgroundGenerator: input.backgroundGenerator
+      ? normalizeBackgroundBlock({
+          ...input.backgroundGenerator,
+          heading: '',
+          subtitle: '',
+          ctaLabel: '',
+          ctaUrl: '',
+        })
+      : def.backgroundGenerator,
     borderColor: sanitizeKineticColor(input.borderColor, def.borderColor),
     showBorder: input.showBorder !== undefined ? Boolean(input.showBorder) : def.showBorder,
     paddingX: clampNum(input.paddingX, 0, 120, def.paddingX),
@@ -809,18 +834,34 @@ function escapeAttrJson(obj: unknown): string {
  */
 export function renderKineticTextStaticHtml(
   rawConfig?: Partial<KineticTextConfig> | null,
-  options?: { blockId?: string; scrollAttr?: string }
+  options?: { blockId?: string; scrollAttr?: string; mapUrl?: (url: string) => string }
 ): string {
   const cfg = normalizeKineticTextConfig(rawConfig);
   const safeId = `vsl-kt-${String(options?.blockId || 'block').replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const scrollAttr = options?.scrollAttr || '';
   const displayText = formatKineticDisplayText(cfg.text || 'MOTION', cfg.textTransform);
   const baseShadow = buildKineticTextShadowCss(cfg);
+  const hasGeneratedBg = Boolean(cfg.useBackgroundGenerator && !cfg.transparentBackground);
+
+  let bgHostHtml = '';
+  let stageBgClass = '';
+  if (hasGeneratedBg) {
+    const { layerHtml, scrimHtml, cfg: bgCfg } = renderBackgroundGeneratorLayerHtml(
+      cfg.backgroundGenerator,
+      `${safeId}-bg`,
+      options?.mapUrl
+    );
+    const bgStyleVars = buildBackgroundBlockStyleVars(bgCfg);
+    const animClass = bgCfg.animated ? ' is-animated' : '';
+    const interClass = bgCfg.interactive ? ' is-interactive' : '';
+    bgHostHtml = `<div class="vsl-kt-bg-host vsl-bg-block vsl-bg-v-${escapeHtml(bgCfg.variant)}${animClass}${interClass}" data-vsl-background="true" data-bg-variant="${escapeHtml(bgCfg.variant)}" style="${escapeHtml(bgStyleVars)}" aria-hidden="true">${layerHtml}${scrimHtml}</div>`;
+    stageBgClass = bgCfg.variant === 'ripple-boxes' ? ' has-generated-bg has-ripple-bg' : ' has-generated-bg';
+  }
 
   const stageStyles = [
     `--vsl-kt-color:${cfg.textColor}`,
     `--vsl-kt-accent:${cfg.accentColor}`,
-    `--vsl-kt-bg:${cfg.transparentBackground ? 'transparent' : cfg.backgroundColor}`,
+    `--vsl-kt-bg:${cfg.transparentBackground || hasGeneratedBg ? 'transparent' : cfg.backgroundColor}`,
     `--vsl-kt-border:${cfg.showBorder ? `1px solid ${cfg.borderColor}` : 'none'}`,
     `--vsl-kt-font:${cfg.fontFamily}`,
     `--vsl-kt-size:${cfg.fontSizePx}px`,
@@ -851,8 +892,9 @@ export function renderKineticTextStaticHtml(
     playbackSpeed: cfg.playbackSpeed,
   };
 
-  return `<section id="${safeId}" class="vsl-kt-block${cfg.fullWidth ? ' is-full-width' : ''}" data-vsl-kinetic-text="true" data-kt-trigger="${escapeHtml(cfg.trigger)}" data-kt-config="${escapeAttrJson(payload)}" style="${escapeHtml(stageStyles)}"${scrollAttr}>
-  <div class="vsl-kt-stage" aria-label="${escapeHtml(displayText)}">
+  return `<section id="${safeId}" class="vsl-kt-block${cfg.fullWidth ? ' is-full-width' : ''}${cfg.transparentBackground ? ' is-transparent' : ''}" data-vsl-kinetic-text="true" data-kt-trigger="${escapeHtml(cfg.trigger)}" data-kt-config="${escapeAttrJson(payload)}" style="${escapeHtml(stageStyles)}"${scrollAttr}>
+  <div class="vsl-kt-stage${stageBgClass}" aria-label="${escapeHtml(displayText)}">
+    ${bgHostHtml}
     <div class="vsl-kt-word-wrap">
       <span class="vsl-kt-fallback">${escapeHtml(displayText)}</span>
     </div>
@@ -891,14 +933,31 @@ export function buildKineticTextStaticCss(): string {
   overflow: hidden;
   box-sizing: border-box;
   perspective: 900px;
+  isolation: isolate;
+}
+.vsl-kt-block.is-transparent .vsl-kt-stage {
+  background: transparent;
 }
 .vsl-kt-block.is-full-width .vsl-kt-stage {
   border-radius: 0;
   border-left: none;
   border-right: none;
 }
+.vsl-kt-stage > .vsl-kt-bg-host.vsl-bg-block {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  z-index: 0;
+}
 .vsl-kt-word-wrap {
   position: relative;
+  z-index: 3;
   width: 100%;
   text-align: var(--vsl-kt-align, center);
   font-family: var(--vsl-kt-font, system-ui, sans-serif);
@@ -910,6 +969,9 @@ export function buildKineticTextStaticCss(): string {
   text-shadow: var(--vsl-kt-shadow, none);
   -webkit-text-stroke: var(--vsl-kt-stroke, 0px transparent);
   user-select: text;
+}
+.vsl-kt-stage.has-ripple-bg .vsl-kt-word-wrap {
+  pointer-events: none;
 }
 .vsl-kt-stage[data-kt-interactive="click"] {
   cursor: pointer;

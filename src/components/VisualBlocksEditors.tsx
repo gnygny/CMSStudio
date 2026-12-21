@@ -50,7 +50,7 @@ import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 // 1. Background Studio Block Editor (14 variants + 20 customizable presets)
 // ============================================================================
 
-function buildBackgroundPreviewStyle(cfg: BackgroundBlockConfig): React.CSSProperties {
+export function buildBackgroundPreviewStyle(cfg: BackgroundBlockConfig): React.CSSProperties {
   const base: React.CSSProperties = {
     backgroundColor: cfg.variant === 'blank' ? 'transparent' : cfg.baseColor,
     color: cfg.textColor,
@@ -83,8 +83,9 @@ function buildBackgroundPreviewStyle(cfg: BackgroundBlockConfig): React.CSSPrope
 export const BackgroundBlockEditor: React.FC<{
   value?: Partial<BackgroundBlockConfig>;
   media?: MediaItem[];
+  embeddedMode?: boolean;
   onChange: (next: BackgroundBlockConfig) => void;
-}> = ({ value, media = [], onChange }) => {
+}> = ({ value, media = [], embeddedMode = false, onChange }) => {
   const cfg = normalizeBackgroundBlock(value);
   const [presetCat, setPresetCat] = useState<'All' | 'Shader' | 'Vector' | 'Grid' | 'Video' | 'Minimal'>('All');
   const [rippleHit, setRippleHit] = useState<number | null>(null);
@@ -120,6 +121,7 @@ export const BackgroundBlockEditor: React.FC<{
   return (
     <div className="space-y-3">
       {/* Live Preview */}
+      {!embeddedMode && (
       <div
         className={`relative overflow-hidden border border-slate-200 dark:border-slate-700 min-h-[168px] flex items-center justify-center p-5 ${
           cfg.variant === 'blank' ? 'border-dashed bg-slate-50/40 dark:bg-slate-950/30' : ''
@@ -202,9 +204,10 @@ export const BackgroundBlockEditor: React.FC<{
           )}
         </div>
       </div>
+      )}
 
       {/* Variant & Behavior Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs items-end">
+      <div className={`grid grid-cols-1 ${embeddedMode ? 'sm:grid-cols-2' : 'sm:grid-cols-4'} gap-2 text-xs items-end`}>
         <label className="space-y-1 sm:col-span-2">
           <span className="font-medium text-slate-600 dark:text-slate-300">Background Type</span>
           <select
@@ -239,49 +242,55 @@ export const BackgroundBlockEditor: React.FC<{
           </select>
         </label>
 
-        <label className="space-y-1">
-          <span className="font-medium text-slate-600 dark:text-slate-300">
-            Height ({cfg.heightPx}px)
-          </span>
-          <input
-            type="range"
-            min={180}
-            max={760}
-            step={20}
-            value={cfg.heightPx}
-            onChange={(e) => patch({ heightPx: Number(e.target.value) })}
-            className="w-full accent-blue-600"
-          />
-        </label>
+        {!embeddedMode && (
+          <>
+            <label className="space-y-1">
+              <span className="font-medium text-slate-600 dark:text-slate-300">
+                Height ({cfg.heightPx}px)
+              </span>
+              <input
+                type="range"
+                min={180}
+                max={760}
+                step={20}
+                value={cfg.heightPx}
+                onChange={(e) => patch({ heightPx: Number(e.target.value) })}
+                className="w-full accent-blue-600"
+              />
+            </label>
 
-        <label className="space-y-1">
-          <span className="font-medium text-slate-600 dark:text-slate-300">Text Align</span>
-          <select
-            value={cfg.textAlign}
-            onChange={(e) => patch({ textAlign: e.target.value as 'left' | 'center' | 'right' })}
-            className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-          >
-            <option value="left">Left</option>
-            <option value="center">Center</option>
-            <option value="right">Right</option>
-          </select>
-        </label>
+            <label className="space-y-1">
+              <span className="font-medium text-slate-600 dark:text-slate-300">Text Align</span>
+              <select
+                value={cfg.textAlign}
+                onChange={(e) => patch({ textAlign: e.target.value as 'left' | 'center' | 'right' })}
+                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          </>
+        )}
       </div>
 
       {/* Full Width Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
-        <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-slate-700 dark:text-slate-200">
-          <input
-            type="checkbox"
-            checked={Boolean(cfg.fullWidth)}
-            onChange={(e) => patch({ fullWidth: e.target.checked })}
-          />
-          <span>Full Width (Edge-to-Edge 100vw Breakout)</span>
-        </label>
-        <span className="text-[11px] text-slate-500">
-          {cfg.fullWidth ? 'Spans entire viewport width on exported pages' : 'Matches article container width'}
-        </span>
-      </div>
+      {!embeddedMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
+          <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-slate-700 dark:text-slate-200">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.fullWidth)}
+              onChange={(e) => patch({ fullWidth: e.target.checked })}
+            />
+            <span>Full Width (Edge-to-Edge 100vw Breakout)</span>
+          </label>
+          <span className="text-[11px] text-slate-500">
+            {cfg.fullWidth ? 'Spans entire viewport width on exported pages' : 'Matches article container width'}
+          </span>
+        </div>
+      )}
 
       {/* Animated Gradient & Mesh Generator Studio */}
       {isAnimatedGrad && resolvedAnimGrad && (
@@ -422,13 +431,13 @@ export const BackgroundBlockEditor: React.FC<{
       )}
 
       {/* Colors & Scrim */}
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
+      <div className={`grid grid-cols-2 ${embeddedMode ? 'sm:grid-cols-5' : 'sm:grid-cols-6'} gap-2 text-xs`}>
         {[
           { key: 'baseColor' as const, label: 'Base' },
           { key: 'primaryColor' as const, label: 'Primary' },
           { key: 'secondaryColor' as const, label: 'Secondary' },
           { key: 'tertiaryColor' as const, label: 'Accent' },
-          { key: 'textColor' as const, label: 'Text' },
+          ...(!embeddedMode ? [{ key: 'textColor' as const, label: 'Text' }] : []),
         ].map((c) => (
           <label key={c.key} className="space-y-1">
             <span className="text-[11px] text-slate-500">{c.label}</span>
@@ -460,36 +469,38 @@ export const BackgroundBlockEditor: React.FC<{
       </div>
 
       {/* Overlay Copy & CTA */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-        <input
-          type="text"
-          value={cfg.heading || ''}
-          onChange={(e) => patch({ heading: e.target.value })}
-          placeholder="Overlay heading (optional)"
-          className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-        />
-        <input
-          type="text"
-          value={cfg.subtitle || ''}
-          onChange={(e) => patch({ subtitle: e.target.value })}
-          placeholder="Overlay subtitle (optional)"
-          className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-        />
-        <input
-          type="text"
-          value={cfg.ctaLabel || ''}
-          onChange={(e) => patch({ ctaLabel: e.target.value })}
-          placeholder="CTA button label (optional)"
-          className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-        />
-        <input
-          type="text"
-          value={cfg.ctaUrl || ''}
-          onChange={(e) => patch({ ctaUrl: e.target.value })}
-          placeholder="CTA URL (e.g. /store.html)"
-          className="px-2.5 py-1.5 font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-        />
-      </div>
+      {!embeddedMode && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          <input
+            type="text"
+            value={cfg.heading || ''}
+            onChange={(e) => patch({ heading: e.target.value })}
+            placeholder="Overlay heading (optional)"
+            className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          />
+          <input
+            type="text"
+            value={cfg.subtitle || ''}
+            onChange={(e) => patch({ subtitle: e.target.value })}
+            placeholder="Overlay subtitle (optional)"
+            className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          />
+          <input
+            type="text"
+            value={cfg.ctaLabel || ''}
+            onChange={(e) => patch({ ctaLabel: e.target.value })}
+            placeholder="CTA button label (optional)"
+            className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          />
+          <input
+            type="text"
+            value={cfg.ctaUrl || ''}
+            onChange={(e) => patch({ ctaUrl: e.target.value })}
+            placeholder="CTA URL (e.g. /store.html)"
+            className="px-2.5 py-1.5 font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          />
+        </div>
+      )}
 
       {/* 20 Ready-Made Customizable Themed Backgrounds */}
       <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">

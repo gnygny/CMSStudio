@@ -103,8 +103,21 @@ export const Carousel3dBlockEditor: React.FC<{
     <div className="space-y-3 text-xs">
       {/* Live Interactive 3D Perspective Concave Carousel Preview */}
       <div
-        className="relative rounded-xl overflow-hidden border border-slate-800 select-none"
-        style={{ backgroundColor: cfg.backgroundColor, color: cfg.captionColor }}
+        data-testid="carousel3d-preview-stage"
+        data-transparent={cfg.transparentBackground ? 'true' : 'false'}
+        className={`relative rounded-xl overflow-hidden border select-none ${
+          cfg.transparentBackground
+            ? 'border-dashed border-slate-300 dark:border-slate-700'
+            : 'border-slate-800'
+        }`}
+        style={{
+          backgroundColor: cfg.transparentBackground ? 'transparent' : cfg.backgroundColor,
+          backgroundImage: cfg.transparentBackground
+            ? 'repeating-conic-gradient(rgba(148,163,184,0.16) 0% 25%, transparent 0% 50%)'
+            : undefined,
+          backgroundSize: cfg.transparentBackground ? '16px 16px' : undefined,
+          color: cfg.captionColor,
+        }}
       >
         <div
           onPointerDown={(e) => {
@@ -317,15 +330,28 @@ export const Carousel3dBlockEditor: React.FC<{
             <option value="lightbox-only">Fullscreen Image Only</option>
           </select>
         </label>
-        <label className="space-y-0.5">
-          <span className="text-[11px] text-slate-500">Backdrop Color</span>
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] text-slate-500">Backdrop Color</span>
+            <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="carousel3d-transparent-toggle"
+                checked={cfg.transparentBackground}
+                onChange={(e) => patch({ transparentBackground: e.target.checked })}
+              />
+              <span>Transparent</span>
+            </label>
+          </div>
           <input
             type="color"
+            aria-label="3D Carousel backdrop color"
+            disabled={cfg.transparentBackground}
             value={cfg.backgroundColor}
             onChange={(e) => patch({ backgroundColor: e.target.value })}
-            className="w-full h-7 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+            className="w-full h-7 rounded border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-40"
           />
-        </label>
+        </div>
         <label className="space-y-0.5">
           <span className="text-[11px] text-slate-500">Radius ({cfg.borderRadiusPx}px)</span>
           <input

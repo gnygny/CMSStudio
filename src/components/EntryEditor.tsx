@@ -2358,6 +2358,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         return (
           <KineticTextBlockEditor
             value={block.data.kineticText}
+            media={state.media}
             onChange={(kineticText) => patchBlock({ kineticText })}
           />
         );

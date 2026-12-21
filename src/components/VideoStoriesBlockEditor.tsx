@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, FolderOpen, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowDown, ArrowUp, FolderOpen, Trash2 } from 'lucide-react';
 import type {
   MediaItem,
   VideoStoriesConfig,
@@ -10,7 +10,9 @@ import type {
 import {
   VIDEO_STORIES_ORIENTATIONS,
   VIDEO_STORIES_TRANSITIONS,
+  computeVideoStoriesVerticalVolume,
   normalizeVideoStories,
+  resolveVideoStoriesHorizontalSwipe,
 } from '../utils/videoStories';
 import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
@@ -23,10 +25,18 @@ export const VideoStoriesBlockEditor: React.FC<{
   const [activeIdx, setActiveIdx] = useState(0);
   const [progressPct, setProgressPct] = useState(0);
   const [muted, setMuted] = useState(cfg.startMuted);
-  const [volume, setVolume] = useState(cfg.initialVolume);
+  const [volume, setVolume] = useState(cfg.startMuted ? 0 : cfg.initialVolume);
+  const [showVolHud, setShowVolHud] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const dragStartX = useRef<number | null>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startVol: number;
+    axis: '' | 'h' | 'v';
+  }>({ active: false, startX: 0, startY: 0, startVol: 0, axis: '' });
+  const hudTimerRef = useRef<number | null>(null);
 
   const patch = (partial: Partial<VideoStoriesConfig>) =>
     onChange(normalizeVideoStories({ ...cfg, ...partial }));
@@ -40,6 +50,21 @@ export const VideoStoriesBlockEditor: React.FC<{
     vid.muted = muted || volume === 0;
     vid.volume = Math.max(0, Math.min(1, volume / 100));
   }, [muted, volume, safeActive]);
+
+  useEffect(() => {
+    return () => {
+      if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+    };
+  }, []);
+
+  const flashVolHud = () => {
+    setShowVolHud(true);
+    if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = window.setTimeout(() => {
+      setShowVolHud(false);
+      hudTimerRef.current = null;
+    }, 900);
+  };
 
   const step = (delta: number) => {
     if (cfg.items.length <= 1) return;
@@ -78,29 +103,97 @@ export const VideoStoriesBlockEditor: React.FC<{
 
   return (
     <div className="space-y-3 text-xs">
-      {/* Live Instagram-Style Swipeable Preview (ONLY Progress Bar + Audio Level shown) */}
-      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950/90 flex flex-col items-center gap-2">
+      {/* Live Instagram-Style Swipeable Preview (Zero persistent audio controls; vertical swipe volume + L→R next) */}
+      <div
+        className={`p-3 rounded-xl border flex flex-col items-center gap-2 ${
+          cfg.transparentBackground
+            ? 'border-dashed border-slate-300 dark:border-slate-700'
+            : 'border-slate-200 dark:border-slate-700 bg-slate-950/90'
+        }`}
+        style={
+          cfg.transparentBackground
+            ? {
+                backgroundImage:
+                  'repeating-conic-gradient(rgba(148,163,184,0.16) 0% 25%, transparent 0% 50%)',
+                backgroundSize: '16px 16px',
+              }
+            : undefined
+        }
+      >
         <div
+          data-testid="video-stories-preview-stage"
+          data-transparent={cfg.transparentBackground ? 'true' : 'false'}
+          data-full-width={cfg.fullWidth ? 'true' : 'false'}
+          data-current-vol={muted ? '0' : String(volume)}
+          data-current-muted={muted || volume === 0 ? '1' : '0'}
+          data-active-idx={String(safeActive)}
+          draggable={false}
+          onDragStart={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           onPointerDown={(e) => {
-            if ((e.target as HTMLElement).closest('[data-audio-ctrl]')) return;
-            dragStartX.current = e.clientX;
+            e.preventDefault();
+            e.stopPropagation();
+            dragRef.current = {
+              active: true,
+              startX: e.clientX,
+              startY: e.clientY,
+              startVol: muted ? 0 : volume,
+              axis: '',
+            };
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore capture error
+            }
+          }}
+          onPointerMove={(e) => {
+            const st = dragRef.current;
+            if (!st.active) return;
+            const dx = e.clientX - st.startX;
+            const dy = e.clientY - st.startY;
+            if (!st.axis) {
+              if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+                st.axis = 'v';
+              } else if (Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy)) {
+                st.axis = 'h';
+              }
+            }
+            if (st.axis === 'v') {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const res = computeVideoStoriesVerticalVolume(st.startVol, dy, rect.height || 320);
+              setVolume(res.volume);
+              setMuted(res.muted);
+              flashVolHud();
+            }
           }}
           onPointerUp={(e) => {
-            if (dragStartX.current === null) return;
-            const dx = e.clientX - dragStartX.current;
-            dragStartX.current = null;
-            if (Math.abs(dx) > 30) {
-              step(dx < 0 ? 1 : -1);
-            } else {
+            const st = dragRef.current;
+            if (!st.active) return;
+            st.active = false;
+            const dx = e.clientX - st.startX;
+            const dy = e.clientY - st.startY;
+            const lockedAxis = st.axis;
+            st.axis = '';
+            if (lockedAxis === 'v') return;
+            const dir = resolveVideoStoriesHorizontalSwipe(dx, dy, 30);
+            if (dir !== 0) {
+              step(dir);
+            } else if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
               const rect = e.currentTarget.getBoundingClientRect();
               const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
               step(relX < 0.35 ? -1 : 1);
             }
           }}
-          className="relative overflow-hidden select-none cursor-grab active:cursor-grabbing border border-white/10"
+          onPointerCancel={() => {
+            dragRef.current.active = false;
+            dragRef.current.axis = '';
+          }}
+          className="relative overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing border border-white/10"
           style={{
-            width: isHorizontal ? '100%' : '220px',
-            maxWidth: isHorizontal ? '440px' : '240px',
+            width: cfg.fullWidth ? '100%' : isHorizontal ? '100%' : '220px',
+            maxWidth: cfg.fullWidth ? '100%' : isHorizontal ? '440px' : '240px',
             aspectRatio:
               cfg.orientation === 'horizontal-16-9'
                 ? '16 / 9'
@@ -109,8 +202,9 @@ export const VideoStoriesBlockEditor: React.FC<{
                   : cfg.orientation === 'portrait-4-5'
                     ? '4 / 5'
                     : '9 / 16',
-            borderRadius: `${cfg.borderRadiusPx}px`,
-            backgroundColor: cfg.backgroundColor,
+            maxHeight: cfg.fullWidth ? '320px' : undefined,
+            borderRadius: cfg.fullWidth ? '0px' : `${cfg.borderRadiusPx}px`,
+            backgroundColor: cfg.transparentBackground ? 'transparent' : cfg.backgroundColor,
           }}
         >
           {/* Top Segmented Progress Bar */}
@@ -167,7 +261,7 @@ export const VideoStoriesBlockEditor: React.FC<{
           )}
 
           {cfg.showTitleOverlay && currentItem && (currentItem.title || currentItem.subtitle) && (
-            <div className="absolute left-3 right-24 bottom-3 z-10 text-white drop-shadow pointer-events-none">
+            <div className="absolute left-3 right-6 bottom-3 z-10 text-white drop-shadow pointer-events-none">
               {currentItem.title && <div className="font-bold text-xs truncate">{currentItem.title}</div>}
               {currentItem.subtitle && (
                 <div className="text-[10px] opacity-80 truncate">{currentItem.subtitle}</div>
@@ -175,43 +269,27 @@ export const VideoStoriesBlockEditor: React.FC<{
             </div>
           )}
 
-          {/* ONLY Audio Level Control (Zero play/pause/timeline controls) */}
+          {/* Transient Vertical-Swipe Volume HUD (appears ONLY while swiping up/down) */}
           <div
-            data-audio-ctrl="true"
-            className="absolute right-2.5 bottom-2.5 z-20 inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-white"
+            data-testid="video-stories-vol-hud"
+            className={`pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1.5 px-2 py-2.5 rounded-xl bg-black/75 border border-white/20 text-white transition-opacity duration-150 ${
+              showVolHud ? 'opacity-100' : 'opacity-0'
+            }`}
           >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setMuted((m) => !m);
-              }}
-              aria-label="Toggle audio"
-              className="cursor-pointer"
-            >
-              {muted || volume === 0 ? (
-                <VolumeX className="w-3.5 h-3.5" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5" />
-              )}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={muted ? 0 : volume}
-              aria-label="Audio level"
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setVolume(v);
-                setMuted(v === 0);
-              }}
-              className="w-12 h-1 accent-white cursor-pointer"
-            />
+            <div className="w-1.5 h-20 rounded-full bg-white/25 overflow-hidden flex items-end">
+              <div
+                className="w-full rounded-full bg-white transition-all duration-75"
+                style={{ height: `${muted ? 0 : volume}%` }}
+              />
+            </div>
+            <span className="text-[10px] font-bold tabular-nums min-w-[30px] text-center">
+              {muted || volume === 0 ? 'Muted' : `${volume}%`}
+            </span>
           </div>
         </div>
-        <span className="text-[11px] text-slate-400">
-          Swipe / drag or tap edges to swap videos · Story {cfg.items.length ? safeActive + 1 : 0}/{cfg.items.length}
+        <span className="text-[11px] text-slate-400 text-center">
+          Swipe Left → Right for next video · Swipe Up/Down for volume (down to mute) · Story{' '}
+          {cfg.items.length ? safeActive + 1 : 0}/{cfg.items.length}
         </span>
       </div>
 
@@ -372,10 +450,33 @@ export const VideoStoriesBlockEditor: React.FC<{
             <option value="none">None</option>
           </select>
         </label>
-        <div className="flex flex-wrap items-center gap-2 pt-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] text-slate-500">Backdrop Color</span>
+            <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="video-stories-transparent-toggle"
+                checked={cfg.transparentBackground}
+                onChange={(e) => patch({ transparentBackground: e.target.checked })}
+              />
+              <span>Transparent</span>
+            </label>
+          </div>
+          <input
+            type="color"
+            aria-label="Video story backdrop color"
+            disabled={cfg.transparentBackground}
+            value={cfg.backgroundColor}
+            onChange={(e) => patch({ backgroundColor: e.target.value })}
+            className="w-full h-7 rounded border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-40"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pt-3 col-span-2 sm:col-span-3">
           <label className="inline-flex items-center gap-1 cursor-pointer">
             <input
               type="checkbox"
+              data-testid="video-stories-fullwidth-toggle"
               checked={cfg.fullWidth}
               onChange={(e) => patch({ fullWidth: e.target.checked })}
             />

@@ -361,12 +361,15 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envRt = pmrem.fromScene(roomEnv, 0.04);
-    scene.environment = envRt.texture;
-    roomEnv.dispose();
-    pmrem.dispose();
+    let envRt: THREE.WebGLRenderTarget | null = null;
+    if (!swGl) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envRt = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envRt.texture;
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
 
     const camera = new THREE.PerspectiveCamera(initCfg.cameraFov, width / height, 0.1, 200);
     camera.position.set(3.4, 2.2, 4.9);
@@ -457,20 +460,69 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
       }
     };
 
-    const drawOnce = () => {
+    let frameCount = 0;
+    let isDrawing = false;
+    let swPollTimer: ReturnType<typeof setTimeout> | null = null;
+    let swUserDrawTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const afterSwDraw = (next: () => void) => {
       if (!alive) return;
-      controls.update();
-      renderer.render(scene, camera);
+      const gl = renderer.getContext();
+      if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (sync) {
+          gl.flush();
+          let polls = 0;
+          const poll = () => {
+            if (!alive) {
+              try {
+                gl.deleteSync(sync);
+              } catch {
+                // ignore
+              }
+              return;
+            }
+            polls += 1;
+            const status = gl.clientWaitSync(sync, gl.SYNC_FLUSH_COMMANDS_BIT, 0);
+            if (status === gl.TIMEOUT_EXPIRED && polls < 18) {
+              swPollTimer = setTimeout(poll, 16);
+            } else {
+              try {
+                gl.deleteSync(sync);
+              } catch {
+                // ignore
+              }
+              swTimer = setTimeout(next, 60);
+            }
+          };
+          swPollTimer = setTimeout(poll, 16);
+          return;
+        }
+      }
+      swTimer = setTimeout(next, 65);
+    };
+
+    const drawOnce = (dt?: number) => {
+      if (!alive || isDrawing) return;
+      isDrawing = true;
+      try {
+        controls.update(dt);
+        renderer.render(scene, camera);
+        frameCount += 1;
+        if (mount) {
+          mount.setAttribute('data-vsl-three-frames', String(frameCount));
+        }
+      } finally {
+        isDrawing = false;
+      }
     };
 
     const scheduleSwDraw = () => {
-      if (!swGl || swTimer || !alive) return;
-      swTimer = setTimeout(() => {
-        swTimer = null;
-        if (!alive) return;
-        stepModel(0.02);
-        drawOnce();
-      }, 24);
+      if (!swGl || !alive || isDrawing || swUserDrawTimer) return;
+      swUserDrawTimer = setTimeout(() => {
+        swUserDrawTimer = null;
+        drawOnce(0.016);
+      }, 16);
     };
 
     const rebuildScene = () => {
@@ -486,16 +538,23 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
         lightRig = null;
       }
 
-      scene.background = cur.bgMode === 'solid' ? new THREE.Color(cur.bgColor) : null;
+      if (cur.bgMode === 'solid') {
+        scene.background = new THREE.Color(cur.bgColor);
+      } else {
+        scene.background = null;
+        renderer.setClearColor(0x000000, 0);
+      }
       scene.fog =
-        cur.fogDensity > 0 ? new THREE.FogExp2(new THREE.Color(cur.bgColor), cur.fogDensity) : null;
+        cur.bgMode !== 'transparent' && cur.fogDensity > 0
+          ? new THREE.FogExp2(new THREE.Color(cur.bgColor), cur.fogDensity)
+          : null;
 
       camera.fov = cur.cameraFov;
       camera.updateProjectionMatrix();
 
       controls.enabled = cur.enableOrbit;
       controls.enableZoom = cur.enableZoom;
-      controls.autoRotate = cur.autoRotate && !swGl;
+      controls.autoRotate = cur.autoRotate;
       controls.autoRotateSpeed = cur.rotateSpeed * 2.1;
 
       lightRig = buildLightRig(cur.lightingPreset);
@@ -575,11 +634,23 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       stepModel(dt);
-      drawOnce();
+      drawOnce(dt);
       rafId = requestAnimationFrame(animate);
     };
 
-    if (!swGl) {
+    const swTick = () => {
+      if (!alive) return;
+      const now = performance.now();
+      const dt = Math.min(0.12, Math.max(0.016, (now - lastTs) / 1000));
+      lastTs = now;
+      stepModel(dt);
+      drawOnce(dt);
+      afterSwDraw(swTick);
+    };
+
+    if (swGl) {
+      afterSwDraw(swTick);
+    } else {
       rafId = requestAnimationFrame(animate);
     }
 
@@ -600,6 +671,8 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
       resetCamRef.current = null;
       if (rafId) cancelAnimationFrame(rafId);
       if (swTimer) clearTimeout(swTimer);
+      if (swPollTimer) clearTimeout(swPollTimer);
+      if (swUserDrawTimer) clearTimeout(swUserDrawTimer);
       ro.disconnect();
       controls.removeEventListener('change', onControlChange);
       controls.dispose();
@@ -609,7 +682,7 @@ export const ThreeJsSceneCanvas: React.FC<ThreeJsSceneCanvasProps> = ({
         scene.remove(model.root);
         disposeObjectTree(model.root);
       }
-      envRt.dispose();
+      if (envRt) envRt.dispose();
       renderer.dispose();
       mount.innerHTML = '';
     };
