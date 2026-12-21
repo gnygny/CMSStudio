@@ -55,7 +55,8 @@ export type ContentBlockType =
   | 'audio_reader'
   | 'main_menu'
   | 'video_stories'
-  | 'carousel_3d';
+  | 'carousel_3d'
+  | 'kinetic_text';
 
 export interface FlexGallerySlide {
   id: string;
@@ -370,6 +371,7 @@ export interface ContentBlock {
     mainMenu?: MainMenuBlockConfig;
     videoStories?: VideoStoriesConfig;
     carousel3d?: Carousel3dConfig;
+    kineticText?: KineticTextConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
@@ -3133,4 +3135,115 @@ export interface VideoHeroConfig {
   overlayOpacity: number;
   textOverlay: VideoHeroTextOverlayConfig;
 }
+
+export type KineticTextAnimationId =
+  | 'typewriter'
+  | 'decode'
+  | 'wave'
+  | 'glitch'
+  | 'shine'
+  | 'split-flap'
+  | 'blur-in'
+  | 'rise'
+  | 'stretch'
+  | 'outline'
+  | 'odometer'
+  | 'gooey-morph'
+  | 'drop'
+  | 'pop'
+  | 'flip'
+  | 'fold'
+  | 'tracking'
+  | 'marker'
+  | 'squiggle'
+  | 'block-reveal'
+  | 'shuffle'
+  | 'boil'
+  | 'neon'
+  | 'fall-apart'
+  | 'converge'
+  | 'particles'
+  | 'swing'
+  | 'weight-wave'
+  | 'skew'
+  | 'extrude'
+  | 'pixelate'
+  | 'retype'
+  | 'hop'
+  | 'split'
+  | 'echo'
+  | 'ring';
+
+export type KineticTextCategory =
+  | 'reveal'
+  | 'physics'
+  | 'transform'
+  | 'stylized'
+  | 'morph';
+
+export type KineticTextEasing =
+  | 'ease-out'
+  | 'ease-in-out'
+  | 'spring'
+  | 'linear'
+  | 'snappy';
+
+export type KineticTextShadowPreset =
+  | 'none'
+  | 'soft'
+  | 'hard'
+  | 'glow'
+  | 'extrude-3d'
+  | 'custom';
+
+export type KineticTextTrigger = 'auto' | 'on-scroll' | 'on-hover' | 'on-click';
+
+export type KineticTextStepMode = 'sequence' | 'parallel';
+
+export interface KineticTextTimelineStep {
+  id: string;
+  animationId: KineticTextAnimationId;
+  durationMs: number;
+  delayMs: number;
+  overlapMs: number;
+  intensity: number;
+  easing: KineticTextEasing;
+  mode: KineticTextStepMode;
+}
+
+export interface KineticTextConfig {
+  text: string;
+  secondaryText: string;
+  steps: KineticTextTimelineStep[];
+  fontFamily: string;
+  fontSizePx: number;
+  fontWeight: number;
+  letterSpacingEm: number;
+  lineHeight: number;
+  textTransform: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+  textAlign: 'left' | 'center' | 'right';
+  textColor: string;
+  accentColor: string;
+  backgroundColor: string;
+  transparentBackground: boolean;
+  borderColor: string;
+  showBorder: boolean;
+  paddingX: number;
+  paddingY: number;
+  borderRadiusPx: number;
+  fullWidth: boolean;
+  shadowPreset: KineticTextShadowPreset;
+  shadowX: number;
+  shadowY: number;
+  shadowBlur: number;
+  shadowColor: string;
+  shadowOpacity: number;
+  strokeWidthPx: number;
+  strokeColor: string;
+  trigger: KineticTextTrigger;
+  loop: boolean;
+  loopPauseMs: number;
+  playbackSpeed: number;
+}
+
 

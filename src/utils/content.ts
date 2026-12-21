@@ -30,6 +30,7 @@ import {
 import { renderMainMenuStaticHtml } from './mainMenuBlock';
 import { renderVideoStoriesStaticHtml } from './videoStories';
 import { renderCarousel3dStaticHtml } from './carousel3d';
+import { renderKineticTextStaticHtml } from './kineticTextAnimation';
 import {
   normalizeImgAutoParallaxConfig,
   wrapImgWithAutoParallax,
@@ -2391,6 +2392,13 @@ export function renderBlocksToStaticHtml(
             publishedPages: options.publishedPages,
             publishedPosts: options.publishedPosts,
             relativePrefix: options.relativePrefix || '',
+            scrollAttr,
+          });
+        }
+
+        case 'kinetic_text': {
+          return renderKineticTextStaticHtml(d.kineticText, {
+            blockId: block.id,
             scrollAttr,
           });
         }

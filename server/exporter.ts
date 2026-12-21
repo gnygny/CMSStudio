@@ -117,6 +117,7 @@ function resolveUiArcExportFlags(
     animatedGradient: manifest.hasAnimatedGradient,
     videoStories: manifest.hasVideoStories,
     carousel3d: manifest.hasCarousel3d,
+    kineticText: manifest.hasKineticText,
     themeSwitchAnimation: theme?.themeSwitchAnimation || 'circle-reveal',
     themeSwitchDurationMs: theme?.themeSwitchDurationMs || 520,
   };

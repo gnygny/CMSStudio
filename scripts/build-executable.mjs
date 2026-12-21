@@ -134,12 +134,12 @@ async function bundleElectronApp(rootDir) {
   execFileSync(process.execPath, ['--check', mainBundle], { stdio: 'inherit' });
   execFileSync(process.execPath, ['--check', preloadBundle], { stdio: 'inherit' });
 
-  // Guard against accidental dev/CLI dependencies leaking into the desktop executable
+  // Guard against accidental dev/CLI dependencies or shell spawning leaking into the desktop executable
   const bundledMainText = fs.readFileSync(mainBundle, 'utf8');
   if (bundledMainText.includes('require("vite")') || bundledMainText.includes("require('vite')")) {
     throw new Error('Bundled electron-dist/main.cjs must never depend on vite at runtime.');
   }
-  if (bundledMainText.includes('require("node:child_process")') || bundledMainText.includes('require("child_process")')) {
+  if (/shell\s*:\s*(?:true|!0)\b/.test(bundledMainText) || /\b(?:execSync|spawnSync)\s*\(\s*['"`](?:npx|cmd|sh|bash)\b/.test(bundledMainText)) {
     throw new Error('Bundled electron-dist/main.cjs must never spawn external shells/npx at runtime.');
   }
 

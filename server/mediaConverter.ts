@@ -101,11 +101,15 @@ function runProcess(
       }
     });
 
-    child.on('error', (err) => {
+    child.on('error', (err: NodeJS.ErrnoException) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      reject(err);
+      if (err?.code === 'ENOENT') {
+        reject(new Error(`Required media encoder "${command}" is not installed on this system.`));
+      } else {
+        reject(err);
+      }
     });
 
     child.on('close', (code) => {

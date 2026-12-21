@@ -73,6 +73,7 @@ export interface ExportFeatureManifest {
   hasAnimatedGradient: boolean;
   hasVideoStories: boolean;
   hasCarousel3d: boolean;
+  hasKineticText: boolean;
   modules: ExportModuleReport[];
   includedModulesCount: number;
   strippedModulesCount: number;
@@ -261,6 +262,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     (state.animations || []).some((a) => Boolean(a.animatedBackground?.enabled));
   const hasVideoStories = blockSet.has('video_stories');
   const hasCarousel3d = blockSet.has('carousel_3d');
+  const hasKineticText = blockSet.has('kinetic_text');
 
   const modules: ExportModuleReport[] = [
     {
@@ -760,6 +762,15 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedCssBytes: 2350,
       estimatedJsBytes: 3200,
     },
+    {
+      id: 'mod-kinetic-text',
+      label: 'Kinetic Text Animation (36 Specimen Effects & Timeline)',
+      kind: 'block',
+      included: hasKineticText,
+      reason: hasKineticText ? 'Used in published content' : 'Not used in published entries — omitted',
+      estimatedCssBytes: 2150,
+      estimatedJsBytes: 6850,
+    },
   ];
 
   let estimatedSavedBytes = 0;
@@ -845,6 +856,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasAnimatedGradient,
     hasVideoStories,
     hasCarousel3d,
+    hasKineticText,
     modules,
     includedModulesCount,
     strippedModulesCount,

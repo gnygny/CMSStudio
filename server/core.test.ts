@@ -3941,7 +3941,7 @@ test('Security PoC: SSRF private/metadata URLs blocked, unsafe HTML upload rejec
   }
 });
 
-test('Background Block provides all 14 variants, 20 themed presets, SSRF-safe video URL validation, and XSS-safe HTML5 rendering', async () => {
+test('Background Block provides all 21 variants (14 classic + 7 animated gradient), 20 themed presets, SSRF-safe video URL validation, and XSS-safe HTML5 rendering', async () => {
   const {
     BACKGROUND_THEME_PRESETS,
     BACKGROUND_VARIANT_LIST,
@@ -3949,7 +3949,7 @@ test('Background Block provides all 14 variants, 20 themed presets, SSRF-safe vi
     sanitizeVideoUrl,
   } = await import('../src/utils/visualBlocks');
 
-  assert.equal(BACKGROUND_VARIANT_LIST.length, 14, 'Background block must support all 14 requested variants');
+  assert.equal(BACKGROUND_VARIANT_LIST.length, 21, 'Background block must support all 21 variants (14 classic + 7 animated gradient)');
   assert.equal(BACKGROUND_THEME_PRESETS.length, 20, 'Background block must provide 20 ready-made themed presets');
 
   assert.equal(sanitizeVideoUrl('javascript:alert(1)'), '');

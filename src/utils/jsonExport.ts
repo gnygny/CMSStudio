@@ -136,6 +136,7 @@ function extractPlainTextFromBlocks(blocks: ContentBlock[]): string {
   for (const b of blocks || []) {
     if (b.data?.text) parts.push(String(b.data.text));
     if (b.data?.caption) parts.push(String(b.data.caption));
+    if (b.data?.kineticText?.text) parts.push(String(b.data.kineticText.text));
     if (Array.isArray(b.data?.items)) {
       for (const item of b.data.items) {
         if (item.label || item.value) parts.push(`${item.label}: ${item.value}`);

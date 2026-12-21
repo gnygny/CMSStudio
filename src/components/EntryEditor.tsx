@@ -109,6 +109,8 @@ import { VideoStoriesBlockEditor } from './VideoStoriesBlockEditor';
 import { createDefaultVideoStoriesConfig } from '../utils/videoStories';
 import { Carousel3dBlockEditor } from './Carousel3dBlockEditor';
 import { createDefaultCarousel3dConfig } from '../utils/carousel3d';
+import { KineticTextBlockEditor } from './KineticTextBlockEditor';
+import { createDefaultKineticTextConfig } from '../utils/kineticTextAnimation';
 import { buildRevisionBulletSummary } from '../utils/revisionDiff';
 import { ImgAutoParallaxControls, ImgAutoParallaxPreview } from './ImgAutoParallaxPreview';
 import { normalizeImgAutoParallaxConfig } from '../utils/imgAutoParallax';
@@ -256,6 +258,7 @@ const BLOCK_OPTIONS: Array<{
   { type: 'code', label: 'Code', group: 'Core' },
   { type: 'array_list', label: 'Key-Value List', group: 'Core' },
   { type: 'infinite_scroll', label: 'Infinite Scroll Posts', group: 'Core' },
+  { type: 'kinetic_text', label: 'Text Animation (36 Kinetic)', group: 'Core' },
   { type: 'hr_separator', label: 'HR Separator', group: 'Layout & UI' },
   { type: 'main_menu', label: 'Main Menu (Radix + Reka)', group: 'Layout & UI' },
   { type: 'background', label: 'Background Studio', group: 'Layout & UI' },
@@ -693,6 +696,10 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                                                           }))
                                                                                                       ),
                                                                                                     }
+                                                                                                  : type === 'kinetic_text'
+                                                                                                    ? {
+                                                                                                        kineticText: createDefaultKineticTextConfig(),
+                                                                                                      }
                                                                                                   : type === 'media'
                                                         ? { url: '/api/media/demo-audio', mediaType: 'audio', caption: 'Acoustic recording' }
                                                         : type === 'quote'
@@ -1068,7 +1075,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 capitalize truncate">
-                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'video_stories' ? 'Video Stories (Swipe)' : child.type === 'carousel_3d' ? '3D Carousel' : child.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
+                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'video_stories' ? 'Video Stories (Swipe)' : child.type === 'carousel_3d' ? '3D Carousel' : child.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : child.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
                 </span>
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
@@ -2347,6 +2354,13 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             onChange={(carousel3d) => patchBlock({ carousel3d })}
           />
         );
+      case 'kinetic_text':
+        return (
+          <KineticTextBlockEditor
+            value={block.data.kineticText}
+            onChange={(kineticText) => patchBlock({ kineticText })}
+          />
+        );
       case 'custom_file':
       default:
         return (
@@ -2633,11 +2647,18 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                 {draft.blocks.map((block, idx) => (
                   <div
                     key={block.id}
-                    draggable
+                    draggable={block.type !== 'kinetic_text'}
                     data-block-index={idx}
                     onDragStart={(e) => {
-                      const tag = (e.target as HTMLElement | null)?.tagName;
-                      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') {
+                      const targetEl = e.target as HTMLElement | null;
+                      const tag = targetEl?.tagName;
+                      if (
+                        tag === 'INPUT' ||
+                        tag === 'TEXTAREA' ||
+                        tag === 'SELECT' ||
+                        tag === 'OPTION' ||
+                        Boolean(targetEl?.closest('[data-no-block-drag="true"]'))
+                      ) {
                         e.preventDefault();
                         return;
                       }
@@ -2680,7 +2701,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           {idx + 1}
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 capitalize truncate">
-                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'video_stories' ? 'Video Stories (Swipe)' : block.type === 'carousel_3d' ? '3D Carousel' : block.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
+                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'video_stories' ? 'Video Stories (Swipe)' : block.type === 'carousel_3d' ? '3D Carousel' : block.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : block.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">
