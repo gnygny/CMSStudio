@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   buildElectronBuilderConfig,
   buildHdiutilDmgArgs,
+  buildLinuxMacDmgArgs,
   createMacDmgFromAppBundle,
   findMacAppBundle,
   isTransientHdiutilError,
@@ -93,6 +94,7 @@ test('createMacDmgFromAppBundle retries transient APFS errors and preserves Appl
       dmgPath,
       volumeName: 'Verselio v1.0.0-build.32',
       stageParentDir: tmpDir,
+      platform: 'darwin',
       retryBaseDelayMs: 1,
       sleep: async () => {},
       runCommand: (_cmd, args) => {
@@ -138,6 +140,7 @@ test('createMacDmgFromAppBundle falls back from APFS to default filesystem on no
       dmgPath,
       volumeName: 'Verselio v1.0.0-build.32',
       stageParentDir: tmpDir,
+      platform: 'darwin',
       retryBaseDelayMs: 1,
       sleep: async () => {},
       runCommand: (_cmd, args) => {
@@ -158,6 +161,46 @@ test('createMacDmgFromAppBundle falls back from APFS to default filesystem on no
   }
 });
 
+test('createMacDmgFromAppBundle packages mountable hybrid DMG via genisoimage on Linux fallback runners', async () => {
+  const args = buildLinuxMacDmgArgs({
+    volumeName: 'Verselio v1.0.0-build.33-extra-long-name',
+    srcFolder: '/tmp/stage',
+    dmgPath: '/tmp/verselio-arm64.dmg',
+  });
+  const volIdx = args.indexOf('-V');
+  assert.ok(volIdx >= 0);
+  assert.ok(args[volIdx + 1].length <= 27, 'HFS volume name must be <= 27 chars');
+  assert.ok(args.includes('-apple'));
+  assert.ok(args.includes('-r'));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verselio-dmg-linux-'));
+  try {
+    const appDir = path.join(tmpDir, 'mac-arm64', 'Verselio.app');
+    fs.mkdirSync(path.join(appDir, 'Contents', 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'Contents', 'MacOS', 'Verselio'), 'macho');
+    const dmgPath = path.join(tmpDir, 'verselio-v1.0.0-build.33-macos-arm64.dmg');
+    const cmds: string[] = [];
+
+    await createMacDmgFromAppBundle({
+      appBundlePath: appDir,
+      dmgPath,
+      volumeName: 'Verselio v1.0.0-build.33',
+      stageParentDir: tmpDir,
+      platform: 'linux',
+      runCommand: (cmd, cmdArgs) => {
+        cmds.push(cmd);
+        assert.equal(cmdArgs.includes('-apple'), true);
+        fs.writeFileSync(dmgPath, Buffer.alloc(2048, 3));
+      },
+    });
+
+    assert.deepEqual(cmds, ['genisoimage']);
+    assert.equal(fs.existsSync(dmgPath), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('parseArgs, resolveReleaseVersion, and toSemver handle CI build tags cleanly', () => {
   const parsed = parseArgs(['node', 'script', 'macos', '--arch=arm64', '--smoke-test'], {}, 'darwin', 'arm64');
   assert.deepEqual(parsed, { target: 'macos', versionArg: '', arch: 'arm64', smokeTest: true });
@@ -165,14 +208,16 @@ test('parseArgs, resolveReleaseVersion, and toSemver handle CI build tags cleanl
   assert.equal(toSemver('1.0.0-build.32'), '1.0.0-build.32');
 });
 
-test('GitHub Actions workflow pins macos-15, separates arm64/x64 jobs, enforces timeouts, and verifies all 7 binaries', () => {
+test('GitHub Actions workflow consolidates macOS onto one macos-latest runner with Linux fallback and verifies all 7 binaries', () => {
   const workflowPath = path.resolve(process.cwd(), '.github/workflows/verselio-cross-platform.yml');
   const yml = fs.readFileSync(workflowPath, 'utf8');
 
-  assert.equal(yml.includes('os: macos-latest'), false, 'Workflow should pin macos-15 instead of floating macos-latest');
-  assert.equal((yml.match(/os:\s*macos-15/g) || []).length, 2, 'macOS arm64 and x64 should run as two separate macos-15 matrix jobs');
-  assert.equal(yml.includes('timeout-minutes: 35'), true);
-  assert.equal(yml.includes('timeout-minutes: 15'), true);
+  assert.equal(yml.includes('macos-build:'), true, 'Dedicated macos-build job should exist');
+  assert.equal((yml.match(/runs-on:\s*macos-latest/g) || []).length, 1, 'Should request only 1 macos-latest runner to prevent runner abandonment');
+  assert.equal(yml.includes('macos-fallback:'), true, 'Automatic Linux macos-fallback job should exist');
+  assert.equal(yml.includes("needs.macos-build.result != 'success'"), true, 'macos-fallback should trigger automatically if macos-build fails or is abandoned');
+  assert.equal(yml.includes('genisoimage'), true, 'macos-fallback should install genisoimage for Apple hybrid DMG creation');
+  assert.equal(yml.includes('timeout-minutes: 45'), true);
   for (const requiredAsset of [
     '-windows-x64-portable.exe',
     '-windows-x64-setup.exe',

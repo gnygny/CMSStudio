@@ -155,6 +155,18 @@ export function buildHdiutilDmgArgs({ volumeName, srcFolder, dmgPath, filesystem
   return args;
 }
 
+/**
+ * Builds `genisoimage` arguments for packaging a macOS `.app` bundle + Applications
+ * symlink into a mountable Apple hybrid `.dmg` image on Linux fallback runners.
+ * HFS volume labels are capped at 27 characters.
+ *
+ * @param {{ volumeName: string; srcFolder: string; dmgPath: string }} options
+ */
+export function buildLinuxMacDmgArgs({ volumeName, srcFolder, dmgPath }) {
+  const safeVol = String(volumeName || 'Verselio').slice(0, 27);
+  return ['-D', '-V', safeVol, '-no-pad', '-r', '-apple', '-o', dmgPath, srcFolder];
+}
+
 export function isTransientHdiutilError(err) {
   if (!err) return false;
   const rawCode = err.status ?? err.code;
@@ -202,17 +214,20 @@ function movePreservingSymlinks(srcPath, destPath, runCommand) {
 }
 
 /**
- * Packages a built Verselio.app bundle into a compressed macOS .dmg using a
- * single non-mounting `hdiutil create -srcfolder` pass (APFS first, with
- * automatic fallback to macOS default filesystem and retries on transient
- * hdiutil errors). Never invokes `hdiutil attach`, Finder AppleScript, or the
- * external PyInstaller `dmgbuild` binary.
+ * Packages a built Verselio.app bundle into a macOS .dmg.
+ * - On macOS (`darwin`): single non-mounting `hdiutil create -srcfolder` pass
+ *   (APFS first, with automatic fallback to macOS default filesystem and retries
+ *   on transient hdiutil errors). Never invokes `hdiutil attach`, Finder AppleScript,
+ *   or the external PyInstaller `dmgbuild` binary.
+ * - On Linux (`linux` CI fallback when hosted macOS runners are unavailable/abandoned):
+ *   packages an Apple hybrid `.dmg` via `genisoimage` (falling back to `mkisofs` / `xorriso`).
  */
 export async function createMacDmgFromAppBundle({
   appBundlePath,
   dmgPath,
   volumeName,
   stageParentDir,
+  platform = process.platform,
   runCommand = defaultRunCommand,
   sleep = defaultSleep,
   maxAttemptsPerStrategy = 3,
@@ -235,6 +250,33 @@ export async function createMacDmgFromAppBundle({
       fs.symlinkSync('/Applications', applicationsLinkPath);
     } catch {
       // Ignore if symlink creation is restricted in an unusual environment
+    }
+
+    if (platform !== 'darwin') {
+      const baseArgs = buildLinuxMacDmgArgs({ volumeName, srcFolder: dmgStageDir, dmgPath });
+      const linuxTools = [
+        { cmd: 'genisoimage', args: baseArgs },
+        { cmd: 'mkisofs', args: baseArgs },
+        { cmd: 'xorriso', args: ['-as', 'mkisofs', ...baseArgs] },
+      ];
+      let lastLinuxError = null;
+      for (const tool of linuxTools) {
+        fs.rmSync(dmgPath, { force: true });
+        try {
+          console.log(`Creating macOS DMG on ${platform} fallback: ${tool.cmd} ${tool.args.join(' ')}`);
+          runCommand(tool.cmd, tool.args, { timeout: 180_000, killSignal: 'SIGKILL' });
+          if (!fs.existsSync(dmgPath) || fs.statSync(dmgPath).size === 0) {
+            throw new Error(`${tool.cmd} succeeded but produced empty/missing DMG at ${dmgPath}`);
+          }
+          return dmgPath;
+        } catch (err) {
+          lastLinuxError = err;
+          console.warn(`Linux macOS DMG fallback tool "${tool.cmd}" failed: ${err?.message || err}`);
+        }
+      }
+      throw new Error(
+        `Failed to package macOS DMG on ${platform} fallback at ${dmgPath}: ${lastLinuxError?.message || lastLinuxError}`
+      );
     }
 
     const strategies = ['APFS', null];

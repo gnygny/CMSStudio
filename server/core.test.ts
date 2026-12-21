@@ -605,7 +605,7 @@ test('GitHub Actions cross-platform workflow avoids startup_failure expression t
     wf.includes('GH_REPO: ${{ github.repository }}'),
     'Workflow must pass GH_REPO so gh release commands work without requiring a local git checkout'
   );
-  assert.ok(wf.includes('ubuntu-latest') && wf.includes('macos-15') && wf.includes('windows-latest'));
+  assert.ok(wf.includes('ubuntu-latest') && wf.includes('macos-latest') && wf.includes('windows-latest'));
   assert.ok(wf.includes('assembleDebug'));
   assert.ok(
     !wf.includes('actions/checkout@v4') &&
@@ -1382,10 +1382,12 @@ test('Native Laptop Desktop App embeds pure built-in webserver inside Electron G
   assert.ok(wf.includes('outputs:\n      publish:') && wf.includes('version: ${{ steps.meta.outputs.version }}'), 'prepare-release must expose resolved version output');
   assert.ok(wf.includes('node scripts/build-executable.mjs ${{ matrix.target }} --arch=${{ matrix.arch }} --smoke-test'), 'Desktop matrix must build and smoke-test native desktop apps');
   assert.ok(
-    wf.includes('target: macos\n            arch: arm64') &&
-      wf.includes('target: macos\n            arch: x64') &&
+    wf.includes('macos-build:') &&
+      wf.includes('macos-fallback:') &&
+      wf.includes('node scripts/build-executable.mjs macos --arch=arm64 --smoke-test') &&
+      wf.includes('node scripts/build-executable.mjs macos --arch=x64') &&
       wf.includes('extra_arch: arm64'),
-    'Desktop matrix must build both arm64 and x64 for macOS (parallel jobs) and Linux'
+    'Workflow must build both arm64 and x64 for macOS (with Linux fallback) and Linux'
   );
   assert.ok(wf.includes('verselio-v${ver}-windows-x64-portable.exe') && wf.includes('verselio-v${ver}-windows-x64-setup.exe'), 'Release summary must verify Windows Portable and Setup EXEs');
   assert.ok(wf.includes('verselio-v${ver}-macos-arm64.dmg') && wf.includes('verselio-v${ver}-macos-x64.dmg'), 'Release summary must verify macOS arm64 and x64 DMGs');

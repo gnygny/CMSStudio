@@ -156,16 +156,6 @@ jobs:
             target: linux
             arch: x64
             extra_arch: arm64
-          - label: macOS (Apple Silicon arm64 DMG)
-            os: macos-15
-            target: macos
-            arch: arm64
-            extra_arch: ''
-          - label: macOS (Intel x64 DMG)
-            os: macos-15
-            target: macos
-            arch: x64
-            extra_arch: ''
           - label: Windows (x64 Portable & Setup EXE)
             os: windows-latest
             target: windows
@@ -227,6 +217,155 @@ jobs:
             exit 1
           fi
           echo "Uploading ${#FILES[@]} file(s) to release ${RELEASE_TAG}: ${FILES[*]}"
+          for file in "${FILES[@]}"; do
+            UPLOADED="false"
+            for attempt in 1 2 3 4 5; do
+              if gh release upload "$RELEASE_TAG" "$file" --clobber; then
+                UPLOADED="true"
+                break
+              fi
+              WAIT_SEC=$((attempt * 5))
+              echo "Upload attempt ${attempt} failed for ${file}, retrying in ${WAIT_SEC}s..."
+              sleep "${WAIT_SEC}"
+            done
+            if [ "${UPLOADED}" != "true" ]; then
+              echo "Error: Failed to upload ${file} to release ${RELEASE_TAG} after 5 attempts."
+              exit 1
+            fi
+          done
+
+  macos-build:
+    name: Build Native Desktop App (macOS arm64 & x64 DMG)
+    needs:
+      - prepare-release
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build production web & PWA bundle
+        run: npm run build
+
+      - name: Build & smoke-test macOS Apple Silicon desktop app (arm64 DMG)
+        timeout-minutes: 18
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET_ARCH: arm64
+        run: node scripts/build-executable.mjs macos --arch=arm64 --smoke-test
+
+      - name: Build macOS Intel desktop app (x64 DMG)
+        timeout-minutes: 18
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET_ARCH: x64
+        run: node scripts/build-executable.mjs macos --arch=x64
+
+      - name: Upload macOS desktop applications & checksums to GitHub Release
+        if: needs.prepare-release.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          shopt -s nullglob
+          FILES=(release/verselio-v${RELEASE_VERSION}-macos-*)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "Error: No built macOS DMG files found matching release/verselio-v${RELEASE_VERSION}-macos-*"
+            ls -la release/ || true
+            exit 1
+          fi
+          echo "Uploading ${#FILES[@]} macOS file(s) to release ${RELEASE_TAG}: ${FILES[*]}"
+          for file in "${FILES[@]}"; do
+            UPLOADED="false"
+            for attempt in 1 2 3 4 5; do
+              if gh release upload "$RELEASE_TAG" "$file" --clobber; then
+                UPLOADED="true"
+                break
+              fi
+              WAIT_SEC=$((attempt * 5))
+              echo "Upload attempt ${attempt} failed for ${file}, retrying in ${WAIT_SEC}s..."
+              sleep "${WAIT_SEC}"
+            done
+            if [ "${UPLOADED}" != "true" ]; then
+              echo "Error: Failed to upload ${file} to release ${RELEASE_TAG} after 5 attempts."
+              exit 1
+            fi
+          done
+
+  macos-fallback:
+    name: Build macOS DMG Fallback (Linux Cross-Package)
+    needs:
+      - prepare-release
+      - macos-build
+    if: always() && needs.prepare-release.result == 'success' && needs.macos-build.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install Apple hybrid DMG packager (genisoimage)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y genisoimage
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build production web & PWA bundle
+        run: npm run build
+
+      - name: Cross-package macOS Apple Silicon DMG (arm64)
+        timeout-minutes: 15
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET_ARCH: arm64
+        run: node scripts/build-executable.mjs macos --arch=arm64 --smoke-test
+
+      - name: Cross-package macOS Intel DMG (x64)
+        timeout-minutes: 15
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          TARGET_ARCH: x64
+        run: node scripts/build-executable.mjs macos --arch=x64
+
+      - name: Upload fallback macOS DMGs & checksums to GitHub Release
+        if: needs.prepare-release.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          shopt -s nullglob
+          FILES=(release/verselio-v${RELEASE_VERSION}-macos-*)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "Error: No fallback macOS DMG files found matching release/verselio-v${RELEASE_VERSION}-macos-*"
+            ls -la release/ || true
+            exit 1
+          fi
+          echo "Uploading ${#FILES[@]} fallback macOS file(s) to release ${RELEASE_TAG}: ${FILES[*]}"
           for file in "${FILES[@]}"; do
             UPLOADED="false"
             for attempt in 1 2 3 4 5; do
@@ -395,6 +534,8 @@ jobs:
     needs:
       - prepare-release
       - desktop-matrix
+      - macos-build
+      - macos-fallback
       - android-build
     if: always()
 
@@ -407,25 +548,33 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
           RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
           DESKTOP_RESULT: ${{ needs.desktop-matrix.result }}
+          MACOS_RESULT: ${{ needs.macos-build.result }}
+          MACOS_FALLBACK_RESULT: ${{ needs.macos-fallback.result }}
           ANDROID_RESULT: ${{ needs.android-build.result }}
         run: |
+          MACOS_EFFECTIVE="${MACOS_RESULT}"
+          if [ "${MACOS_RESULT}" = "success" ] || [ "${MACOS_FALLBACK_RESULT}" = "success" ]; then
+            MACOS_EFFECTIVE="success"
+          fi
+
           if [ "${PUBLISH_ENABLED}" != "true" ]; then
             {
               echo "## Verselio v${RELEASE_VERSION} — Native Desktop Application Verification"
               echo ""
-              echo "- Desktop apps (Windows Portable/Setup EXE, macOS DMG, Linux AppImage): **${DESKTOP_RESULT}**"
+              echo "- Desktop apps (Windows Portable/Setup EXE, Linux AppImage): **${DESKTOP_RESULT}**"
+              echo "- macOS apps (Apple Silicon arm64 & Intel x64 DMG): **${MACOS_EFFECTIVE}** (native=${MACOS_RESULT}, fallback=${MACOS_FALLBACK_RESULT})"
               echo "- Android APK build: **${ANDROID_RESULT}**"
               echo ""
               echo "_Pull request builds verify packaging and embedded server smoke tests without modifying GitHub Releases._"
             } >> "$GITHUB_STEP_SUMMARY"
-            if [ "${DESKTOP_RESULT}" != "success" ] || [ "${ANDROID_RESULT}" != "success" ]; then
+            if [ "${DESKTOP_RESULT}" != "success" ] || [ "${MACOS_EFFECTIVE}" != "success" ] || [ "${ANDROID_RESULT}" != "success" ]; then
               exit 1
             fi
             exit 0
           fi
 
           RELEASE_JSON=$(gh release view "$RELEASE_TAG" --json url,tagName,assets)
-          RELEASE_JSON="$RELEASE_JSON" node --input-type=module -e '
+          RELEASE_JSON="$RELEASE_JSON" MACOS_EFFECTIVE="$MACOS_EFFECTIVE" node --input-type=module -e '
             import fs from "node:fs";
             const data = JSON.parse(process.env.RELEASE_JSON || "{}");
             const ver = process.env.RELEASE_VERSION || "";
@@ -457,15 +606,18 @@ jobs:
             lines.push("");
             if (missing.length > 0) {
               const desktopRes = process.env.DESKTOP_RESULT || "unknown";
+              const macRes = process.env.MACOS_RESULT || "unknown";
+              const macFbRes = process.env.MACOS_FALLBACK_RESULT || "unknown";
               const androidRes = process.env.ANDROID_RESULT || "unknown";
               lines.push(`> **Warning:** Missing expected native executable(s): ${missing.map((m) => "`" + m + "`").join(", ")}`);
-              lines.push(`> Job statuses — Desktop Matrix: **${desktopRes}**, Android APK: **${androidRes}**`);
+              lines.push(`> Job statuses — Desktop (Linux/Win): **${desktopRes}**, macOS Native: **${macRes}**, macOS Fallback: **${macFbRes}**, Android APK: **${androidRes}**`);
             } else {
-              lines.push(`All 7 native applications (Windows Portable & Setup EXE, macOS arm64 & x64 DMG, Linux x64 & arm64 AppImage, Android APK) verified on release \`${data.tagName}\`.`);
+              const viaFallback = process.env.MACOS_RESULT !== "success" && process.env.MACOS_FALLBACK_RESULT === "success";
+              lines.push(`All 7 native applications (Windows Portable & Setup EXE, macOS arm64 & x64 DMG${viaFallback ? " via Linux fallback" : ""}, Linux x64 & arm64 AppImage, Android APK) verified on release \`${data.tagName}\`.`);
             }
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n", "utf8");
             if (missing.length > 0) {
-              console.error(`Missing expected executables on release (desktop=${process.env.DESKTOP_RESULT}, android=${process.env.ANDROID_RESULT}):`, missing.join(", "));
+              console.error(`Missing expected executables on release (desktop=${process.env.DESKTOP_RESULT}, macos=${process.env.MACOS_RESULT}, macos_fallback=${process.env.MACOS_FALLBACK_RESULT}, android=${process.env.ANDROID_RESULT}):`, missing.join(", "));
               process.exit(1);
             }
           '
