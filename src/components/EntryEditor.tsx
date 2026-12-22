@@ -99,8 +99,9 @@ import {
   createDefaultFullscreenMediaConfig,
   normalizeFullscreenMediaConfig,
 } from '../utils/fullscreenMedia';
-import { ThreeJsSceneBlockEditor } from './ThreeJsSceneBlockEditor';
-import { createDefaultThreeJsSceneConfig } from '../utils/threeJsScene';
+import { P5jsBlockEditor } from './P5jsBlockEditor';
+import { createDefaultP5jsBlockConfig } from '../utils/p5jsBlock';
+import { ImageDisplayEffectsPanel } from './ImageDisplayEffectsPanel';
 import { AudioReaderBlockEditor } from './AudioReaderBlockEditor';
 import { createDefaultAudioReaderConfig } from '../utils/audioReader';
 import { MainMenuBlockEditor } from './MainMenuBlockEditor';
@@ -115,7 +116,6 @@ import { buildRevisionBulletSummary } from '../utils/revisionDiff';
 import { ImgAutoParallaxControls, ImgAutoParallaxPreview } from './ImgAutoParallaxPreview';
 import { normalizeImgAutoParallaxConfig } from '../utils/imgAutoParallax';
 import {
-  PIXEL_IMAGE_GRID_PRESETS,
   computePixelImageTiles,
   createDefaultCtaButton,
   createDefaultHrSeparator,
@@ -170,7 +170,6 @@ import {
 } from '../utils/uiArcBlocks';
 import {
   BackgroundBlockEditor,
-  ChromaticImageControls,
   DisintegratingGalleryBlockEditor,
   LampEffectBlockEditor,
   Pin3dBlockEditor,
@@ -284,7 +283,7 @@ const BLOCK_OPTIONS: Array<{
   { type: 'video_stories', label: 'Video Stories (Swipe)', group: 'Media & Embeds' },
   { type: 'carousel_3d', label: '3D Carousel', group: 'Media & Embeds' },
   { type: 'fullscreen_media', label: 'Fullscreen Media Background', group: 'Media & Embeds' },
-  { type: 'threejs_scene', label: 'Three.js 3D Scene', group: 'Media & Embeds' },
+  { type: 'p5js', label: 'p5.js Creative Canvas', group: 'Media & Embeds' },
   { type: 'image_compare', label: 'Image Compare', group: 'Media & Embeds' },
   { type: 'lottie', label: 'Lottie Animation', group: 'Media & Embeds' },
   { type: 'gallery', label: 'Media Gallery', group: 'Media & Embeds' },
@@ -347,7 +346,6 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
     initialEffects?: ImageEffectsConfig;
     onSaveEffects: (fx: ImageEffectsConfig) => void;
   } | null>(null);
-  const [pixelReplaySeed, setPixelReplaySeed] = useState<Record<string, number>>({});
   const [videoDraftByBlock, setVideoDraftByBlock] = useState<
     Record<string, { url: string; posterUrl: string; caption: string }>
   >({});
@@ -639,9 +637,9 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                                               ),
                                                                                             };
                                                                                           })()
-                                                                                        : type === 'threejs_scene'
+                                                                                        : type === 'p5js'
                                                                                           ? {
-                                                                                              threeJsScene: createDefaultThreeJsSceneConfig(),
+                                                                                              p5jsBlock: createDefaultP5jsBlockConfig(),
                                                                                             }
                                                                                           : type === 'audio_reader'
                                                                                             ? (() => {
@@ -1075,7 +1073,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 capitalize truncate">
-                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'video_stories' ? 'Video Stories (Swipe)' : child.type === 'carousel_3d' ? '3D Carousel' : child.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : child.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'threejs_scene' ? 'Three.js 3D Scene' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
+                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'video_stories' ? 'Video Stories (Swipe)' : child.type === 'carousel_3d' ? '3D Carousel' : child.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : child.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'p5js' ? 'p5.js Creative Canvas' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
                 </span>
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
@@ -1218,9 +1216,8 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         const clipPathCss = buildGeometricClipPath(block.data.imageEffects?.geometricMask);
         const hasFx = hasActiveImageEffects(block.data.imageEffects);
         const pixelCfg = normalizePixelImageConfig(block.data.pixelAnimation);
-        const replayTick = pixelReplaySeed[block.id] || 0;
         const previewTiles = pixelCfg.enabled
-          ? computePixelImageTiles(pixelCfg, `${block.id}-${replayTick}`)
+          ? computePixelImageTiles(pixelCfg, block.id)
           : [];
         return (
           <div className="space-y-2.5">
@@ -1317,115 +1314,15 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
               compact
             />
 
-            {/* Optional Pixel Image Display Animation */}
-            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={pixelCfg.enabled}
-                    onChange={(e) =>
-                      patchBlock({
-                        pixelAnimation: normalizePixelImageConfig({
-                          ...pixelCfg,
-                          enabled: e.target.checked,
-                        }),
-                      })
-                    }
-                  />
-                  <span>Pixel Image Display Animation</span>
-                </label>
-                {pixelCfg.enabled && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPixelReplaySeed((prev) => ({
-                        ...prev,
-                        [block.id]: (prev[block.id] || 0) + 1,
-                      }))
-                    }
-                    className="px-2 py-1 rounded text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
-                  >
-                    Replay Reveal
-                  </button>
-                )}
-              </div>
-              {pixelCfg.enabled && (
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center text-xs">
-                  <select
-                    value={pixelCfg.gridPreset}
-                    onChange={(e) =>
-                      patchBlock({
-                        pixelAnimation: normalizePixelImageConfig({
-                          ...pixelCfg,
-                          gridPreset: e.target.value as typeof pixelCfg.gridPreset,
-                        }),
-                      })
-                    }
-                    className="px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    {Object.entries(PIXEL_IMAGE_GRID_PRESETS).map(([k, meta]) => (
-                      <option key={k} value={k}>
-                        {meta.label}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={pixelCfg.grayscaleAnimation}
-                      onChange={(e) =>
-                        patchBlock({
-                          pixelAnimation: normalizePixelImageConfig({
-                            ...pixelCfg,
-                            grayscaleAnimation: e.target.checked,
-                          }),
-                        })
-                      }
-                    />
-                    Grayscale → Color
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                    <span className="text-[11px] whitespace-nowrap">Delay {pixelCfg.maxDelayMs}ms</span>
-                    <input
-                      type="range"
-                      min={300}
-                      max={1800}
-                      step={100}
-                      value={pixelCfg.maxDelayMs}
-                      onChange={(e) =>
-                        patchBlock({
-                          pixelAnimation: normalizePixelImageConfig({
-                            ...pixelCfg,
-                            maxDelayMs: Number(e.target.value),
-                          }),
-                        })
-                      }
-                      className="w-full"
-                    />
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={pixelCfg.triggerOnScroll}
-                      onChange={(e) =>
-                        patchBlock({
-                          pixelAnimation: normalizePixelImageConfig({
-                            ...pixelCfg,
-                            triggerOnScroll: e.target.checked,
-                          }),
-                        })
-                      }
-                    />
-                    Reveal on scroll
-                  </label>
-                </div>
-              )}
-            </div>
-
-            <ChromaticImageControls
-              value={block.data.chromaticEffect}
-              onChange={(chromaticEffect) => patchBlock({ chromaticEffect })}
+            {/* Grouped Display Effects: VFX-JS (20 Effects with Visual Thumbnails), Pixel Reveal, Chromatic RGB */}
+            <ImageDisplayEffectsPanel
+              imageUrl={block.data.url}
+              pixelAnimation={block.data.pixelAnimation}
+              chromaticEffect={block.data.chromaticEffect}
+              vfxEffect={block.data.vfxEffect}
+              onChangePixel={(pixelAnimation) => patchBlock({ pixelAnimation })}
+              onChangeChromatic={(chromaticEffect) => patchBlock({ chromaticEffect })}
+              onChangeVfx={(vfxEffect) => patchBlock({ vfxEffect })}
             />
 
             {block.data.url && (() => {
@@ -1467,7 +1364,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                     </div>
                   ) : pixelCfg.enabled ? (
                     <div
-                      key={`${block.id}-${replayTick}-${pixelCfg.gridPreset}`}
+                      key={`${block.id}-${pixelCfg.gridPreset}`}
                       className="relative w-full h-40 overflow-hidden rounded"
                       style={{
                         clipPath: clipPathCss === 'none' ? undefined : clipPathCss,
@@ -2313,12 +2210,20 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
           />
         );
       }
+      case 'p5js':
+        return (
+          <P5jsBlockEditor
+            value={block.data.p5jsBlock}
+            siteSettings={state.siteSettings}
+            onChange={(p5jsBlock) => patchBlock({ p5jsBlock })}
+          />
+        );
       case 'threejs_scene':
         return (
-          <ThreeJsSceneBlockEditor
-            value={block.data.threeJsScene}
-            onChange={(threeJsScene) => patchBlock({ threeJsScene })}
-          />
+          <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
+            Legacy 3D Scene block has been retired. You can remove this block or replace it with a{' '}
+            <strong>p5.js Creative Canvas</strong> block.
+          </div>
         );
       case 'audio_reader':
         return (
@@ -2333,6 +2238,10 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
           <MainMenuBlockEditor
             value={block.data.mainMenu}
             menus={state.menus}
+            pages={state.pages}
+            posts={state.posts}
+            categories={state.categories}
+            siteSettings={state.siteSettings}
             onChange={(mainMenu) => patchBlock({ mainMenu })}
           />
         );
@@ -2702,7 +2611,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           {idx + 1}
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 capitalize truncate">
-                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'video_stories' ? 'Video Stories (Swipe)' : block.type === 'carousel_3d' ? '3D Carousel' : block.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : block.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'threejs_scene' ? 'Three.js 3D Scene' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
+                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'video_stories' ? 'Video Stories (Swipe)' : block.type === 'carousel_3d' ? '3D Carousel' : block.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : block.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'p5js' ? 'p5.js Creative Canvas' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">

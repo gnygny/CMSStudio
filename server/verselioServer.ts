@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
@@ -360,6 +361,25 @@ export async function startVerselioServer(
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(JSON.stringify(SAMPLE_LOTTIE_ORBIT_JSON));
+  });
+
+  // Self-hosted p5.js library for live sandbox previews in EntryEditor (zero external CDN)
+  app.get('/vendor/p5.min.js', (_req, res) => {
+    let p5SrcPath = path.resolve(process.cwd(), 'node_modules', 'p5', 'lib', 'p5.min.js');
+    try {
+      const localReq = createRequire(import.meta.url);
+      const resolved = localReq.resolve('p5/lib/p5.min.js');
+      if (resolved) p5SrcPath = resolved;
+    } catch {
+      // Fallback to cwd node_modules/p5/lib/p5.min.js
+    }
+    if (!fs.existsSync(p5SrcPath)) {
+      res.status(404).type('text/plain').send('p5.min.js not found');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(p5SrcPath);
   });
 
   app.get('/api/media/file/:filename', (req, res) => {
@@ -2092,8 +2112,13 @@ export async function startVerselioServer(
         mediaImportJobs.updateJob(job.jobId, {
           status: 'saving',
           percent: 96,
-          stage: 'Saving converted asset to encrypted vault…',
+          stage:
+            converted.fallbackReason === 'ffmpeg-not-installed'
+              ? 'FFmpeg not installed — saving original file to vault…'
+              : 'Saving converted asset to encrypted vault…',
           outputFilename: converted.outputFilename,
+          targetFormat: converted.targetFormat,
+          fallbackReason: converted.fallbackReason,
           convertedBytes: converted.convertedBytes,
         });
 
@@ -2105,6 +2130,10 @@ export async function startVerselioServer(
           detectedKind = 'image';
         } else if (converted.targetFormat === 'avif') {
           detectedKind = 'animated';
+        } else if (/\.(mp4|webm|mov|m4v|ogv|mkv|avi)$/.test(lowerOut) || converted.mimeType.startsWith('video/')) {
+          detectedKind = 'video';
+        } else if (/\.(jpe?g|png|webp)$/.test(lowerOut)) {
+          detectedKind = 'image';
         } else if (lowerOut.endsWith('.lottie')) {
           detectedKind = 'lottie';
         } else if (lowerOut.endsWith('.json')) {
@@ -2126,9 +2155,11 @@ export async function startVerselioServer(
             ? ['webp']
             : converted.targetFormat === 'avif'
               ? ['avif', 'video', 'animated']
-              : detectedKind === 'lottie'
-                ? ['lottie']
-                : [];
+              : detectedKind === 'video'
+                ? ['video']
+                : detectedKind === 'lottie'
+                  ? ['lottie']
+                  : [];
         const mergedTags = Array.from(new Set([...baseTags, ...formatTags]));
 
         const cleanTitle =
@@ -2155,7 +2186,7 @@ export async function startVerselioServer(
             category ||
               (detectedKind === 'lottie'
                 ? 'Animations'
-                : converted.targetFormat === 'avif'
+                : converted.targetFormat === 'avif' || detectedKind === 'video'
                   ? 'Videos'
                   : 'Uploads')
           ),
@@ -2184,8 +2215,12 @@ export async function startVerselioServer(
               ? 'Converted to WebP & saved'
               : converted.targetFormat === 'avif'
                 ? 'Converted to AVIF & saved'
-                : 'Saved to Media Library',
+                : converted.fallbackReason === 'ffmpeg-not-installed'
+                  ? 'Imported in original format (FFmpeg not installed)'
+                  : 'Saved to Media Library',
           outputFilename: converted.outputFilename,
+          targetFormat: converted.targetFormat,
+          fallbackReason: converted.fallbackReason,
           convertedBytes: converted.convertedBytes,
           item,
           state: nextState,
@@ -2674,10 +2709,14 @@ export async function startVerselioServer(
         previewFeatures.hasAudioReader &&
         (!fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'audio-readers.js')) ||
           !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'wavesurfer.esm.js')));
+      const p5Missing =
+        previewFeatures.hasP5js &&
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'p5.min.js'));
       const needsBuild =
         vaultChangedSinceBuild ||
         threeMissing ||
         audioReaderMissing ||
+        p5Missing ||
         !fs.existsSync(stylePath) ||
         !fs.existsSync(indexPath) ||
         !fs.existsSync(fxPath) ||

@@ -74,6 +74,8 @@ export interface ExportFeatureManifest {
   hasVideoStories: boolean;
   hasCarousel3d: boolean;
   hasKineticText: boolean;
+  hasP5js: boolean;
+  hasVfxImageEffects: boolean;
   modules: ExportModuleReport[];
   includedModulesCount: number;
   strippedModulesCount: number;
@@ -90,6 +92,7 @@ function collectBlocksRecursive(
     packeryMasonry: boolean;
     pixelImage: boolean;
     chromaticImage: boolean;
+    vfxImage: boolean;
     ctaRipple: boolean;
     imgAutoParallax: boolean;
     fullWidthMedia: boolean;
@@ -150,6 +153,9 @@ function collectBlocksRecursive(
     if (b.type === 'image' && b.data?.chromaticEffect?.enabled) {
       flags.chromaticImage = true;
     }
+    if (b.type === 'image' && b.data?.vfxEffect?.enabled) {
+      flags.vfxImage = true;
+    }
     if (b.type === 'image' && b.data?.autoParallax?.enabled) {
       flags.imgAutoParallax = true;
     }
@@ -194,6 +200,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     packeryMasonry: false,
     pixelImage: false,
     chromaticImage: false,
+    vfxImage: false,
     ctaRipple: false,
     imgAutoParallax: false,
     fullWidthMedia: false,
@@ -285,6 +292,8 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const hasVideoStories = blockSet.has('video_stories');
   const hasCarousel3d = blockSet.has('carousel_3d');
   const hasKineticText = blockSet.has('kinetic_text');
+  const hasP5js = blockSet.has('p5js');
+  const hasVfxImageEffects = flags.vfxImage;
 
   const modules: ExportModuleReport[] = [
     {
@@ -793,6 +802,28 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedCssBytes: 2150,
       estimatedJsBytes: 6850,
     },
+    {
+      id: 'mod-p5js',
+      label: 'p5.js Creative Coding Sandbox (Self-Hosted)',
+      kind: 'block',
+      included: hasP5js,
+      reason: hasP5js
+        ? 'Used in published content (bundles self-hosted p5.min.js + sketch files)'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 1120,
+      estimatedJsBytes: 1450,
+    },
+    {
+      id: 'mod-vfx-image',
+      label: 'VFX-JS Image Display Effects (20 Shaders)',
+      kind: 'feature',
+      included: hasVfxImageEffects,
+      reason: hasVfxImageEffects
+        ? 'Enabled on published Image block'
+        : 'No published image uses VFX-JS effects — omitted',
+      estimatedCssBytes: 420,
+      estimatedJsBytes: 6400,
+    },
   ];
 
   let estimatedSavedBytes = 0;
@@ -879,6 +910,8 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasVideoStories,
     hasCarousel3d,
     hasKineticText,
+    hasP5js,
+    hasVfxImageEffects,
     modules,
     includedModulesCount,
     strippedModulesCount,

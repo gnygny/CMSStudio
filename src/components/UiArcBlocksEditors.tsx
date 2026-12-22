@@ -1542,14 +1542,62 @@ export const LottieBlockEditor: React.FC<{
         <label className="inline-flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
-            checked={cfg.showControls}
-            onChange={(e) => patch({ showControls: e.target.checked })}
+            data-testid="lottie-show-play-btn"
+            checked={Boolean(cfg.showPlayButton)}
+            onChange={(e) => {
+              const showPlayButton = e.target.checked;
+              patch({
+                showPlayButton,
+                showControls: showPlayButton || Boolean(cfg.showProgressBar),
+              });
+            }}
           />
-          Show Playback Controls
+          Show Play Button
+        </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="lottie-show-progress-bar"
+            checked={Boolean(cfg.showProgressBar)}
+            onChange={(e) => {
+              const showProgressBar = e.target.checked;
+              patch({
+                showProgressBar,
+                showControls: Boolean(cfg.showPlayButton) || showProgressBar,
+              });
+            }}
+          />
+          Show Progress Bar
         </label>
       </div>
 
       <LottieLiveCanvasPreview cfg={cfg} />
+      {(cfg.showPlayButton || cfg.showProgressBar) && (
+        <div
+          data-testid="lottie-preview-controls"
+          className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-[11px]"
+        >
+          {cfg.showPlayButton && (
+            <span
+              className="px-2.5 py-0.5 rounded font-semibold text-white shrink-0"
+              style={{ backgroundColor: cfg.accentColor }}
+            >
+              {cfg.autoplay ? 'Pause' : 'Play'}
+            </span>
+          )}
+          {cfg.showProgressBar && (
+            <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full w-2/5 rounded-full"
+                style={{ backgroundColor: cfg.accentColor }}
+              />
+            </div>
+          )}
+          <span className="font-mono text-[10px] text-slate-500 shrink-0">
+            {cfg.speed.toFixed(1)}x
+          </span>
+        </div>
+      )}
 
       <MediaLibraryPickerModal
         open={pickerOpen}

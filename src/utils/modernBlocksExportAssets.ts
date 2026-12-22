@@ -375,6 +375,9 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
   if (manifest.hasFlickitySlider) {
     parts.push(`
 .vsl-flickity{margin:28px 0;position:relative;outline:none}
+.vsl-flickity.is-full-width{width:100vw;max-width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}
+.vsl-flickity.is-full-width .vsl-flk-header{max-width:1200px;margin-left:auto;margin-right:auto;padding:0 20px}
+.vsl-flickity.is-full-width .vsl-flk-stage,.vsl-flickity.is-full-width .vsl-flk-cell{border-radius:0}
 .vsl-flk-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
 .vsl-flk-header h3{margin:0;font-size:1.05rem;font-weight:700}
 .vsl-flk-counter{font-family:var(--font-mono,monospace);font-size:.78rem;font-variant-numeric:tabular-nums;opacity:.72}

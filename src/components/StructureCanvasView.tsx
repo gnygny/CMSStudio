@@ -39,6 +39,7 @@ import {
   linkPageToMenuBranch,
   moveBlocksBetweenPages,
   moveMenuBranchNode,
+  orderDestinationPagesForOrigin,
   removeMenuBranchNode,
   reparentPageNode,
   resolveLinkedPageForMenuItem,
@@ -94,6 +95,7 @@ interface AddMenuModalState {
   label: string;
   linkType: MenuItemNode['linkType'];
   target: string;
+  defaultPageSlug?: string;
 }
 
 const ROOT_SIZE = { width: 264, height: 96 };
@@ -619,14 +621,20 @@ export const StructureCanvasView: React.FC<StructureCanvasViewProps> = ({
   }, [primaryHeaderMenu.items, non404Pages]);
 
   // Actions: Add menu / sub-menu via little `+` circle
-  const openAddMenuModal = (parentMenuItemId: string | null, parentTitle: string) => {
-    const firstPageSlug = non404Pages[0]?.slug || 'home';
+  const openAddMenuModal = (
+    parentMenuItemId: string | null,
+    parentTitle: string,
+    defaultPageSlug?: string
+  ) => {
+    const ordered = orderDestinationPagesForOrigin(non404Pages, defaultPageSlug);
+    const resolvedDefault = ordered[0]?.slug || defaultPageSlug || 'home';
     setAddMenuModal({
       parentMenuItemId,
       parentTitle,
       label: '',
       linkType: 'page',
-      target: firstPageSlug,
+      target: resolvedDefault,
+      defaultPageSlug: resolvedDefault,
     });
   };
 
@@ -1498,7 +1506,8 @@ export const StructureCanvasView: React.FC<StructureCanvasViewProps> = ({
                             aria-label={`Add sub-menu under ${item.label}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              openAddMenuModal(item.id, item.label);
+                              const linked = resolveLinkedPageForMenuItem(item, non404Pages);
+                              openAddMenuModal(item.id, item.label, linked?.slug);
                             }}
                             className="absolute -bottom-3 right-5 w-6 h-6 rounded-full bg-sky-600 hover:bg-sky-700 text-white border-2 border-white dark:border-slate-900 shadow-sm inline-flex items-center justify-center cursor-pointer transition-transform hover:scale-110 z-10"
                           >
@@ -1589,7 +1598,7 @@ export const StructureCanvasView: React.FC<StructureCanvasViewProps> = ({
                             aria-label={`Add sub-menu under ${page.title}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              openAddMenuModal(node.linkedMenuId || null, page.title);
+                              openAddMenuModal(node.linkedMenuId || null, page.title, page.slug);
                             }}
                             className="absolute -bottom-3 right-5 w-6 h-6 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-white dark:border-slate-900 shadow-sm inline-flex items-center justify-center cursor-pointer transition-transform hover:scale-110 z-10"
                           >
@@ -1748,7 +1757,7 @@ export const StructureCanvasView: React.FC<StructureCanvasViewProps> = ({
                               linkType: nextType,
                               target:
                                 nextType === 'page'
-                                  ? non404Pages[0]?.slug || 'home'
+                                  ? prev.defaultPageSlug || non404Pages[0]?.slug || 'home'
                                   : nextType === 'blog'
                                     ? '/index.html'
                                     : nextType === 'store'
@@ -1782,11 +1791,13 @@ export const StructureCanvasView: React.FC<StructureCanvasViewProps> = ({
                       }
                       className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                     >
-                      {non404Pages.map((p) => (
-                        <option key={p.id} value={p.slug}>
-                          {p.title} (/{p.slug})
-                        </option>
-                      ))}
+                      {orderDestinationPagesForOrigin(non404Pages, addMenuModal.defaultPageSlug).map(
+                        (p) => (
+                          <option key={p.id} value={p.slug}>
+                            {p.title} (/{p.slug})
+                          </option>
+                        )
+                      )}
                     </select>
                   ) : (
                     <input

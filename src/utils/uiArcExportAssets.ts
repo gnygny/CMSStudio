@@ -15,6 +15,8 @@ import { buildAnimatedGradientStaticCss } from './animatedGradients';
 import { buildVideoStoriesStaticCss, buildVideoStoriesStaticJs } from './videoStories';
 import { buildCarousel3dStaticCss, buildCarousel3dStaticJs } from './carousel3d';
 import { buildKineticTextStaticCss, buildKineticTextStaticJs } from './kineticTextAnimation';
+import { buildP5jsStaticCss, buildP5jsStaticJs } from './p5jsBlock';
+import { buildVfxImageStaticCss, buildVfxImageStaticJs } from './vfxImageEffects';
 
 export interface UiArcExportFeatureFlags {
   splitButton: boolean;
@@ -40,6 +42,8 @@ export interface UiArcExportFeatureFlags {
   videoStories?: boolean;
   carousel3d?: boolean;
   kineticText?: boolean;
+  p5js?: boolean;
+  vfxImage?: boolean;
   themeSwitchAnimation: ThemeSwitchAnimation;
   themeSwitchDurationMs: number;
 }
@@ -515,6 +519,14 @@ figure.vsl-full-width-media figcaption { max-width: var(--max-w, 1120px); margin
 
   if (flags.kineticText) {
     parts.push(buildKineticTextStaticCss());
+  }
+
+  if (flags.p5js) {
+    parts.push(buildP5jsStaticCss());
+  }
+
+  if (flags.vfxImage) {
+    parts.push(buildVfxImageStaticCss());
   }
 
   return parts.join('\n');
@@ -1371,6 +1383,14 @@ export function buildUiArcStaticJs(flags: UiArcExportFeatureFlags): string {
 
   if (flags.kineticText) {
     chunks.push(buildKineticTextStaticJs());
+  }
+
+  if (flags.p5js) {
+    chunks.push(buildP5jsStaticJs());
+  }
+
+  if (flags.vfxImage) {
+    chunks.push(buildVfxImageStaticJs());
   }
 
   return chunks.join('\n');

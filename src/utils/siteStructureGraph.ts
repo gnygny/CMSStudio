@@ -482,3 +482,19 @@ export function buildSmoothBranchCurve(
   const dy = Math.max(28, Math.abs(y2 - y1) * 0.52);
   return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
 }
+
+/**
+ * Places the page matching originSlug (or id) first in the Destination list when adding a branch via `+`.
+ */
+export function orderDestinationPagesForOrigin(
+  pages: PageEntry[],
+  originSlug?: string | null
+): PageEntry[] {
+  if (!originSlug || pages.length <= 1) return pages;
+  const clean = String(originSlug).trim().replace(/^\/+|\/+$/g, '').replace(/\.html$/i, '');
+  if (!clean) return pages;
+  const idx = pages.findIndex((p) => p.slug === clean || p.id === clean);
+  if (idx <= 0) return pages;
+  return [pages[idx], ...pages.slice(0, idx), ...pages.slice(idx + 1)];
+}
+

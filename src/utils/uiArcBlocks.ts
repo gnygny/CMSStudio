@@ -495,6 +495,8 @@ export function createDefaultLottieBlockConfig(): LottieBlockConfig {
     speed: 1,
     trigger: 'always',
     showControls: true,
+    showPlayButton: true,
+    showProgressBar: true,
     widthPx: 320,
     heightPx: 240,
     bgColor: '#0f172a',
@@ -509,12 +511,20 @@ export function normalizeLottieBlockConfig(raw?: Partial<LottieBlockConfig>): Lo
   const sourceMode = validModes.has(String(raw?.sourceMode))
     ? (raw!.sourceMode as LottieBlockConfig['sourceMode'])
     : def.sourceMode;
+  const legacyControls = raw?.showControls !== false;
+  const showPlayButton =
+    typeof raw?.showPlayButton === 'boolean' ? raw.showPlayButton : legacyControls;
+  const showProgressBar =
+    typeof raw?.showProgressBar === 'boolean' ? raw.showProgressBar : legacyControls;
   return {
     ...def,
     ...raw,
     sourceMode,
     mediaId: raw?.mediaId ? String(raw.mediaId) : '',
     mediaTitle: raw?.mediaTitle ? String(raw.mediaTitle) : '',
+    showPlayButton,
+    showProgressBar,
+    showControls: showPlayButton || showProgressBar,
     speed: clamp(Number(raw?.speed ?? def.speed), 0.25, 3),
     widthPx: clamp(Math.round(Number(raw?.widthPx ?? def.widthPx)), 140, 880),
     heightPx: clamp(Math.round(Number(raw?.heightPx ?? def.heightPx)), 120, 640),
@@ -547,6 +557,8 @@ export function renderLottieBlockStaticHtml(raw?: Partial<LottieBlockConfig>): s
     .filter(Boolean)
     .join(' ');
 
+  const showAnyControl = Boolean(cfg.showPlayButton || cfg.showProgressBar);
+
   return `<figure class="vsl-lottie-wrap vsl-lottie-align-${esc(cfg.align)}" ${dataAttrs} style="--vsl-lt-bg:${esc(cfg.bgColor)};--vsl-lt-accent:${esc(cfg.accentColor)};--vsl-lt-w:${cfg.widthPx}px;--vsl-lt-h:${cfg.heightPx}px;">
     ${cfg.title ? `<div class="vsl-lottie-title">${esc(cfg.title)}</div>` : ''}
     <div class="vsl-lottie-stage">
@@ -554,10 +566,10 @@ export function renderLottieBlockStaticHtml(raw?: Partial<LottieBlockConfig>): s
       ${safeJsonPayload ? `<script type="application/json" class="vsl-lottie-json">${safeJsonPayload}</script>` : ''}
     </div>
     ${
-      cfg.showControls
+      showAnyControl
         ? `<div class="vsl-lottie-ctrl">
-            <button type="button" class="vsl-lt-play" aria-label="Play or pause animation">${cfg.autoplay ? 'Pause' : 'Play'}</button>
-            <input type="range" class="vsl-lt-scrub" min="0" max="100" value="0" aria-label="Animation progress" />
+            ${cfg.showPlayButton ? `<button type="button" class="vsl-lt-play" aria-label="Play or pause animation">${cfg.autoplay ? 'Pause' : 'Play'}</button>` : ''}
+            ${cfg.showProgressBar ? `<input type="range" class="vsl-lt-scrub" min="0" max="100" value="0" aria-label="Animation progress" />` : ''}
             <span class="vsl-lt-speed">${cfg.speed.toFixed(1)}x</span>
           </div>`
         : ''

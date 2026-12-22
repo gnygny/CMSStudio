@@ -2663,7 +2663,7 @@ export class FlatFileCmsStore {
     const ext = path.extname(cleanBase).toLowerCase();
     const allowedExtensions = new Set([
       '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg',
-      '.mp4', '.webm', '.ogg', '.ogv', '.mov', '.m4v', '.mp3', '.wav', '.m4a', '.flac',
+      '.mp4', '.webm', '.ogg', '.ogv', '.mov', '.m4v', '.mkv', '.avi', '.mp3', '.wav', '.m4a', '.flac',
       '.pdf', '.txt', '.csv', '.json', '.lottie', '.epub', '.zip',
     ]);
     if (!ext || !allowedExtensions.has(ext)) {

@@ -119,6 +119,7 @@ export function createDefaultFlickitySlider(media: MediaItem[] = []): FlickitySl
     gapPx: 14,
     accentColor: '#2563eb',
     showCaptionOverlay: true,
+    fullWidth: false,
   };
 }
 
@@ -169,6 +170,7 @@ export function normalizeFlickitySlider(
     gapPx: Math.round(clamp(r.gapPx, 0, 40, base.gapPx)),
     accentColor: sanitizeCssColor(r.accentColor || base.accentColor, base.accentColor),
     showCaptionOverlay: r.showCaptionOverlay !== false,
+    fullWidth: Boolean(r.fullWidth),
   };
 }
 

@@ -376,6 +376,13 @@ export const BulkMediaImporterModal: React.FC<BulkMediaImporterModalProps> = ({
             percent: 100,
             stage: result.job.stage,
             outputFilename: item.filename,
+            targetFormat: result.job.targetFormat || (item.convertedTo ?? 'original'),
+            badgeLabel:
+              item.convertedTo === 'webp'
+                ? 'WebP'
+                : item.convertedTo === 'avif'
+                  ? 'AVIF'
+                  : 'Original',
             convertedBytes: item.compressedBytes,
             mediaId: item.id,
           });

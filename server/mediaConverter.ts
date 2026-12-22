@@ -20,6 +20,7 @@ export interface MediaConversionResult {
   originalBytes: number;
   convertedBytes: number;
   convertedFrom?: string;
+  fallbackReason?: 'ffmpeg-not-installed';
 }
 
 export type ImportJobStatus = 'queued' | 'converting' | 'saving' | 'done' | 'error';
@@ -34,6 +35,7 @@ export interface MediaImportJobSnapshot {
   targetFormat: MediaConversionTarget;
   originalBytes: number;
   convertedBytes?: number;
+  fallbackReason?: 'ffmpeg-not-installed';
   error?: string;
   item?: MediaItem;
   state?: CmsStateBundle;
@@ -48,6 +50,41 @@ const IMAGE_CONVERT_TIMEOUT_MS = 25_000;
 const VIDEO_CONVERT_TIMEOUT_MS = 120_000;
 const MAX_VIDEO_INPUT_BYTES = 24 * 1024 * 1024;
 const MAX_IMAGE_INPUT_BYTES = 14 * 1024 * 1024;
+
+interface EncoderError extends Error {
+  code?: string;
+  isEncoderMissing?: boolean;
+}
+
+function isEncoderMissingError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as EncoderError;
+  return Boolean(e.isEncoderMissing || e.code === 'ENOENT');
+}
+
+function inferOriginalMime(filename: string, providedMime: string): string {
+  const clean = String(providedMime || '').trim().toLowerCase();
+  if (clean && clean !== 'application/octet-stream') return clean;
+  const ext = path.extname(filename).toLowerCase();
+  const map: Record<string, string> = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.svg': 'image/svg+xml',
+    '.avif': 'image/avif',
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+    '.ogv': 'video/ogg',
+    '.ogg': 'video/ogg',
+    '.mkv': 'video/x-matroska',
+    '.avi': 'video/x-msvideo',
+  };
+  return map[ext] || 'application/octet-stream';
+}
 
 function runProcess(
   command: string,
@@ -106,7 +143,12 @@ function runProcess(
       settled = true;
       clearTimeout(timer);
       if (err?.code === 'ENOENT') {
-        reject(new Error(`Required media encoder "${command}" is not installed on this system.`));
+        const missingErr = new Error(
+          `Required media encoder "${command}" is not installed on this system.`
+        ) as EncoderError;
+        missingErr.code = 'ENOENT';
+        missingErr.isEncoderMissing = true;
+        reject(missingErr);
       } else {
         reject(err);
       }
@@ -126,6 +168,16 @@ function runProcess(
       }
     });
   });
+}
+
+export async function isFfmpegInstalled(command = 'ffmpeg'): Promise<boolean> {
+  try {
+    await runProcess(command, ['-version'], { timeoutMs: 5_000 });
+    return true;
+  } catch (err) {
+    if (isEncoderMissingError(err)) return false;
+    return false;
+  }
 }
 
 async function probeMediaDurationSec(inputPath: string): Promise<number> {
@@ -169,25 +221,42 @@ function makeIsolatedTempPaths(inputExt: string, outputExt: string): {
 /**
  * Converts JPG/PNG buffers to WebP (`image/webp`) and Video buffers to animated AVIF
  * (`image/avif` AV1 Image Sequence), streaming live 0..100 conversion progress.
+ * If FFmpeg is not installed on the system, gracefully imports images and videos as-is
+ * in their original format.
  */
 export async function convertUploadedMediaBuffer(params: {
   filename: string;
   mimeType: string;
   buffer: Buffer;
   options?: Partial<MediaConversionOptions>;
+  ffmpegCommand?: string;
   onProgress?: (percent: number, stage: string) => void;
 }): Promise<MediaConversionResult> {
   const { filename, mimeType, buffer, onProgress } = params;
+  const ffmpegCmd = params.ffmpegCommand || 'ffmpeg';
   const opts = normalizeConversionOptions(params.options);
   const plan = predictMediaConversion(filename, mimeType, opts);
   const originalBytes = buffer.length;
+
+  const makeOriginalFallback = (): MediaConversionResult => {
+    onProgress?.(100, 'Imported in original format (FFmpeg not installed)');
+    return {
+      buffer,
+      outputFilename: path.basename(filename),
+      mimeType: inferOriginalMime(filename, mimeType),
+      targetFormat: 'original',
+      originalBytes,
+      convertedBytes: originalBytes,
+      fallbackReason: 'ffmpeg-not-installed',
+    };
+  };
 
   if (plan.targetFormat === 'original') {
     onProgress?.(100, 'Ready to save');
     return {
       buffer,
       outputFilename: plan.outputFilename,
-      mimeType: plan.targetMime,
+      mimeType: inferOriginalMime(filename, plan.targetMime),
       targetFormat: 'original',
       originalBytes,
       convertedBytes: originalBytes,
@@ -205,7 +274,7 @@ export async function convertUploadedMediaBuffer(params: {
       fs.writeFileSync(tmp.inputPath, buffer);
       onProgress?.(45, `Encoding WebP (quality ${opts.webpQuality})…`);
       await runProcess(
-        'ffmpeg',
+        ffmpegCmd,
         [
           '-y',
           '-hide_banner',
@@ -238,6 +307,11 @@ export async function convertUploadedMediaBuffer(params: {
         convertedBytes: outBuf.length,
         convertedFrom: mimeType || `image/${safeExt.slice(1)}`,
       };
+    } catch (err) {
+      if (isEncoderMissingError(err)) {
+        return makeOriginalFallback();
+      }
+      throw err;
     } finally {
       fs.rmSync(tmp.dir, { recursive: true, force: true });
     }
@@ -258,7 +332,7 @@ export async function convertUploadedMediaBuffer(params: {
     let lastPct = 18;
     const vfFilter = `fps=${opts.avifFps},scale='min(${opts.avifMaxWidth},iw)':-2:flags=lanczos`;
     await runProcess(
-      'ffmpeg',
+      ffmpegCmd,
       [
         '-y',
         '-hide_banner',
@@ -323,6 +397,11 @@ export async function convertUploadedMediaBuffer(params: {
       convertedBytes: outBuf.length,
       convertedFrom: mimeType || `video/${safeExt.slice(1)}`,
     };
+  } catch (err) {
+    if (isEncoderMissingError(err)) {
+      return makeOriginalFallback();
+    }
+    throw err;
   } finally {
     fs.rmSync(tmp.dir, { recursive: true, force: true });
   }

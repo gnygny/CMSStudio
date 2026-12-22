@@ -87,6 +87,7 @@ import {
   buildCustomPointerStaticJs,
 } from '../src/utils/customPointer';
 import { renderMainMenuStaticHtml } from '../src/utils/mainMenuBlock';
+import { collectP5jsExportFiles } from '../src/utils/p5jsBlock';
 
 function resolveUiArcExportFlags(
   state: CmsStateBundle,
@@ -118,6 +119,8 @@ function resolveUiArcExportFlags(
     videoStories: manifest.hasVideoStories,
     carousel3d: manifest.hasCarousel3d,
     kineticText: manifest.hasKineticText,
+    p5js: manifest.hasP5js,
+    vfxImage: manifest.hasVfxImageEffects,
     themeSwitchAnimation: theme?.themeSwitchAnimation || 'circle-reveal',
     themeSwitchDurationMs: theme?.themeSwitchDurationMs || 520,
   };
@@ -3867,6 +3870,10 @@ function buildHtmlDocument(
         {
           blockId: 'cms-top-menu',
           menus: state.menus,
+          pages: state.pages,
+          posts: state.posts,
+          categories: state.categories,
+          siteSettings: state.siteSettings,
           relativePrefix: depthPrefix,
           isSiteHeader: true,
           extraActionsHtml: `<div class="site-actions">${siteActionsInnerHtml}</div>`,
@@ -4096,6 +4103,41 @@ export async function buildStaticSiteZip(
       }
     }
     addText('assets/audio-readers.js', buildAudioReaderStaticModuleJs());
+  }
+
+  // Bundle self-hosted p5.js library & strict-CSP external sketch files ONLY when published content uses p5js
+  if (deepAudit.manifest.hasP5js) {
+    let p5SrcPath = path.resolve(process.cwd(), 'node_modules', 'p5', 'lib', 'p5.min.js');
+    try {
+      const localReq = createRequire(import.meta.url);
+      const resolvedP5 = localReq.resolve('p5/lib/p5.min.js');
+      if (resolvedP5) {
+        p5SrcPath = resolvedP5;
+      }
+    } catch {
+      // Fallback to cwd node_modules/p5/lib/p5.min.js
+    }
+    if (fs.existsSync(p5SrcPath)) {
+      const bin = fs.readFileSync(p5SrcPath);
+      zip.file('assets/p5.min.js', bin);
+      files['assets/p5.min.js'] = '[p5-library-min]';
+      if (publicBuildDir) {
+        const outPath = path.resolve(publicBuildDir, 'assets', 'p5.min.js');
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, bin);
+      }
+    }
+    const publishedEntries = [...state.posts, ...state.pages].filter(
+      (e) => e.status === 'published' && !e.hidden && e.editorMode === 'blocks'
+    );
+    const p5Files = collectP5jsExportFiles(
+      publishedEntries.map(
+        (e) => (e.blocks || []) as Array<{ type: string; data?: Record<string, unknown> }>
+      )
+    );
+    for (const [relPath, fileContent] of Object.entries(p5Files)) {
+      addText(relPath, fileContent);
+    }
   }
 
   // Webserver compatibility configs (Apache, Nginx, Caddy, IIS, Netlify/Cloudflare)

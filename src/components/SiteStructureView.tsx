@@ -597,6 +597,10 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
               <MainMenuBlockEditor
                 value={topMenuConfigDraft}
                 menus={state.menus}
+                pages={state.pages}
+                posts={state.posts}
+                categories={state.categories}
+                siteSettings={state.siteSettings}
                 titleLabel="Global CMS Top Menu (Pages & Posts)"
                 onChange={(nextCfg) => setTopMenuConfigDraft(nextCfg)}
               />

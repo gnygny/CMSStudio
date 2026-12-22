@@ -31,6 +31,8 @@ import { renderMainMenuStaticHtml } from './mainMenuBlock';
 import { renderVideoStoriesStaticHtml } from './videoStories';
 import { renderCarousel3dStaticHtml } from './carousel3d';
 import { renderKineticTextStaticHtml } from './kineticTextAnimation';
+import { renderP5jsBlockStaticHtml } from './p5jsBlock';
+import { normalizeVfxImageEffect, renderVfxImageStaticHtml } from './vfxImageEffects';
 import {
   normalizeImgAutoParallaxConfig,
   wrapImgWithAutoParallax,
@@ -785,6 +787,21 @@ export function renderBlocksToStaticHtml(
           const autoParallaxCfg = d.autoParallax?.enabled
             ? normalizeImgAutoParallaxConfig(d.autoParallax)
             : null;
+          const vfxCfg = d.vfxEffect?.enabled
+            ? normalizeVfxImageEffect(d.vfxEffect)
+            : null;
+          if (vfxCfg && imgSrc) {
+            const baseImg = `<img src="${imgSrc}" alt="${escapeHtml(d.alt || '')}" loading="lazy" decoding="async"${imgStyle} />`;
+            const renderedBase = autoParallaxCfg ? wrapImgWithAutoParallax(baseImg, autoParallaxCfg) : baseImg;
+            const vfxSpan = renderVfxImageStaticHtml({
+              imgHtml: renderedBase,
+              cfg: vfxCfg,
+              wrapClasses,
+              parallaxAttr,
+              vigHtml: vig,
+            });
+            return `<figure class="${figureCls}"${scrollAttr}>${vfxSpan}${d.caption ? `<figcaption>${escapeHtml(d.caption)}</figcaption>` : ''}</figure>`;
+          }
           if (chromaticCfg && imgSrc) {
             const rad = (chromaticCfg.angleDeg * Math.PI) / 180;
             const dx = (Math.cos(rad) * chromaticCfg.intensity).toFixed(1);
@@ -1746,7 +1763,7 @@ export function renderBlocksToStaticHtml(
             : '';
 
           const isSideRail = cfg.selectorPosition === 'left' || cfg.selectorPosition === 'right';
-          return `<section class="vsl-flickity is-sel-${escapeHtml(cfg.selectorPosition)}${cfg.parallax ? ' has-parallax' : ''}${cfg.fade ? ' is-fade' : ''}${cfg.freeScroll ? ' is-freescroll' : ''}${cfg.draggable ? ' is-draggable' : ''}${isSideRail ? ' has-side-rail' : ''}" data-vsl-flickity="true"${scrollAttr} style="--vsl-flk-h:${cfg.heightPx}px;--vsl-flk-gap:${cfg.gapPx}px;--vsl-flk-groups:${cfg.groupCells};--vsl-flk-accent:${accent}" tabindex="0" aria-roledescription="carousel" aria-label="${escapeHtml(cfg.title || 'Interactive media slider')}">
+          return `<section class="vsl-flickity is-sel-${escapeHtml(cfg.selectorPosition)}${cfg.parallax ? ' has-parallax' : ''}${cfg.fade ? ' is-fade' : ''}${cfg.freeScroll ? ' is-freescroll' : ''}${cfg.draggable ? ' is-draggable' : ''}${isSideRail ? ' has-side-rail' : ''}${cfg.fullWidth ? ' is-full-width' : ''}" data-vsl-flickity="true"${scrollAttr} style="--vsl-flk-h:${cfg.heightPx}px;--vsl-flk-gap:${cfg.gapPx}px;--vsl-flk-groups:${cfg.groupCells};--vsl-flk-accent:${accent}" tabindex="0" aria-roledescription="carousel" aria-label="${escapeHtml(cfg.title || 'Interactive media slider')}">
   ${cfg.title ? `<header class="vsl-flk-header"><h3>${escapeHtml(cfg.title)}</h3><span class="vsl-flk-counter" data-flk-counter="true">01 / ${String(groupCount).padStart(2, '0')}</span></header>` : ''}
   <div class="vsl-flk-frame">
     ${cfg.selectorPosition === 'left' ? selectorHtml : ''}
@@ -2359,6 +2376,10 @@ export function renderBlocksToStaticHtml(
           return renderThreeJsSceneStaticHtml(d.threeJsScene, scrollAttr);
         }
 
+        case 'p5js': {
+          return renderP5jsBlockStaticHtml(d.p5jsBlock, scrollAttr, options.relativePrefix || '');
+        }
+
         case 'audio_reader': {
           const ar = d.audioReader
             ? {
@@ -2373,6 +2394,8 @@ export function renderBlocksToStaticHtml(
           return renderMainMenuStaticHtml(d.mainMenu, {
             blockId: block.id,
             menus: options.menus,
+            pages: options.publishedPages,
+            posts: options.publishedPosts,
             relativePrefix: options.relativePrefix || '',
           });
         }

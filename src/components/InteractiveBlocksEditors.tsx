@@ -287,6 +287,15 @@ export const FlickitySliderBlockEditor: React.FC<{
           />
           Captions
         </label>
+        <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-[var(--ink)]">
+          <input
+            type="checkbox"
+            data-testid="flickity-fullwidth-toggle"
+            checked={Boolean(cfg.fullWidth)}
+            onChange={(e) => patch({ fullWidth: e.target.checked })}
+          />
+          Full Width
+        </label>
         <label className="inline-flex items-center gap-1.5">
           Height:
           <input

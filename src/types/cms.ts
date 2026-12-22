@@ -56,7 +56,8 @@ export type ContentBlockType =
   | 'main_menu'
   | 'video_stories'
   | 'carousel_3d'
-  | 'kinetic_text';
+  | 'kinetic_text'
+  | 'p5js';
 
 export interface FlexGallerySlide {
   id: string;
@@ -332,6 +333,8 @@ export interface ContentBlock {
     pixelAnimation?: PixelImageConfig;
     // Picture block optional Chromatic Image effect
     chromaticEffect?: ChromaticImageConfig;
+    // Picture block optional VFX-JS shader/visual effect (20 presets)
+    vfxEffect?: VfxImageEffectConfig;
     // Bank & Crypto Asset Ticker block
     assetTicker?: AssetTickerConfig;
     // Customizable Stock Ticker marquee block (10 themes)
@@ -372,16 +375,31 @@ export interface ContentBlock {
     videoStories?: VideoStoriesConfig;
     carousel3d?: Carousel3dConfig;
     kineticText?: KineticTextConfig;
+    p5jsBlock?: P5jsBlockConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
 }
 
 export type MainMenuDesktopMode = 'navigation-viewport' | 'dropdown-panels' | 'hybrid';
-export type MainMenuSurfaceStyle = 'solid' | 'glass' | 'dark' | 'minimal' | 'bordered';
+export type MainMenuSurfaceStyle =
+  | 'solid'
+  | 'glass'
+  | 'dark'
+  | 'minimal'
+  | 'bordered'
+  | 'floating-pill'
+  | 'gradient-aurora'
+  | 'elevated-card'
+  | 'editorial-rule'
+  | 'frosted-dock'
+  | 'accent-bar'
+  | 'translucent-ribbon';
 export type MainMenuIndicatorStyle = 'caret' | 'pill' | 'underline' | 'none';
 export type MainMenuMobileDrawerSide = 'right' | 'left' | 'top';
 export type MainMenuMobileAccordionMode = 'single' | 'multiple';
+export type MainMenuSlotPosition = 'left' | 'center' | 'right';
+export type MainMenuThemeMode = 'auto' | 'light' | 'dark';
 
 export interface MainMenuSubLink {
   id: string;
@@ -418,6 +436,9 @@ export interface MainMenuBlockConfig {
   brandLabel: string;
   brandHref: string;
   showBrand: boolean;
+  brandPosition?: MainMenuSlotPosition;
+  menuPosition?: MainMenuSlotPosition;
+  themeMode?: MainMenuThemeMode;
   syncFromCmsMenu: boolean;
   cmsMenuId?: string;
   desktopMode: MainMenuDesktopMode;
@@ -429,6 +450,8 @@ export interface MainMenuBlockConfig {
   accentColor: string;
   bgColor: string;
   textColor: string;
+  darkBgColor?: string;
+  darkTextColor?: string;
   borderRadiusPx: number;
   viewportWidthPx: number;
   mobileBreakpointPx: number;
@@ -437,6 +460,70 @@ export interface MainMenuBlockConfig {
   ctaLabel?: string;
   ctaHref?: string;
   items: MainMenuItemConfig[];
+}
+
+export interface P5jsSavedScript {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  code: string;
+  backgroundColor?: string;
+  heightPx?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface P5jsBlockConfig {
+  title?: string;
+  caption?: string;
+  presetId?: string;
+  libraryScriptId?: string;
+  code: string;
+  heightPx: number;
+  fullWidth: boolean;
+  showFullscreenControl: boolean;
+  showRestartControl: boolean;
+  transparentBackground: boolean;
+  backgroundColor: string;
+  borderRadiusPx: number;
+  autoplay: boolean;
+  pauseWhenOffscreen: boolean;
+}
+
+export type VfxImageEffectId =
+  | 'vfx-glitch'
+  | 'vfx-rgb-shift'
+  | 'vfx-rgb-glitch'
+  | 'vfx-halftone'
+  | 'vfx-duotone'
+  | 'vfx-sinewave'
+  | 'vfx-pixelate'
+  | 'vfx-scanline'
+  | 'vfx-ascii'
+  | 'vfx-bloom'
+  | 'vfx-matrix'
+  | 'vfx-pixel-sort'
+  | 'vfx-jpeg-glitch'
+  | 'vfx-voronoi'
+  | 'vfx-fluid'
+  | 'vfx-rainbow'
+  | 'vfx-light-streak'
+  | 'vfx-vignette-film'
+  | 'vfx-particle-burst'
+  | 'vfx-invert-prism';
+
+export interface VfxImageEffectConfig {
+  enabled: boolean;
+  effectId: VfxImageEffectId;
+  intensity: number; // 0 - 100
+  speed: number; // 0.1 - 3
+  scale: number; // 1 - 100 (tile size / frequency / density)
+  angleDeg: number; // 0 - 360
+  primaryColor: string;
+  secondaryColor: string;
+  trigger: 'always' | 'hover' | 'scroll';
+  interactivePointer: boolean;
 }
 
 export type AnimatedGradientMode =
@@ -836,6 +923,8 @@ export interface LottieBlockConfig {
   speed: number; // 0.25 - 3
   trigger: 'always' | 'hover' | 'click' | 'scroll';
   showControls: boolean;
+  showPlayButton?: boolean;
+  showProgressBar?: boolean;
   widthPx: number;
   heightPx: number;
   bgColor: string;
@@ -1548,6 +1637,7 @@ export interface FlickitySliderConfig {
   gapPx: number;
   accentColor: string;
   showCaptionOverlay: boolean;
+  fullWidth?: boolean;
 }
 
 export type InfiniteScrollLayout = 'cards' | 'editorial' | 'compact';
@@ -2886,6 +2976,7 @@ export interface SiteSettings {
   customPointer?: CustomPointerConfig;
   topMenuStyle?: 'classic' | 'radix-reka';
   topMenuConfig?: MainMenuBlockConfig;
+  p5jsLibrary?: P5jsSavedScript[];
   plyrConfig: {
     version: string;
     controls: string[];
