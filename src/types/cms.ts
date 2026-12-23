@@ -57,7 +57,8 @@ export type ContentBlockType =
   | 'video_stories'
   | 'carousel_3d'
   | 'kinetic_text'
-  | 'p5js';
+  | 'p5js'
+  | 'vinyl_player';
 
 export interface FlexGallerySlide {
   id: string;
@@ -300,6 +301,7 @@ export interface ContentBlock {
     mosaicGapPx?: number;
     mosaicRowHeightPx?: number;
     mosaicDraggableMasonry?: boolean;
+    mosaicFullWidth?: boolean;
     mosaicAllowVisitorDrag?: boolean;
     mosaicStampFirst?: boolean;
     mosaicShiftPercent?: number;
@@ -376,6 +378,7 @@ export interface ContentBlock {
     carousel3d?: Carousel3dConfig;
     kineticText?: KineticTextConfig;
     p5jsBlock?: P5jsBlockConfig;
+    vinylPlayer?: VinylPlayerConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
@@ -3340,5 +3343,91 @@ export interface KineticTextConfig {
   loopPauseMs: number;
   playbackSpeed: number;
 }
+
+export type VinylLabelStyle =
+  | 'wave-s'
+  | 'sunburst'
+  | 'concentric'
+  | 'monogram'
+  | 'diamond'
+  | 'editorial-ring';
+
+export type VinylTransitionStyle =
+  | 'slide-eject'
+  | 'vertical-lift'
+  | 'vinyl-glide'
+  | 'turntable-flip'
+  | 'crossfade-drift';
+
+export type VinylSideMode =
+  | 'switchable'
+  | 'covers'
+  | 'playlist'
+  | 'split'
+  | 'none';
+
+export type VinylHighlightStyle =
+  | 'shadow'
+  | 'rainbow'
+  | 'both'
+  | 'minimal';
+
+export type VinylThemePreset =
+  | 'cream-editorial'
+  | 'midnight-vinyl'
+  | 'gallery-white'
+  | 'obsidian-studio'
+  | 'warm-linen';
+
+export interface VinylTrackItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  artist?: string;
+  bpm?: number;
+  durationSec?: number;
+  durationLabel?: string;
+  coverUrl: string;
+  audioUrl: string;
+  labelStyle: VinylLabelStyle;
+  labelBgColor: string;
+  labelAccentColor: string;
+  labelInkColor: string;
+  vinylColor?: string;
+  monogram?: string;
+  caption?: string;
+}
+
+export interface VinylPlayerConfig {
+  themePreset: VinylThemePreset;
+  surfaceColor: string;
+  inkColor: string;
+  mutedColor: string;
+  accentColor: string;
+  waveformPlayedColor: string;
+  waveformIdleColor: string;
+  playButtonBg: string;
+  playButtonInk: string;
+  serifFont: string;
+  transparentBackground: boolean;
+  fullWidth: boolean;
+  borderRadiusPx: number;
+  sideMode: VinylSideMode;
+  sidePosition: 'right' | 'left';
+  defaultSideTab: 'covers' | 'playlist';
+  coverGridTitle: string;
+  playlistTitle: string;
+  transitionStyle: VinylTransitionStyle;
+  transitionDurationMs: number;
+  activeTrackHighlight: VinylHighlightStyle;
+  vinylReflectionIntensity: number;
+  vinylSpinRpm: number;
+  showFullscreenButton: boolean;
+  showCoverExpandBadge: boolean;
+  showBpm: boolean;
+  showDuration: boolean;
+  tracks: VinylTrackItem[];
+}
+
 
 

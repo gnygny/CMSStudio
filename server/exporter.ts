@@ -73,6 +73,7 @@ import {
   buildUiArcStaticJs,
   type UiArcExportFeatureFlags,
 } from '../src/utils/uiArcExportAssets';
+import { extractEntrySearchText } from '../src/utils/blockSearch';
 import { renderIconSvg } from '../src/utils/iconLibrary';
 import { renderCardStackStaticHtml } from '../src/utils/uiArcBlocks';
 import { buildStaticInteractionSoundsRuntimeJs } from '../src/utils/interactionSounds';
@@ -121,6 +122,7 @@ function resolveUiArcExportFlags(
     kineticText: manifest.hasKineticText,
     p5js: manifest.hasP5js,
     vfxImage: manifest.hasVfxImageEffects,
+    vinylPlayer: manifest.hasVinylPlayer,
     themeSwitchAnimation: theme?.themeSwitchAnimation || 'circle-reveal',
     themeSwitchDurationMs: theme?.themeSwitchDurationMs || 520,
   };
@@ -360,7 +362,7 @@ export function buildExportedStrictCsp(state?: CmsStateBundle): string {
   }
   const connectList = ['\'self\'', ...connectOrigins].join(' ');
   const frameList = ['\'self\'', ...frameOrigins].join(' ');
-  return `default-src 'self'; img-src 'self' data: https:; media-src 'self' data: https:; font-src 'self' data: https:; connect-src ${connectList}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src ${frameList}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`;
+  return `default-src 'self'; img-src 'self' data: https:; media-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src ${connectList}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src ${frameList}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`;
 }
 
 function escapeNginxRegex(pathStr: string): string {
@@ -796,6 +798,7 @@ header nav a:hover{opacity:1;color:var(--accent)}
 .vsl-search-item:hover{background:var(--surface)}
 .vsl-search-item strong{display:block;font-size:.88rem}
 .vsl-search-item small{display:block;font-size:.76rem;opacity:.68;margin-top:2px}
+.vsl-search-hl{background:rgba(37,99,235,.16);background:color-mix(in srgb,var(--accent) 20%,transparent);color:inherit;padding:0 2px;border-radius:3px;font-weight:600}
 .vsl-search-filters{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 24px}
 .vsl-filter-btn{padding:6px 14px;border-radius:var(--radius);border:var(--border);background:var(--surface);color:var(--ink);font:inherit;font-size:.84rem;cursor:pointer}
 .vsl-filter-btn.active{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -848,6 +851,7 @@ pre{padding:16px;background:#0f172a;color:#f8fafc;border-radius:var(--radius);ov
 .vsl-flex-panel.is-active .vsl-flex-panel-copy p{margin:0;font-size:.88rem;color:rgba(241,245,249,.88);max-width:46ch}
 /* CSS Grid Mosaic Gallery */
 .vsl-mosaic-grid{display:grid;grid-template-columns:repeat(var(--vsl-mosaic-cols,4),minmax(0,1fr));grid-auto-rows:var(--vsl-mosaic-row,180px);grid-auto-flow:dense;gap:var(--vsl-mosaic-gap,14px);margin:28px 0}
+.vsl-mosaic-grid.is-full-width,.vsl-packery-toolbar.is-full-width{width:100vw;max-width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);padding-left:var(--vsl-mosaic-gap,14px);padding-right:var(--vsl-mosaic-gap,14px);box-sizing:border-box}
 .vsl-mosaic-tile{position:relative;display:block;overflow:hidden;border-radius:var(--radius);border:var(--border);background:var(--surface);text-decoration:none}
 .vsl-mosaic-tile img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .45s ease}
 .vsl-mosaic-tile:hover img{transform:scale(1.06)}
@@ -1452,14 +1456,67 @@ function buildStaticRuntimeScript(
   }
 
   function scoreHit(item, q){
+    var clean = String(q || '').trim().toLowerCase();
+    if (!clean) return 0;
     var s = 0;
     var title = (item.title || '').toLowerCase();
     var excerpt = (item.excerpt || '').toLowerCase();
     var tags = (item.tags || []).join(' ').toLowerCase();
-    if (title.indexOf(q) !== -1) s += title.indexOf(q) === 0 ? 12 : 8;
-    if (tags.indexOf(q) !== -1) s += 5;
-    if (excerpt.indexOf(q) !== -1) s += 3;
+    var content = (item.content || '').toLowerCase();
+    if (title.indexOf(clean) !== -1) s += title.indexOf(clean) === 0 ? 16 : 10;
+    if (tags.indexOf(clean) !== -1) s += 7;
+    if (excerpt.indexOf(clean) !== -1) s += 5;
+    if (content.indexOf(clean) !== -1) s += 4;
+    var tokens = clean.split(/\\s+/).filter(Boolean);
+    if (tokens.length > 1) {
+      var matched = 0;
+      for (var i = 0; i < tokens.length; i++) {
+        var tok = tokens[i];
+        var hit = false;
+        if (title.indexOf(tok) !== -1) { s += 4; hit = true; }
+        if (tags.indexOf(tok) !== -1) { s += 2.5; hit = true; }
+        if (excerpt.indexOf(tok) !== -1) { s += 1.5; hit = true; }
+        if (content.indexOf(tok) !== -1) { s += 1.5; hit = true; }
+        if (hit) matched++;
+      }
+      if (matched === tokens.length) s += 4;
+      else if (s === 0) return 0;
+    }
     return s;
+  }
+
+  function buildSnippetHtml(item, q, maxLen){
+    var limit = maxLen || 145;
+    var clean = String(q || '').trim().toLowerCase();
+    var content = String(item.content || '').trim();
+    var excerpt = String(item.excerpt || '').trim();
+    var base = excerpt || content.slice(0, limit);
+    if (clean && content) {
+      var low = content.toLowerCase();
+      var pos = low.indexOf(clean);
+      var tokens = clean.split(/\\s+/).filter(Boolean);
+      if (pos === -1) {
+        for (var i = 0; i < tokens.length; i++) {
+          var p = low.indexOf(tokens[i]);
+          if (p !== -1) { pos = p; break; }
+        }
+      }
+      if (pos !== -1) {
+        var start = Math.max(0, pos - 38);
+        var end = Math.min(content.length, start + limit);
+        base = (start > 0 ? '…' : '') + content.slice(start, end).trim() + (end < content.length ? '…' : '');
+      }
+    }
+    var safeText = esc(base);
+    if (!clean) return safeText;
+    var parts = clean.split(/\\s+/).filter(function(t){ return t.length >= 2; });
+    if (!parts.length) return safeText;
+    try {
+      var re = new RegExp('(' + parts.map(function(t){ return t.replace(/[.*+?^\\x24{}()|[\\]\\\\]/g, '\\\\$&'); }).join('|') + ')', 'gi');
+      return safeText.replace(re, '<mark class="vsl-search-hl">$1</mark>');
+    } catch (e) {
+      return safeText;
+    }
   }
 
   var headerInput = document.querySelector('[data-vsl-search-input]');
@@ -1479,7 +1536,7 @@ function buildStaticRuntimeScript(
         } else {
           headerDropdown.innerHTML = hits.map(function(h){
             var it = h.it;
-            return '<a class="vsl-search-item" href="' + esc(safeSiteUrl(depth + it.url)) + '"><strong>' + esc(it.title) + '</strong><small>' + esc(it.type) + ' · ' + esc(it.excerpt || '') + '</small></a>';
+            return '<a class="vsl-search-item" href="' + esc(safeSiteUrl(depth + it.url)) + '"><strong>' + esc(it.title) + '</strong><small>' + esc(it.type) + ' · ' + buildSnippetHtml(it, q, 120) + '</small></a>';
           }).join('') + '<a class="vsl-search-item" href="' + esc(safeSiteUrl(depth + 'search.html' + (q ? '?q=' + encodeURIComponent(q) : ''))) + '"><strong>View all results →</strong></a>';
         }
         headerDropdown.classList.add('open');
@@ -1555,7 +1612,7 @@ function buildStaticRuntimeScript(
           return;
         }
         pageResults.innerHTML = '<div class="grid">' + filtered.map(function(it){
-          return '<article class="card"><div class="card-body"><span class="meta">' + esc(it.type) + (it.tags && it.tags.length ? ' · ' + esc(it.tags.join(', ')) : '') + '</span><h3 style="margin:0">' + esc(it.title) + '</h3><p style="margin:0;opacity:.8;font-size:.9rem">' + esc(it.excerpt || '') + '</p><a style="margin-top:auto;color:var(--accent);font-weight:600;text-decoration:none" href="' + esc(safeSiteUrl(depth + it.url)) + '">Open →</a></div></article>';
+          return '<article class="card"><div class="card-body"><span class="meta">' + esc(it.type) + (it.tags && it.tags.length ? ' · ' + esc(it.tags.join(', ')) : '') + '</span><h3 style="margin:0">' + esc(it.title) + '</h3><p style="margin:0;opacity:.85;font-size:.9rem">' + buildSnippetHtml(it, q, 180) + '</p><a style="margin-top:auto;color:var(--accent);font-weight:600;text-decoration:none" href="' + esc(safeSiteUrl(depth + it.url)) + '">Open →</a></div></article>';
         }).join('') + '</div>';
       });
     }
@@ -4169,6 +4226,7 @@ export async function buildStaticSiteZip(
           title: p.title,
           url: `posts/${safeExportSlug(p.slug, p.id)}.html`,
           excerpt: p.excerpt,
+          content: extractEntrySearchText(p),
           tags: p.tags,
           type: 'post',
         })),
@@ -4178,6 +4236,7 @@ export async function buildStaticSiteZip(
             title: p.title,
             url: p.slug === 'index' ? 'index.html' : `${safeExportSlug(p.slug, p.id)}.html`,
             excerpt: p.excerpt,
+            content: extractEntrySearchText(p),
             tags: p.tags,
             type: 'page',
           })),
@@ -4188,6 +4247,7 @@ export async function buildStaticSiteZip(
                 title: pr.title,
                 url: 'store.html',
                 excerpt: `$${pr.price.toFixed(2)} ${pr.currency} — ${pr.description}`,
+                content: `${pr.title} ${pr.description} ${(pr.sizes || []).join(' ')}`,
                 tags: pr.sizes,
                 type: 'store',
               }))
@@ -4196,6 +4256,7 @@ export async function buildStaticSiteZip(
           title: g.name,
           url: 'index.html',
           excerpt: g.description || `${g.mediaIds.length} curated images`,
+          content: `${g.name} ${g.description || ''} ${(g.tags || []).join(' ')}`,
           tags: g.tags,
           type: 'gallery',
         })),

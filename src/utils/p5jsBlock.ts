@@ -426,17 +426,47 @@ function escapeScriptTagClose(code: string): string {
 }
 
 /**
+ * Tiny pre-boot shim for p5.js v2.x that disables friendly error fetches & short-circuits
+ * automatic en-US/CDN translation requests so sketches run 100% offline with zero console errors.
+ */
+export function buildP5jsBootShimJs(): string {
+  return `(function(){
+  if (window._vslP5FetchShimmed) return;
+  window._vslP5FetchShimmed = true;
+  if (typeof window.fetch === 'function') {
+    var origFetch = window.fetch.bind(window);
+    window.fetch = function(input, init) {
+      try {
+        var url = typeof input === 'string' ? input : (input && input.url ? String(input.url) : '');
+        if (/cdn\\.jsdelivr\\.net\\/npm\\/p5|translations\\/[^/]+\\/extracted\\.json|(?:^|\\/)en-US\\.json(?:\\?|$)/i.test(url)) {
+          return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
+      } catch (_e) {}
+      return origFetch(input, init);
+    };
+  }
+})();`;
+}
+
+/**
  * Builds an isolated HTML document for running p5.js inside a sandboxed iframe.
- * Supports both p5 global mode (`function setup()`, `function draw()`) and instance mode (`new p5(...)`).
+ * Supports passing raw pre-fetched `inlineP5Source` so the preview never fails behind
+ * cookie-authenticated proxies or opaque null-origin sandboxes.
  */
 export function buildP5jsSandboxSrcdoc(
   cfg: P5jsBlockConfig,
   p5ScriptAbsoluteUrl: string,
-  instanceId = 'p5-live'
+  instanceId = 'p5-live',
+  inlineP5Source?: string | null
 ): string {
   const bg = cfg.transparentBackground ? 'transparent' : sanitizeColor(cfg.backgroundColor, '#070b18');
   const safeCode = escapeScriptTagClose(cfg.code || DEFAULT_P5JS_SCRIPT);
   const safeId = JSON.stringify(instanceId);
+  const shimJs = escapeScriptTagClose(buildP5jsBootShimJs());
+  const p5LoaderTag =
+    inlineP5Source && inlineP5Source.length > 1000
+      ? `<script>${escapeScriptTagClose(inlineP5Source)}</script>`
+      : `<script src="${escapeHtmlAttr(p5ScriptAbsoluteUrl)}"></script>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -448,7 +478,8 @@ export function buildP5jsSandboxSrcdoc(
   main,canvas{display:block;max-width:100%;max-height:100%;}
   .vsl-p5-err{position:fixed;inset:12px;padding:14px 16px;border-radius:10px;background:rgba(127,29,29,0.92);color:#fee2e2;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;z-index:99;border:1px solid rgba(252,165,165,0.4);}
 </style>
-<script src="${escapeHtmlAttr(p5ScriptAbsoluteUrl)}"></script>
+<script>${shimJs}</script>
+${p5LoaderTag}
 </head>
 <body>
 <script>
@@ -472,6 +503,9 @@ export function buildP5jsSandboxSrcdoc(
     if(d.action === 'pause' && typeof window.noLoop === 'function'){ try{ window.noLoop(); }catch(_e){} }
     if(d.action === 'resume' && typeof window.loop === 'function'){ try{ window.loop(); }catch(_e){} }
   });
+  if (typeof window.p5 !== 'undefined') {
+    try { window.p5.disableFriendlyErrors = true; } catch(_e) {}
+  }
 })();
 </script>
 <script>
@@ -479,24 +513,46 @@ ${safeCode}
 </script>
 <script>
 (function(){
-  try {
-    if (typeof window.p5 === 'function' && !window._vslP5Booted) {
-      window._vslP5Booted = true;
-      if (typeof window.setup === 'function' || typeof window.draw === 'function') {
-        if (!document.querySelector('canvas')) {
-          try { new window.p5(); } catch(_e) {}
-        }
+  var INSTANCE_ID = ${safeId};
+  function ensureBoot() {
+    try {
+      if (typeof window.p5 !== 'function') {
+        var el = document.createElement('div');
+        el.id = 'vsl-p5-err-box';
+        el.className = 'vsl-p5-err';
+        el.textContent = 'p5.js library failed to load inside preview.';
+        document.body.appendChild(el);
+        try { window.parent.postMessage({ type: 'vsl-p5js-error', id: INSTANCE_ID, message: 'p5.js runtime did not initialize.' }, '*'); } catch(_e) {}
+        return;
+      }
+      var hasGlobalFns = typeof window.setup === 'function' || typeof window.draw === 'function';
+      if (hasGlobalFns && !window.p5.instance && window._setupDone === undefined && !document.querySelector('canvas')) {
+        try { new window.p5(); } catch(_e) {}
       }
       if (!${cfg.autoplay ? 'true' : 'false'} && typeof window.noLoop === 'function') {
-        setTimeout(function(){ try { window.noLoop(); } catch(_e) {} }, 80);
+        setTimeout(function(){ try { window.noLoop(); } catch(_e) {} }, 120);
       }
+      try { window.parent.postMessage({ type: 'vsl-p5js-ready', id: INSTANCE_ID }, '*'); } catch(_e) {}
+    } catch(err) {
+      var el2 = document.createElement('div');
+      el2.className = 'vsl-p5-err';
+      el2.textContent = 'p5.js Boot Error: ' + (err && err.message ? err.message : String(err));
+      document.body.appendChild(el2);
     }
-    try { window.parent.postMessage({ type: 'vsl-p5js-ready', id: ${safeId} }, '*'); } catch(_e) {}
-  } catch(err) {
-    var el = document.createElement('div');
-    el.className = 'vsl-p5-err';
-    el.textContent = 'p5.js Boot Error: ' + (err && err.message ? err.message : String(err));
-    document.body.appendChild(el);
+  }
+  window.addEventListener('load', function(){ setTimeout(ensureBoot, 30); });
+  if (document.readyState === 'complete') {
+    setTimeout(ensureBoot, 30);
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    try {
+      var ro = new ResizeObserver(function(){
+        if (typeof window.resizeCanvas === 'function' && window.innerWidth > 0 && window.innerHeight > 0) {
+          try { window.resizeCanvas(window.innerWidth, window.innerHeight); } catch(_e) {}
+        }
+      });
+      ro.observe(document.documentElement);
+    } catch(_e) {}
   }
 })();
 </script>
@@ -522,10 +578,12 @@ export function collectP5jsExportFiles(
   blocksList: Array<Array<{ type: string; data?: Record<string, unknown> }>>
 ): Record<string, string> {
   const files: Record<string, string> = {};
+  let hasAny = false;
   const visit = (blocks: Array<{ type: string; data?: Record<string, unknown> }>) => {
     for (const b of blocks) {
       if (!b || typeof b !== 'object') continue;
       if (b.type === 'p5js') {
+        hasAny = true;
         const cfg = normalizeP5jsBlockConfig(b.data?.p5jsBlock as Partial<P5jsBlockConfig> | undefined);
         const key = computeP5jsSketchKey(cfg);
         const htmlPath = `assets/p5-sketch-${key}.html`;
@@ -538,12 +596,14 @@ export function collectP5jsExportFiles(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${bg};}main,canvas{display:block;max-width:100%;max-height:100%;}</style>
+<script src="./p5-boot.js" defer></script>
 <script src="./p5.min.js" defer></script>
 <script src="./p5-sketch-${key}.js" defer></script>
 </head>
 <body></body>
 </html>`;
           files[jsPath] = `/* Verselio Self-Hosted p5.js Sketch (${key}) */
+if (typeof window.p5 !== 'undefined') { try { window.p5.disableFriendlyErrors = true; } catch (_e) {} }
 window.addEventListener('message', function(ev) {
   var d = ev && ev.data;
   if (!d || d.type !== 'vsl-p5js-control') return;
@@ -556,18 +616,27 @@ ${cfg.code}
 (function() {
   function boot() {
     if (typeof window.p5 === 'function' && (typeof window.setup === 'function' || typeof window.draw === 'function')) {
-      if (!document.querySelector('canvas')) {
+      if (!window.p5.instance && window._setupDone === undefined && !document.querySelector('canvas')) {
         try { new window.p5(); } catch (_e) {}
       }
       if (!${cfg.autoplay ? 'true' : 'false'} && typeof window.noLoop === 'function') {
-        setTimeout(function() { try { window.noLoop(); } catch (_e) {} }, 80);
+        setTimeout(function() { try { window.noLoop(); } catch (_e) {} }, 120);
       }
     }
   }
-  if (document.readyState === 'complete' || document.readyState === 'interactive') {
-    boot();
-  } else {
-    document.addEventListener('DOMContentLoaded', boot);
+  window.addEventListener('load', function() { setTimeout(boot, 30); });
+  if (document.readyState === 'complete') {
+    setTimeout(boot, 30);
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    try {
+      var ro = new ResizeObserver(function() {
+        if (typeof window.resizeCanvas === 'function' && window.innerWidth > 0 && window.innerHeight > 0) {
+          try { window.resizeCanvas(window.innerWidth, window.innerHeight); } catch (_e) {}
+        }
+      });
+      ro.observe(document.documentElement);
+    } catch (_e) {}
   }
 })();
 `;
@@ -607,6 +676,9 @@ ${cfg.code}
     }
   };
   for (const list of blocksList) visit(list);
+  if (hasAny) {
+    files['assets/p5-boot.js'] = buildP5jsBootShimJs();
+  }
   return files;
 }
 
@@ -641,7 +713,7 @@ export function renderP5jsBlockStaticHtml(
   return `<section class="vsl-p5js-block${cfg.fullWidth ? ' is-full-width' : ''}${cfg.transparentBackground ? ' is-transparent' : ''}" data-vsl-p5js="true" data-p5js-pause-offscreen="${cfg.pauseWhenOffscreen ? 'true' : 'false'}"${scrollAttr}>
   ${cfg.title ? `<header class="vsl-p5js-header"><h3>${escapeHtmlAttr(cfg.title)}</h3></header>` : ''}
   <div class="vsl-p5js-stage" data-p5js-stage="true" style="${stageStyle}">
-    <iframe class="vsl-p5js-frame" data-p5js-frame="true" src="${escapeHtmlAttr(frameSrc)}" title="${escapeHtmlAttr(cfg.title || 'Interactive p5.js sketch')}" sandbox="allow-scripts allow-same-origin" loading="lazy"></iframe>
+    <iframe class="vsl-p5js-frame" data-p5js-frame="true" src="${escapeHtmlAttr(frameSrc)}" title="${escapeHtmlAttr(cfg.title || 'Interactive p5.js sketch')}" sandbox="allow-scripts allow-same-origin"></iframe>
     ${controlsHtml}
   </div>
   ${cfg.caption ? `<p class="vsl-p5js-caption">${escapeHtmlAttr(cfg.caption)}</p>` : ''}

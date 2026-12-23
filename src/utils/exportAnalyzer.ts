@@ -76,6 +76,7 @@ export interface ExportFeatureManifest {
   hasKineticText: boolean;
   hasP5js: boolean;
   hasVfxImageEffects: boolean;
+  hasVinylPlayer: boolean;
   modules: ExportModuleReport[];
   includedModulesCount: number;
   strippedModulesCount: number;
@@ -162,10 +163,22 @@ function collectBlocksRecursive(
     if (b.type === 'cta_button' && b.data?.ctaButton?.rippleEffect) {
       flags.ctaRipple = true;
     }
-    if (b.type === 'layout_grid' && b.data?.layoutGrid?.columns) {
-      for (const col of b.data.layoutGrid.columns) {
-        collectBlocksRecursive(col.blocks, acc, flags);
+    if (b.type === 'layout_grid') {
+      if (b.data?.layoutGrid?.columns) {
+        for (const col of b.data.layoutGrid.columns) {
+          collectBlocksRecursive(col.blocks, acc, flags);
+        }
       }
+      const legacyCells = (b.data?.layoutGrid as { cells?: Array<{ blocks?: ContentBlock[] }> } | undefined)?.cells;
+      if (Array.isArray(legacyCells)) {
+        for (const cell of legacyCells) {
+          collectBlocksRecursive(cell.blocks, acc, flags);
+        }
+      }
+    }
+    const bgNestedBlocks = (b.data?.backgroundBlock as { blocks?: ContentBlock[] } | undefined)?.blocks;
+    if (b.type === 'background' && Array.isArray(bgNestedBlocks)) {
+      collectBlocksRecursive(bgNestedBlocks, acc, flags);
     }
     if (b.type === 'resizable_box') {
       flags.resizable = true;
@@ -294,6 +307,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const hasKineticText = blockSet.has('kinetic_text');
   const hasP5js = blockSet.has('p5js');
   const hasVfxImageEffects = flags.vfxImage;
+  const hasVinylPlayer = blockSet.has('vinyl_player');
 
   const modules: ExportModuleReport[] = [
     {
@@ -824,6 +838,17 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedCssBytes: 420,
       estimatedJsBytes: 6400,
     },
+    {
+      id: 'mod-vinyl-player',
+      label: 'Vinyl Atelier Music Player (Animated Disc, Rise-Up Covers & Magnetic Rail)',
+      kind: 'block',
+      included: hasVinylPlayer,
+      reason: hasVinylPlayer
+        ? 'Used in published content'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 6400,
+      estimatedJsBytes: 5800,
+    },
   ];
 
   let estimatedSavedBytes = 0;
@@ -912,6 +937,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasKineticText,
     hasP5js,
     hasVfxImageEffects,
+    hasVinylPlayer,
     modules,
     includedModulesCount,
     strippedModulesCount,
@@ -968,10 +994,22 @@ function countBlocksDeep(
     totals.total += 1;
     if (depth > 0) totals.nested += 1;
     counts[b.type] = (counts[b.type] || 0) + 1;
-    if (b.type === 'layout_grid' && b.data?.layoutGrid?.columns) {
-      for (const col of b.data.layoutGrid.columns) {
-        countBlocksDeep(col.blocks, counts, totals, depth + 1);
+    if (b.type === 'layout_grid') {
+      if (b.data?.layoutGrid?.columns) {
+        for (const col of b.data.layoutGrid.columns) {
+          countBlocksDeep(col.blocks, counts, totals, depth + 1);
+        }
       }
+      const legacyCells = (b.data?.layoutGrid as { cells?: Array<{ blocks?: ContentBlock[] }> } | undefined)?.cells;
+      if (Array.isArray(legacyCells)) {
+        for (const cell of legacyCells) {
+          countBlocksDeep(cell.blocks, counts, totals, depth + 1);
+        }
+      }
+    }
+    const bgNestedBlocks = (b.data?.backgroundBlock as { blocks?: ContentBlock[] } | undefined)?.blocks;
+    if (b.type === 'background' && Array.isArray(bgNestedBlocks)) {
+      countBlocksDeep(bgNestedBlocks, counts, totals, depth + 1);
     }
     if (b.type === 'resizable_box' && b.data?.resizableBox?.blocks) {
       countBlocksDeep(b.data.resizableBox.blocks, counts, totals, depth + 1);

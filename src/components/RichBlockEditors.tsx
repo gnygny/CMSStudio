@@ -526,8 +526,17 @@ export const GridMosaicBlockEditor: React.FC<GridMosaicEditorProps> = ({
         </div>
       </div>
 
-      {/* Optional Packery Draggable Masonry Controls */}
+      {/* Optional Full Width & Packery Draggable Masonry Controls */}
       <div className="flex flex-wrap items-center gap-4 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-xs">
+        <label className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="mosaic-fullwidth-toggle"
+            checked={Boolean(data.mosaicFullWidth)}
+            onChange={(e) => onChange({ mosaicFullWidth: e.target.checked })}
+          />
+          Full Width (Edge-to-Edge)
+        </label>
         <label className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
           <input
             type="checkbox"

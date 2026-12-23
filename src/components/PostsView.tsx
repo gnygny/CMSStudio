@@ -21,6 +21,7 @@ import {
 import { api } from '../api/client';
 import type { CmsStateBundle, EntryStatus, PostCardDesignConfig, PostCardTemplate, PostEntry } from '../types/cms';
 import { normalizePostCardDesign, sortPostsByOrder } from '../utils/postCardDesign';
+import { extractEntrySearchText } from '../utils/blockSearch';
 import { EntryEditor } from './EntryEditor';
 import { PostCardDesigner } from './PostCardDesigner';
 import { PostCardPreview } from './PostCardPreview';
@@ -142,11 +143,13 @@ export const PostsView: React.FC<PostsViewProps> = ({
       orderedPosts.filter((p) => {
         if (filter !== 'all' && p.status !== filter) return false;
         if (query.trim()) {
-          const q = query.toLowerCase();
+          const q = query.trim().toLowerCase();
           return (
             p.title.toLowerCase().includes(q) ||
             p.slug.toLowerCase().includes(q) ||
-            p.tags.some((t) => t.toLowerCase().includes(q))
+            (p.excerpt || '').toLowerCase().includes(q) ||
+            p.tags.some((t) => t.toLowerCase().includes(q)) ||
+            extractEntrySearchText(p).toLowerCase().includes(q)
           );
         }
         return true;

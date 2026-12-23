@@ -336,6 +336,8 @@ export function renderAudioReaderStaticHtml(
       </button>
       <div class="vsl-ar-wave-wrap">
         <div class="vsl-ar-wave" data-vsl-ar-wave="true"></div>
+        <canvas class="vsl-ar-canvas" data-vsl-ar-canvas="true" aria-label="Audio spectrum scrubber for ${escapeHtml(accessibleName)}"></canvas>
+        <audio class="vsl-ar-media" data-vsl-ar-audio="true" preload="metadata"${cfg.audioUrl ? ` src="${escapeHtml(cfg.audioUrl)}"` : ''}></audio>
         <div class="vsl-ar-status" data-vsl-ar-status="true" aria-live="polite">${cfg.audioUrl ? '' : 'Select an audio file from the Media Library.'}</div>
       </div>
     </div>
@@ -346,7 +348,7 @@ export function renderAudioReaderStaticHtml(
 
 export function buildAudioReaderStaticCss(): string {
   return `
-/* === VERSILIO AUDIO READER (WAVESURFER.JS) === */
+/* === VERSILIO AUDIO READER (WAVESURFER.JS + CANVAS SPECTRUM FALLBACK) === */
 html, body {
   overflow-x: clip;
 }
@@ -535,11 +537,32 @@ html, body {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
+  min-height: var(--vsl-ar-wave-h, 68px);
 }
 .vsl-ar-wave {
   width: 100%;
   min-height: var(--vsl-ar-wave-h, 68px);
   cursor: pointer;
+}
+.vsl-ar-canvas {
+  display: block;
+  width: 100%;
+  height: var(--vsl-ar-wave-h, 68px);
+  cursor: pointer;
+  touch-action: none;
+}
+.vsl-ar[data-ar-mode="wavesurfer"] .vsl-ar-canvas {
+  display: none;
+}
+.vsl-ar[data-ar-mode="canvas"] .vsl-ar-wave {
+  display: none;
+}
+.vsl-ar-media {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 .vsl-ar-status {
   font-size: 0.75rem;
@@ -574,12 +597,13 @@ html, body {
 /**
  * Self-hosted static ES module (`assets/audio-readers.js`) for exported Verselio sites.
  * Imports `./wavesurfer.esm.js` bundled locally in `assets/` — zero external CDN calls,
- * 100% strict CSP `script-src 'self'` compliant.
+ * 100% strict CSP `script-src 'self'` compliant, with resilient native `<audio>` + Canvas
+ * bar-spectrum rendering so spectrum display and audio playback never fail after render.
  */
 export function buildAudioReaderStaticModuleJs(): string {
   return `import WaveSurfer from './wavesurfer.esm.js';
 
-const activeInstances = new Set();
+const activeControllers = new Set();
 
 function formatTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -589,12 +613,46 @@ function formatTime(sec) {
   return m + ':' + String(s).padStart(2, '0');
 }
 
+function buildSeededPeaks(seedText, count) {
+  let h = 2166136261;
+  const str = String(seedText || 'verselio-audio');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  const peaks = [];
+  for (let i = 0; i < count; i++) {
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
+    const rnd = ((h >>> 0) % 1000) / 1000;
+    const env = Math.sin((i / Math.max(1, count - 1)) * Math.PI);
+    const wave = 0.22 + 0.52 * env + 0.26 * Math.abs(Math.sin(i * 0.37 + rnd * 3.1));
+    peaks.push(Math.max(0.12, Math.min(0.98, wave * (0.68 + rnd * 0.42))));
+  }
+  return peaks;
+}
+
+function drawRoundedBar(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+  ctx.fill();
+}
+
 function initReader(section) {
   if (!section || section.dataset.vslArMounted === '1') return;
   section.dataset.vslArMounted = '1';
 
   const cfgEl = section.querySelector('script.vsl-ar-config');
   const waveEl = section.querySelector('[data-vsl-ar-wave="true"]');
+  const canvasEl = section.querySelector('[data-vsl-ar-canvas="true"]');
+  const audioEl = section.querySelector('[data-vsl-ar-audio="true"]');
   const btnEl = section.querySelector('[data-vsl-ar-toggle="true"]');
   const timeEl = section.querySelector('[data-vsl-ar-time="true"]');
   const statusEl = section.querySelector('[data-vsl-ar-status="true"]');
@@ -616,11 +674,23 @@ function initReader(section) {
     return;
   }
 
+  if (audioEl && !audioEl.getAttribute('src')) {
+    audioEl.setAttribute('src', audioUrl);
+  }
+
   let duration = 0;
+  let useCanvasFallback = true;
+  let peaks = buildSeededPeaks(audioUrl + '|' + title, 96);
+  let ws = null;
+  let rafId = 0;
+  let dragging = false;
+
+  section.setAttribute('data-ar-mode', 'canvas');
 
   const updateTimeDisplay = (cur, dur) => {
     const safeCur = Number.isFinite(cur) && cur >= 0 ? cur : 0;
-    const safeDur = Number.isFinite(dur) && dur >= 0 ? dur : duration;
+    const safeDur = Number.isFinite(dur) && dur > 0 ? dur : duration;
+    if (safeDur > 0) duration = safeDur;
     section.dataset.currentTime = safeCur.toFixed(2);
     section.dataset.duration = safeDur.toFixed(2);
     if (timeEl) {
@@ -634,10 +704,177 @@ function initReader(section) {
     btnEl.setAttribute('aria-label', (playing ? 'Stop ' : 'Play ') + title);
   };
 
-  let ws = null;
+  const renderCanvasSpectrum = () => {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const cssW = Math.max(120, Math.round(rect.width || waveEl.clientWidth || 320));
+    const cssH = Math.max(32, Number(cfg.waveformHeightPx) || 68);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvasEl.width !== Math.round(cssW * dpr) || canvasEl.height !== Math.round(cssH * dpr)) {
+      canvasEl.width = Math.round(cssW * dpr);
+      canvasEl.height = Math.round(cssH * dpr);
+    }
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const bw = Math.max(1, Number(cfg.barWidth) || 3);
+    const gap = Math.max(0, Number.isFinite(Number(cfg.barGap)) ? Number(cfg.barGap) : 2);
+    const rad = Math.max(0, Number.isFinite(Number(cfg.barRadius)) ? Number(cfg.barRadius) : 3);
+    const step = bw + gap;
+    const barCount = Math.max(12, Math.floor((cssW + gap) / step));
+    const totalW = barCount * step - gap;
+    const offsetX = Math.max(0, (cssW - totalW) / 2);
+
+    const cur = audioEl ? audioEl.currentTime || 0 : 0;
+    const dur = (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) ? audioEl.duration : duration;
+    const ratio = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+    const isPlaying = Boolean(audioEl && !audioEl.paused && !audioEl.ended);
+    const nowSec = performance.now() * 0.004;
+
+    for (let i = 0; i < barCount; i++) {
+      const pIdx = Math.min(peaks.length - 1, Math.floor((i / barCount) * peaks.length));
+      let amp = peaks[pIdx] || 0.3;
+      if (isPlaying) {
+        const pulse = 0.08 * Math.sin(nowSec * 2.4 + i * 0.45);
+        amp = Math.max(0.1, Math.min(0.98, amp + pulse));
+      }
+      const barH = Math.max(4, Math.round(amp * (cssH - 6)));
+      const x = offsetX + i * step;
+      const y = (cssH - barH) / 2;
+      const barProgress = (i + 0.5) / barCount;
+      ctx.fillStyle = barProgress <= ratio ? (cfg.progressColor || '#38bdf8') : (cfg.waveColor || '#64748b');
+      drawRoundedBar(ctx, x, y, bw, barH, rad);
+    }
+
+    const cursorW = Number.isFinite(Number(cfg.cursorWidth)) ? Number(cfg.cursorWidth) : 2;
+    if (cursorW > 0 && ratio > 0) {
+      ctx.fillStyle = cfg.cursorColor || '#f8fafc';
+      ctx.fillRect(Math.round(offsetX + ratio * totalW), 0, cursorW, cssH);
+    }
+    ctx.restore();
+  };
+
+  const stopRaf = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const tickCanvas = () => {
+    if (!useCanvasFallback) {
+      rafId = 0;
+      return;
+    }
+    renderCanvasSpectrum();
+    if (audioEl && !audioEl.paused && !audioEl.ended) {
+      updateTimeDisplay(audioEl.currentTime || 0, audioEl.duration || duration);
+      rafId = requestAnimationFrame(tickCanvas);
+    } else {
+      rafId = 0;
+    }
+  };
+
+  renderCanvasSpectrum();
+  if (typeof ResizeObserver !== 'undefined' && canvasEl) {
+    try {
+      const ro = new ResizeObserver(() => {
+        if (useCanvasFallback) renderCanvasSpectrum();
+      });
+      ro.observe(canvasEl);
+    } catch {}
+  }
+
+  const seekCanvasFromClientX = (clientX) => {
+    if (!canvasEl || !audioEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : duration;
+    if (dur > 0) {
+      audioEl.currentTime = pct * dur;
+      updateTimeDisplay(audioEl.currentTime, dur);
+      renderCanvasSpectrum();
+    }
+  };
+
+  if (canvasEl) {
+    canvasEl.addEventListener('pointerdown', (ev) => {
+      dragging = true;
+      try { canvasEl.setPointerCapture(ev.pointerId); } catch {}
+      seekCanvasFromClientX(ev.clientX);
+    });
+    canvasEl.addEventListener('pointermove', (ev) => {
+      if (dragging) seekCanvasFromClientX(ev.clientX);
+    });
+    const endDrag = () => { dragging = false; };
+    canvasEl.addEventListener('pointerup', endDrag);
+    canvasEl.addEventListener('pointercancel', endDrag);
+  }
+
+  const controller = {
+    stop() {
+      stopRaf();
+      if (ws && !useCanvasFallback) {
+        try { ws.stop(); } catch {}
+      }
+      if (audioEl) {
+        try {
+          audioEl.pause();
+          audioEl.currentTime = 0;
+        } catch {}
+      }
+      setPlayingState(false);
+      updateTimeDisplay(0, duration);
+      if (useCanvasFallback) renderCanvasSpectrum();
+    },
+  };
+  activeControllers.add(controller);
+
+  if (audioEl) {
+    audioEl.addEventListener('loadedmetadata', () => {
+      if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+        duration = audioEl.duration;
+        updateTimeDisplay(audioEl.currentTime || 0, duration);
+        if (useCanvasFallback) renderCanvasSpectrum();
+      }
+    });
+    audioEl.addEventListener('play', () => {
+      activeControllers.forEach((other) => {
+        if (other !== controller) other.stop();
+      });
+      setPlayingState(true);
+      if (useCanvasFallback) {
+        stopRaf();
+        rafId = requestAnimationFrame(tickCanvas);
+      }
+    });
+    audioEl.addEventListener('pause', () => {
+      stopRaf();
+      setPlayingState(false);
+      if (useCanvasFallback) renderCanvasSpectrum();
+    });
+    audioEl.addEventListener('ended', () => {
+      stopRaf();
+      try { audioEl.currentTime = 0; } catch {}
+      setPlayingState(false);
+      updateTimeDisplay(0, duration);
+      if (useCanvasFallback) renderCanvasSpectrum();
+    });
+    audioEl.addEventListener('timeupdate', () => {
+      if (useCanvasFallback) {
+        updateTimeDisplay(audioEl.currentTime || 0, audioEl.duration || duration);
+        renderCanvasSpectrum();
+      }
+    });
+  }
+
   try {
     ws = WaveSurfer.create({
       container: waveEl,
+      media: audioEl || undefined,
       url: audioUrl,
       height: Number(cfg.waveformHeightPx) || 68,
       waveColor: cfg.waveColor || '#64748b',
@@ -652,70 +889,105 @@ function initReader(section) {
       dragToSeek: true,
       fillParent: true,
     });
-  } catch (err) {
-    section.dataset.state = 'error';
-    if (statusEl) statusEl.textContent = 'Unable to initialize audio waveform.';
-    return;
+  } catch {
+    ws = null;
   }
 
-  activeInstances.add(ws);
-
-  ws.on('ready', (dur) => {
-    duration = Number.isFinite(dur) ? dur : ws.getDuration() || 0;
-    if (statusEl) statusEl.textContent = '';
-    btnEl.disabled = false;
-    updateTimeDisplay(ws.getCurrentTime() || 0, duration);
-  });
-
-  ws.on('play', () => {
-    activeInstances.forEach((other) => {
-      if (other !== ws && typeof other.isPlaying === 'function' && other.isPlaying()) {
-        try { other.stop(); } catch {}
-      }
+  if (ws) {
+    ws.on('ready', (dur) => {
+      duration = Number.isFinite(dur) && dur > 0 ? dur : (ws.getDuration() || (audioEl ? audioEl.duration : 0) || 0);
+      try {
+        const decoded = ws.getDecodedData && ws.getDecodedData();
+        if (decoded && decoded.numberOfChannels > 0) {
+          const ch = decoded.getChannelData(0);
+          const buckets = 96;
+          const blockSize = Math.max(1, Math.floor(ch.length / buckets));
+          const realPeaks = [];
+          let maxVal = 0.01;
+          for (let i = 0; i < buckets; i++) {
+            let peak = 0;
+            const start = i * blockSize;
+            const end = Math.min(ch.length, start + blockSize);
+            for (let j = start; j < end; j += 4) {
+              const v = Math.abs(ch[j]);
+              if (v > peak) peak = v;
+            }
+            if (peak > maxVal) maxVal = peak;
+            realPeaks.push(peak);
+          }
+          peaks = realPeaks.map((v) => Math.max(0.08, v / maxVal));
+        }
+      } catch {}
+      useCanvasFallback = false;
+      section.setAttribute('data-ar-mode', 'wavesurfer');
+      if (statusEl) statusEl.textContent = '';
+      btnEl.disabled = false;
+      updateTimeDisplay(ws.getCurrentTime() || 0, duration);
     });
-    setPlayingState(true);
-  });
 
-  ws.on('pause', () => {
-    setPlayingState(false);
-  });
+    ws.on('play', () => {
+      activeControllers.forEach((other) => {
+        if (other !== controller) other.stop();
+      });
+      setPlayingState(true);
+    });
 
-  ws.on('finish', () => {
-    try { ws.setTime(0); } catch {}
-    setPlayingState(false);
-    updateTimeDisplay(0, duration);
-  });
+    ws.on('pause', () => {
+      setPlayingState(false);
+    });
 
-  ws.on('timeupdate', (cur) => {
-    updateTimeDisplay(cur, duration || ws.getDuration() || 0);
-  });
+    ws.on('finish', () => {
+      try { ws.setTime(0); } catch {}
+      setPlayingState(false);
+      updateTimeDisplay(0, duration);
+    });
 
-  ws.on('seeking', (cur) => {
-    updateTimeDisplay(cur, duration || ws.getDuration() || 0);
-  });
+    ws.on('timeupdate', (cur) => {
+      updateTimeDisplay(cur, duration || ws.getDuration() || 0);
+    });
 
-  ws.on('interaction', (newTime) => {
-    updateTimeDisplay(newTime, duration || ws.getDuration() || 0);
-  });
+    ws.on('seeking', (cur) => {
+      updateTimeDisplay(cur, duration || ws.getDuration() || 0);
+    });
 
-  ws.on('error', () => {
-    section.dataset.state = 'error';
-    setPlayingState(false);
-    if (statusEl) statusEl.textContent = 'Could not load audio file.';
-  });
+    ws.on('interaction', (newTime) => {
+      updateTimeDisplay(newTime, duration || ws.getDuration() || 0);
+    });
+
+    ws.on('error', () => {
+      useCanvasFallback = true;
+      section.setAttribute('data-ar-mode', 'canvas');
+      if (statusEl) statusEl.textContent = '';
+      btnEl.disabled = false;
+      renderCanvasSpectrum();
+    });
+  }
 
   btnEl.addEventListener('click', () => {
-    if (!ws) return;
-    if (ws.isPlaying()) {
-      ws.stop();
-      setPlayingState(false);
-      updateTimeDisplay(0, duration || ws.getDuration() || 0);
-    } else {
-      const playPromise = ws.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          setPlayingState(false);
+    const playingNow = section.dataset.state === 'playing';
+    if (playingNow) {
+      controller.stop();
+      return;
+    }
+    if (ws && !useCanvasFallback) {
+      const p = ws.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          if (audioEl) {
+            useCanvasFallback = true;
+            section.setAttribute('data-ar-mode', 'canvas');
+            renderCanvasSpectrum();
+            const ap = audioEl.play();
+            if (ap && typeof ap.catch === 'function') ap.catch(() => setPlayingState(false));
+          } else {
+            setPlayingState(false);
+          }
         });
+      }
+    } else if (audioEl) {
+      const ap = audioEl.play();
+      if (ap && typeof ap.catch === 'function') {
+        ap.catch(() => setPlayingState(false));
       }
     }
   });
@@ -732,3 +1004,112 @@ if (document.readyState === 'loading') {
 }
 `;
 }
+
+/**
+ * Classic ES5-safe fallback embedded in `assets/site-fx.js` so Audio Reader spectrum &
+ * playback ALSO work if the exported HTML is opened directly via `file://` (where ES
+ * module `<script type="module">` is blocked by browser CORS policy).
+ */
+export function buildAudioReaderFallbackStaticJs(): string {
+  return `
+  /* Audio Reader Classic Zero-CORS Fallback (ensures spectrum & playback even on file://) */
+  (function(){
+    function fmtTime(sec){
+      if(!isFinite(sec) || sec < 0) return '0:00';
+      var t = Math.floor(sec), m = Math.floor(t / 60), s = t % 60;
+      return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+    function seededPeaks(seed, count){
+      var h = 2166136261, str = String(seed || 'audio');
+      for(var i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+      var out = [];
+      for(var k = 0; k < count; k++){
+        h ^= h << 13; h ^= h >>> 17; h ^= h << 5;
+        var r = ((h >>> 0) % 1000) / 1000;
+        var env = Math.sin((k / Math.max(1, count - 1)) * Math.PI);
+        out.push(Math.max(0.12, Math.min(0.96, (0.22 + 0.52 * env + 0.24 * Math.abs(Math.sin(k * 0.37 + r * 3.1))) * (0.68 + r * 0.42))));
+      }
+      return out;
+    }
+    function mountFallback(section){
+      if(!section || section.dataset.vslArMounted === '1') return;
+      section.dataset.vslArMounted = '1';
+      section.setAttribute('data-ar-mode', 'canvas');
+      var cfgEl = section.querySelector('script.vsl-ar-config');
+      var canvasEl = section.querySelector('[data-vsl-ar-canvas="true"]');
+      var audioEl = section.querySelector('[data-vsl-ar-audio="true"]');
+      var btnEl = section.querySelector('[data-vsl-ar-toggle="true"]');
+      var timeEl = section.querySelector('[data-vsl-ar-time="true"]');
+      if(!cfgEl || !canvasEl || !audioEl || !btnEl) return;
+      var cfg = {};
+      try { cfg = JSON.parse(cfgEl.textContent || '{}'); } catch(_e) { return; }
+      var url = typeof cfg.audioUrl === 'string' ? cfg.audioUrl.trim() : '';
+      if(!url) return;
+      if(!audioEl.getAttribute('src')) audioEl.setAttribute('src', url);
+      var peaks = seededPeaks(url + '|' + (cfg.title || ''), 96);
+      var raf = 0;
+      function draw(){
+        var rect = canvasEl.getBoundingClientRect();
+        var w = Math.max(120, Math.round(rect.width || 320));
+        var h = Math.max(32, Number(cfg.waveformHeightPx) || 68);
+        var dpr = Math.min(2, window.devicePixelRatio || 1);
+        if(canvasEl.width !== Math.round(w * dpr) || canvasEl.height !== Math.round(h * dpr)){
+          canvasEl.width = Math.round(w * dpr);
+          canvasEl.height = Math.round(h * dpr);
+        }
+        var ctx = canvasEl.getContext('2d');
+        if(!ctx) return;
+        ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, w, h);
+        var bw = Math.max(1, Number(cfg.barWidth) || 3);
+        var gap = Math.max(0, isFinite(Number(cfg.barGap)) ? Number(cfg.barGap) : 2);
+        var step = bw + gap;
+        var cnt = Math.max(12, Math.floor((w + gap) / step));
+        var dur = isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : 0;
+        var ratio = dur > 0 ? Math.max(0, Math.min(1, (audioEl.currentTime || 0) / dur)) : 0;
+        var playing = !audioEl.paused && !audioEl.ended;
+        var t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.008;
+        for(var i = 0; i < cnt; i++){
+          var amp = peaks[Math.min(peaks.length - 1, Math.floor((i / cnt) * peaks.length))] || 0.3;
+          if(playing) amp = Math.max(0.1, Math.min(0.98, amp + 0.08 * Math.sin(t + i * 0.45)));
+          var bh = Math.max(4, Math.round(amp * (h - 6)));
+          ctx.fillStyle = ((i + 0.5) / cnt) <= ratio ? (cfg.progressColor || '#38bdf8') : (cfg.waveColor || '#64748b');
+          ctx.fillRect(i * step, (h - bh) / 2, bw, bh);
+        }
+        ctx.restore();
+      }
+      function syncTime(){
+        var cur = audioEl.currentTime || 0;
+        var dur = isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : 0;
+        section.dataset.currentTime = cur.toFixed(2);
+        section.dataset.duration = dur.toFixed(2);
+        if(timeEl) timeEl.textContent = fmtTime(cur) + ' / ' + fmtTime(dur);
+      }
+      function tick(){
+        draw(); syncTime();
+        if(!audioEl.paused && !audioEl.ended) raf = requestAnimationFrame(tick); else raf = 0;
+      }
+      draw();
+      audioEl.addEventListener('loadedmetadata', function(){ syncTime(); draw(); });
+      audioEl.addEventListener('play', function(){ section.dataset.state = 'playing'; btnEl.setAttribute('aria-pressed', 'true'); if(!raf) raf = requestAnimationFrame(tick); });
+      audioEl.addEventListener('pause', function(){ section.dataset.state = 'idle'; btnEl.setAttribute('aria-pressed', 'false'); if(raf){ cancelAnimationFrame(raf); raf = 0; } draw(); });
+      audioEl.addEventListener('ended', function(){ audioEl.currentTime = 0; section.dataset.state = 'idle'; btnEl.setAttribute('aria-pressed', 'false'); syncTime(); draw(); });
+      canvasEl.addEventListener('click', function(ev){
+        var rect = canvasEl.getBoundingClientRect();
+        var pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+        if(isFinite(audioEl.duration) && audioEl.duration > 0){ audioEl.currentTime = pct * audioEl.duration; syncTime(); draw(); }
+      });
+      btnEl.disabled = false;
+      btnEl.addEventListener('click', function(){
+        if(!audioEl.paused){ audioEl.pause(); audioEl.currentTime = 0; syncTime(); draw(); }
+        else { var p = audioEl.play(); if(p && p.catch) p.catch(function(){}); }
+      });
+    }
+    setTimeout(function(){
+      document.querySelectorAll('[data-vsl-audio-reader="true"]').forEach(function(sec){
+        if(sec.dataset.vslArMounted !== '1') mountFallback(sec);
+      });
+    }, 450);
+  })();
+`;
+}
+

@@ -29,6 +29,18 @@ interface P5jsBlockEditorProps {
   onChange: (next: P5jsBlockConfig) => void;
 }
 
+let cachedP5SourcePromise: Promise<string | null> | null = null;
+function loadP5VendorSource(): Promise<string | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (!cachedP5SourcePromise) {
+    cachedP5SourcePromise = fetch('/vendor/p5.min.js', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.text() : null))
+      .then((txt) => (txt && txt.length > 10000 && !txt.trim().startsWith('<') ? txt : null))
+      .catch(() => null);
+  }
+  return cachedP5SourcePromise;
+}
+
 export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   value,
   siteSettings,
@@ -40,6 +52,9 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   );
   const [activeTab, setActiveTab] = useState<'code' | 'library' | 'presets'>('code');
   const [draftCode, setDraftCode] = useState<string>(cfg.code);
+  const [activeCode, setActiveCode] = useState<string>(cfg.code);
+  const [inlineP5Source, setInlineP5Source] = useState<string | null>(null);
+  const [p5Loaded, setP5Loaded] = useState(false);
   const [runVersion, setRunVersion] = useState(1);
   const [sketchError, setSketchError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -58,11 +73,24 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   const instanceIdRef = useRef(`p5-${Math.random().toString(36).slice(2, 9)}`);
 
   useEffect(() => {
+    let alive = true;
+    void loadP5VendorSource().then((src) => {
+      if (!alive) return;
+      setInlineP5Source(src);
+      setP5Loaded(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
     setLibrary(normalizeP5jsLibrary(siteSettings?.p5jsLibrary));
   }, [siteSettings?.p5jsLibrary]);
 
   useEffect(() => {
     setDraftCode(cfg.code);
+    setActiveCode(cfg.code);
   }, [cfg.code]);
 
   useEffect(() => {
@@ -120,10 +148,15 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   }, []);
 
   const previewSrcdoc = useMemo(
-    () => buildP5jsSandboxSrcdoc(cfg, p5VendorUrl, instanceIdRef.current),
-    // Only rebuild sandbox document when sketch code or stage visual runtime props change
+    () =>
+      buildP5jsSandboxSrcdoc(
+        { ...cfg, code: activeCode },
+        p5VendorUrl,
+        instanceIdRef.current,
+        inlineP5Source
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cfg.code, cfg.backgroundColor, cfg.transparentBackground, cfg.autoplay, p5VendorUrl]
+    [activeCode, cfg.backgroundColor, cfg.transparentBackground, cfg.autoplay, p5VendorUrl, inlineP5Source]
   );
 
   const persistLibrary = async (nextLib: P5jsSavedScript[], message: string) => {
@@ -146,8 +179,10 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   };
 
   const handleApplyCode = () => {
+    const nextCode = draftCode.trim() ? draftCode : cfg.code;
     setSketchError(null);
-    patch({ code: draftCode });
+    setActiveCode(nextCode);
+    patch({ code: nextCode });
     setRunVersion((v) => v + 1);
   };
 
@@ -163,12 +198,14 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
       backgroundColor: cfg.backgroundColor,
       heightPx: cfg.heightPx,
     });
+    setActiveCode(draftCode);
     patch({
       code: draftCode,
       libraryScriptId: saved.id,
       presetId: undefined,
       title: cfg.title || saved.name,
     });
+    setRunVersion((v) => v + 1);
     setSaveName(saved.name);
     await persistLibrary(nextLib, `Saved "${saved.name}" to p5.js Script Library.`);
   };
@@ -176,6 +213,7 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   const handleRecallLibraryScript = (script: P5jsSavedScript) => {
     setSketchError(null);
     setDraftCode(script.code);
+    setActiveCode(script.code);
     setSaveName(script.name);
     setSaveCategory(script.category || 'Custom');
     setSaveDescription(script.description || '');
@@ -204,6 +242,7 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
     if (!preset) return;
     setSketchError(null);
     setDraftCode(preset.code);
+    setActiveCode(preset.code);
     patch({
       presetId: preset.id,
       libraryScriptId: undefined,
@@ -226,6 +265,7 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
     const text = await file.text();
     const baseName = file.name.replace(/\.[^.]+$/, '');
     setDraftCode(text);
+    setActiveCode(text);
     setSaveName(baseName);
     setSketchError(null);
     patch({ code: text, title: baseName, presetId: undefined });
@@ -309,14 +349,20 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
           backgroundPosition: cfg.transparentBackground ? '0 0, 0 8px, 8px -8px, -8px 0' : undefined,
         }}
       >
-        <iframe
-          ref={iframeRef}
-          key={runVersion}
-          title={cfg.title || 'p5.js live preview'}
-          srcDoc={previewSrcdoc}
-          sandbox="allow-scripts"
-          className="w-full h-full border-0 block"
-        />
+        {!p5Loaded ? (
+          <div className="w-full h-full flex items-center justify-center text-xs font-mono text-slate-400">
+            Loading p5.js runtime…
+          </div>
+        ) : (
+          <iframe
+            ref={iframeRef}
+            key={`${runVersion}-${inlineP5Source ? 'inline' : 'url'}`}
+            title={cfg.title || 'p5.js live preview'}
+            srcDoc={previewSrcdoc}
+            sandbox="allow-scripts"
+            className="w-full h-full border-0 block"
+          />
+        )}
 
         {/* Overlay badges & fullscreen/restart controls */}
         <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 pointer-events-none">
@@ -368,6 +414,35 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
           {sketchError}
         </div>
       )}
+
+      {/* Quick Examples Bar */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+          Examples:
+        </span>
+        {P5JS_BUILTIN_PRESETS.map((preset) => {
+          const isSelected = cfg.presetId === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              data-testid={`p5js-quick-preset-${preset.id}`}
+              onClick={() => handleApplyPreset(preset.id)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                isSelected
+                  ? 'bg-pink-600 text-white border-pink-600'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-pink-400'
+              }`}
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
+                style={{ backgroundColor: preset.backgroundColor }}
+              />
+              <span>{preset.name}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {/* Layout & Display Controls */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
@@ -683,6 +758,7 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
                 <button
                   key={preset.id}
                   type="button"
+                  data-testid={`p5js-preset-card-${preset.id}`}
                   onClick={() => handleApplyPreset(preset.id)}
                   className={`text-left p-2.5 rounded-lg border transition-all cursor-pointer bg-white dark:bg-slate-900 ${
                     isSelected
@@ -691,14 +767,20 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                      {preset.name}
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-sm border border-slate-300 dark:border-slate-600 shrink-0"
+                        style={{ backgroundColor: preset.backgroundColor }}
+                      />
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        {preset.name}
+                      </span>
                     </span>
                     <span className="text-[10px] font-mono text-pink-600 dark:text-pink-400 shrink-0">
                       {preset.category}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
                     {preset.description}
                   </p>
                 </button>

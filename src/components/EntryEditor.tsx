@@ -112,6 +112,8 @@ import { Carousel3dBlockEditor } from './Carousel3dBlockEditor';
 import { createDefaultCarousel3dConfig } from '../utils/carousel3d';
 import { KineticTextBlockEditor } from './KineticTextBlockEditor';
 import { createDefaultKineticTextConfig } from '../utils/kineticTextAnimation';
+import { VinylMusicPlayerEditor } from './VinylMusicPlayerEditor';
+import { createDefaultVinylPlayerConfig } from '../utils/vinylMusicPlayer';
 import { buildRevisionBulletSummary } from '../utils/revisionDiff';
 import { ImgAutoParallaxControls, ImgAutoParallaxPreview } from './ImgAutoParallaxPreview';
 import { normalizeImgAutoParallaxConfig } from '../utils/imgAutoParallax';
@@ -292,6 +294,7 @@ const BLOCK_OPTIONS: Array<{
   { type: 'disintegrating_gallery', label: 'Disintegrating Gallery', group: 'Media & Embeds' },
   { type: 'flickity_slider', label: 'Flickity Slider', group: 'Media & Embeds' },
   { type: 'music_player', label: 'Music Player', group: 'Media & Embeds' },
+  { type: 'vinyl_player', label: 'Vinyl Music Player', group: 'Media & Embeds' },
   { type: 'audio_reader', label: 'Reader', group: 'Media & Embeds' },
   { type: 'media', label: 'Plyr Audio/Video', group: 'Media & Embeds' },
   { type: 'responsive_embed', label: 'Responsive Embed', group: 'Media & Embeds' },
@@ -641,7 +644,11 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                                                                                           ? {
                                                                                               p5jsBlock: createDefaultP5jsBlockConfig(),
                                                                                             }
-                                                                                          : type === 'audio_reader'
+                                                                                          : type === 'vinyl_player'
+                                                                                            ? {
+                                                                                                vinylPlayer: createDefaultVinylPlayerConfig(),
+                                                                                              }
+                                                                                            : type === 'audio_reader'
                                                                                             ? (() => {
                                                                                                 const firstAudio = state.media.find(
                                                                                                   (m) =>
@@ -1073,7 +1080,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 capitalize truncate">
-                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'video_stories' ? 'Video Stories (Swipe)' : child.type === 'carousel_3d' ? '3D Carousel' : child.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : child.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'p5js' ? 'p5.js Creative Canvas' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
+                  {cIdx + 1}. {child.type === 'bubble_animation' ? 'Floating Pets Animation' : child.type === 'video_hero' ? 'Video Hero' : child.type === 'video_stories' ? 'Video Stories (Swipe)' : child.type === 'carousel_3d' ? '3D Carousel' : child.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : child.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : child.type === 'fullscreen_media' ? 'Fullscreen Media Background' : child.type === 'p5js' ? 'p5.js Creative Canvas' : child.type === 'vinyl_player' ? 'Vinyl Music Player' : child.type === 'audio_reader' ? 'Reader' : child.type.replace(/_/g, ' ')}
                 </span>
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
@@ -2233,6 +2240,14 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
             onChange={(audioReader) => patchBlock({ audioReader })}
           />
         );
+      case 'vinyl_player':
+        return (
+          <VinylMusicPlayerEditor
+            value={block.data.vinylPlayer}
+            media={state.media}
+            onChange={(vinylPlayer) => patchBlock({ vinylPlayer })}
+          />
+        );
       case 'main_menu':
         return (
           <MainMenuBlockEditor
@@ -2611,7 +2626,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
                           {idx + 1}
                         </span>
                         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 capitalize truncate">
-                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'video_stories' ? 'Video Stories (Swipe)' : block.type === 'carousel_3d' ? '3D Carousel' : block.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : block.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'p5js' ? 'p5.js Creative Canvas' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
+                          {block.type === 'bubble_animation' ? 'Floating Pets Animation' : block.type === 'video_hero' ? 'Video Hero' : block.type === 'video_stories' ? 'Video Stories (Swipe)' : block.type === 'carousel_3d' ? '3D Carousel' : block.type === 'kinetic_text' ? 'Text Animation (36 Kinetic)' : block.type === 'main_menu' ? 'Main Menu (Radix + Reka)' : block.type === 'fullscreen_media' ? 'Fullscreen Media Background' : block.type === 'p5js' ? 'p5.js Creative Canvas' : block.type === 'vinyl_player' ? 'Vinyl Music Player' : block.type === 'audio_reader' ? 'Reader' : `${block.type.replace(/_/g, ' ')} block`}
                         </span>
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">

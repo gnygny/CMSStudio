@@ -156,7 +156,9 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [fallbackActive, setFallbackActive] = useState(false);
   const waveContainerRef = useRef<HTMLDivElement | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
 
   const audioItems = useMemo(() => media.filter(isAudioMediaItem), [media]);
@@ -188,15 +190,31 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
     setCurrentTime(0);
     setDuration(0);
     setLoadError(null);
+    setFallbackActive(false);
 
     if (!cfg.audioUrl) {
       return;
     }
 
     let disposed = false;
+    const mediaEl = audioElRef.current || undefined;
+    if (mediaEl) {
+      try {
+        mediaEl.pause();
+        mediaEl.currentTime = 0;
+        if (mediaEl.getAttribute('src') !== cfg.audioUrl) {
+          mediaEl.src = cfg.audioUrl;
+        }
+        mediaEl.load();
+      } catch {
+        // Ignore audio reset errors
+      }
+    }
+
     const ws = WaveSurfer.create({
       container,
       url: cfg.audioUrl,
+      media: mediaEl,
       height: cfg.waveformHeightPx,
       waveColor: cfg.waveColor,
       progressColor: cfg.progressColor,
@@ -215,8 +233,10 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
 
     ws.on('ready', (dur) => {
       if (disposed) return;
-      setDuration(Number.isFinite(dur) ? dur : ws.getDuration() || 0);
+      const d = Number.isFinite(dur) && dur > 0 ? dur : ws.getDuration() || mediaEl?.duration || 0;
+      setDuration(Number.isFinite(d) ? d : 0);
       setLoadError(null);
+      setFallbackActive(false);
     });
     ws.on('play', () => {
       if (!disposed) setIsPlaying(true);
@@ -246,7 +266,8 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
     ws.on('error', () => {
       if (disposed) return;
       setIsPlaying(false);
-      setLoadError('Could not decode or load this audio file.');
+      setFallbackActive(true);
+      setLoadError(null);
     });
 
     return () => {
@@ -294,18 +315,78 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
   ]);
 
   const handleTogglePlayStop = () => {
+    if (!cfg.audioUrl) return;
     const ws = wsRef.current;
-    if (!ws || !cfg.audioUrl) return;
+    const audioEl = audioElRef.current;
+    if (fallbackActive && audioEl) {
+      if (!audioEl.paused) {
+        audioEl.pause();
+        audioEl.currentTime = 0;
+        setIsPlaying(false);
+        setCurrentTime(0);
+      } else {
+        audioEl.play().then(
+          () => setIsPlaying(true),
+          () => setIsPlaying(false)
+        );
+      }
+      return;
+    }
+    if (!ws) return;
     if (ws.isPlaying()) {
       ws.stop();
       setIsPlaying(false);
       setCurrentTime(0);
     } else {
       ws.play().catch(() => {
-        setIsPlaying(false);
+        if (audioEl) {
+          audioEl.play().then(
+            () => {
+              setFallbackActive(true);
+              setIsPlaying(true);
+            },
+            () => setIsPlaying(false)
+          );
+        } else {
+          setIsPlaying(false);
+        }
       });
     }
   };
+
+  // Sync time/ended events from fallback <audio> element when fallbackActive is true
+  useEffect(() => {
+    const audioEl = audioElRef.current;
+    if (!audioEl || !fallbackActive) return;
+    const onTime = () => setCurrentTime(audioEl.currentTime || 0);
+    const onMeta = () => {
+      if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+        setDuration(audioEl.duration);
+      }
+    };
+    const onEnd = () => {
+      setIsPlaying(false);
+      setCurrentTime(0);
+    };
+    audioEl.addEventListener('timeupdate', onTime);
+    audioEl.addEventListener('loadedmetadata', onMeta);
+    audioEl.addEventListener('ended', onEnd);
+    return () => {
+      audioEl.removeEventListener('timeupdate', onTime);
+      audioEl.removeEventListener('loadedmetadata', onMeta);
+      audioEl.removeEventListener('ended', onEnd);
+    };
+  }, [fallbackActive]);
+
+  const fallbackBars = useMemo(() => {
+    let seed = 17;
+    const key = cfg.audioUrl || 'audio';
+    for (let i = 0; i < key.length; i++) seed = (seed * 31 + key.charCodeAt(i)) % 9973;
+    return Array.from({ length: 64 }, (_, i) => {
+      const v = Math.sin(i * 0.43 + seed) * 0.35 + Math.cos(i * 0.19 + seed * 0.5) * 0.25 + 0.52;
+      return Math.max(0.14, Math.min(0.96, v));
+    });
+  }, [cfg.audioUrl]);
 
   // Compute live preview button styles
   const btnPx = cfg.buttonSize === 'sm' ? 44 : cfg.buttonSize === 'lg' ? 62 : 52;
@@ -356,6 +437,7 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
 
   return (
     <div className={cardCls} data-testid="audio-reader-editor">
+      <audio ref={audioElRef} src={cfg.audioUrl || undefined} preload="metadata" className="hidden" />
       {/* Live Interactive WaveSurfer.js Preview */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
@@ -436,9 +518,46 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
                 <div
                   ref={waveContainerRef}
                   data-testid="audio-reader-preview-waveform"
-                  className="w-full cursor-pointer"
+                  className={`w-full cursor-pointer ${fallbackActive ? 'hidden' : ''}`}
                   style={{ minHeight: cfg.waveformHeightPx }}
                 />
+                {fallbackActive && cfg.audioUrl && (
+                  <div
+                    role="slider"
+                    aria-label="Audio spectrum seek bar"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(duration || 100)}
+                    aria-valuenow={Math.round(currentTime)}
+                    tabIndex={0}
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                      const audioEl = audioElRef.current;
+                      if (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+                        audioEl.currentTime = ratio * audioEl.duration;
+                        setCurrentTime(audioEl.currentTime);
+                      }
+                    }}
+                    className="w-full flex items-center cursor-pointer select-none"
+                    style={{ height: cfg.waveformHeightPx, gap: `${Math.max(1, cfg.barGap)}px` }}
+                  >
+                    {fallbackBars.map((h, i) => {
+                      const ratio = duration > 0 ? currentTime / duration : 0;
+                      const played = i / fallbackBars.length <= ratio;
+                      return (
+                        <span
+                          key={i}
+                          className="flex-1"
+                          style={{
+                            height: `${Math.round(h * 100)}%`,
+                            backgroundColor: played ? cfg.progressColor : cfg.waveColor,
+                            borderRadius: `${cfg.barRadius}px`,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
                 {!cfg.audioUrl && (
                   <div className="text-xs opacity-70 py-2">
                     Select an audio file from your Media Library below to render its waveform.

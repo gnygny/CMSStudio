@@ -33,6 +33,7 @@ import { renderCarousel3dStaticHtml } from './carousel3d';
 import { renderKineticTextStaticHtml } from './kineticTextAnimation';
 import { renderP5jsBlockStaticHtml } from './p5jsBlock';
 import { normalizeVfxImageEffect, renderVfxImageStaticHtml } from './vfxImageEffects';
+import { renderVinylPlayerStaticHtml } from './vinylMusicPlayer';
 import {
   normalizeImgAutoParallaxConfig,
   wrapImgWithAutoParallax,
@@ -889,6 +890,7 @@ export function renderBlocksToStaticHtml(
           const gap = Math.max(4, Math.min(36, Number(d.mosaicGapPx) || 14));
           const rowH = Math.max(110, Math.min(340, Number(d.mosaicRowHeightPx) || 180));
           const isPackery = Boolean(d.mosaicDraggableMasonry);
+          const isFullWidth = Boolean(d.mosaicFullWidth);
           const visitorDrag = isPackery && d.mosaicAllowVisitorDrag !== false;
           const stampFirst = isPackery && Boolean(d.mosaicStampFirst);
           const html = tiles
@@ -908,9 +910,9 @@ export function renderBlocksToStaticHtml(
             })
             .join('');
           const packeryBar = visitorDrag
-            ? `<div class="vsl-packery-toolbar"><span>Packery Draggable Masonry · Drag tiles to rearrange</span><button type="button" class="vsl-packery-reset" data-vsl-packery-reset="true">Reset Order</button></div>`
+            ? `<div class="vsl-packery-toolbar${isFullWidth ? ' is-full-width' : ''}"><span>Packery Draggable Masonry · Drag tiles to rearrange</span><button type="button" class="vsl-packery-reset" data-vsl-packery-reset="true">Reset Order</button></div>`
             : '';
-          return `${packeryBar}<div class="vsl-mosaic-grid${isPackery ? ' is-packery' : ''}${visitorDrag ? ' is-packery-draggable' : ''}" data-vsl-lightbox="true"${isPackery ? ` data-vsl-packery="true" data-packery-drag="${visitorDrag ? 'true' : 'false'}" data-packery-stamp="${stampFirst ? 'true' : 'false'}"` : ''} style="--vsl-mosaic-cols:${cols};--vsl-mosaic-gap:${gap}px;--vsl-mosaic-row:${rowH}px"${scrollAttr}>${html}</div>`;
+          return `${packeryBar}<div class="vsl-mosaic-grid${isPackery ? ' is-packery' : ''}${visitorDrag ? ' is-packery-draggable' : ''}${isFullWidth ? ' is-full-width' : ''}" data-vsl-lightbox="true"${isFullWidth ? ' data-mosaic-full-width="true"' : ''}${isPackery ? ` data-vsl-packery="true" data-packery-drag="${visitorDrag ? 'true' : 'false'}" data-packery-stamp="${stampFirst ? 'true' : 'false'}"` : ''} style="--vsl-mosaic-cols:${cols};--vsl-mosaic-gap:${gap}px;--vsl-mosaic-row:${rowH}px"${scrollAttr}>${html}</div>`;
         }
         case 'timeline': {
           const items = d.timelineItems || [];
@@ -2388,6 +2390,10 @@ export function renderBlocksToStaticHtml(
               }
             : undefined;
           return renderAudioReaderStaticHtml(ar, scrollAttr);
+        }
+
+        case 'vinyl_player': {
+          return renderVinylPlayerStaticHtml(d.vinylPlayer, mapUrl, scrollAttr);
         }
 
         case 'main_menu': {

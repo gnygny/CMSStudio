@@ -5,7 +5,10 @@ import {
   buildFullscreenMediaStaticJs,
 } from './fullscreenMedia';
 import { buildThreeJsSceneStaticCss } from './threeJsScene';
-import { buildAudioReaderStaticCss } from './audioReader';
+import {
+  buildAudioReaderFallbackStaticJs,
+  buildAudioReaderStaticCss,
+} from './audioReader';
 import {
   buildImgAutoParallaxStaticCss,
   buildImgAutoParallaxStaticJs,
@@ -17,6 +20,7 @@ import { buildCarousel3dStaticCss, buildCarousel3dStaticJs } from './carousel3d'
 import { buildKineticTextStaticCss, buildKineticTextStaticJs } from './kineticTextAnimation';
 import { buildP5jsStaticCss, buildP5jsStaticJs } from './p5jsBlock';
 import { buildVfxImageStaticCss, buildVfxImageStaticJs } from './vfxImageEffects';
+import { buildVinylPlayerStaticCss, buildVinylPlayerStaticJs } from './vinylMusicPlayer';
 
 export interface UiArcExportFeatureFlags {
   splitButton: boolean;
@@ -44,6 +48,7 @@ export interface UiArcExportFeatureFlags {
   kineticText?: boolean;
   p5js?: boolean;
   vfxImage?: boolean;
+  vinylPlayer?: boolean;
   themeSwitchAnimation: ThemeSwitchAnimation;
   themeSwitchDurationMs: number;
 }
@@ -527,6 +532,10 @@ figure.vsl-full-width-media figcaption { max-width: var(--max-w, 1120px); margin
 
   if (flags.vfxImage) {
     parts.push(buildVfxImageStaticCss());
+  }
+
+  if (flags.vinylPlayer) {
+    parts.push(buildVinylPlayerStaticCss());
   }
 
   return parts.join('\n');
@@ -1389,8 +1398,16 @@ export function buildUiArcStaticJs(flags: UiArcExportFeatureFlags): string {
     chunks.push(buildP5jsStaticJs());
   }
 
+  if (flags.audioReader) {
+    chunks.push(buildAudioReaderFallbackStaticJs());
+  }
+
   if (flags.vfxImage) {
     chunks.push(buildVfxImageStaticJs());
+  }
+
+  if (flags.vinylPlayer) {
+    chunks.push(buildVinylPlayerStaticJs());
   }
 
   return chunks.join('\n');

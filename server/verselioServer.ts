@@ -2711,7 +2711,8 @@ export async function startVerselioServer(
           !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'wavesurfer.esm.js')));
       const p5Missing =
         previewFeatures.hasP5js &&
-        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'p5.min.js'));
+        (!fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'p5.min.js')) ||
+          !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'p5-boot.js')));
       const needsBuild =
         vaultChangedSinceBuild ||
         threeMissing ||
