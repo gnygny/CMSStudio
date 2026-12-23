@@ -89,6 +89,7 @@ import {
 } from '../src/utils/customPointer';
 import { renderMainMenuStaticHtml } from '../src/utils/mainMenuBlock';
 import { collectP5jsExportFiles } from '../src/utils/p5jsBlock';
+import { buildMusicAnimatorStaticJs } from '../src/utils/musicAnimator';
 
 function resolveUiArcExportFlags(
   state: CmsStateBundle,
@@ -123,6 +124,7 @@ function resolveUiArcExportFlags(
     p5js: manifest.hasP5js,
     vfxImage: manifest.hasVfxImageEffects,
     vinylPlayer: manifest.hasVinylPlayer,
+    musicAnimator: manifest.hasMusicAnimator,
     themeSwitchAnimation: theme?.themeSwitchAnimation || 'circle-reveal',
     themeSwitchDurationMs: theme?.themeSwitchDurationMs || 520,
   };
@@ -3674,6 +3676,7 @@ function buildHtmlDocument(
     mapAssetUrl?: (url: string, depth?: string) => string;
     hasThreeJsScene?: boolean;
     hasAudioReader?: boolean;
+    hasMusicAnimator?: boolean;
   }
 ): string {
   const theme =
@@ -3995,6 +3998,10 @@ function buildHtmlDocument(
     docOpts?.hasAudioReader
       ? `\n  <script type="module" src="${depthPrefix}assets/audio-readers.js${vQuery}"></script>`
       : ''
+  }${
+    docOpts?.hasMusicAnimator
+      ? `\n  <script src="${depthPrefix}assets/music-animator.js${vQuery}" defer></script>`
+      : ''
   }
 </body>
 </html>`;
@@ -4162,6 +4169,11 @@ export async function buildStaticSiteZip(
     addText('assets/audio-readers.js', buildAudioReaderStaticModuleJs());
   }
 
+  // Bundle self-hosted strict-CSP Music Animator runtime ONLY when published content uses music_animator
+  if (deepAudit.manifest.hasMusicAnimator) {
+    addText('assets/music-animator.js', buildMusicAnimatorStaticJs());
+  }
+
   // Bundle self-hosted p5.js library & strict-CSP external sketch files ONLY when published content uses p5js
   if (deepAudit.manifest.hasP5js) {
     let p5SrcPath = path.resolve(process.cwd(), 'node_modules', 'p5', 'lib', 'p5.min.js');
@@ -4272,6 +4284,7 @@ export async function buildStaticSiteZip(
     mapAssetUrl,
     hasThreeJsScene: deepAudit.manifest.hasThreeJsScene,
     hasAudioReader: deepAudit.manifest.hasAudioReader,
+    hasMusicAnimator: deepAudit.manifest.hasMusicAnimator,
   };
   const searchIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 

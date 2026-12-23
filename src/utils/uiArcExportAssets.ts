@@ -21,6 +21,7 @@ import { buildKineticTextStaticCss, buildKineticTextStaticJs } from './kineticTe
 import { buildP5jsStaticCss, buildP5jsStaticJs } from './p5jsBlock';
 import { buildVfxImageStaticCss, buildVfxImageStaticJs } from './vfxImageEffects';
 import { buildVinylPlayerStaticCss, buildVinylPlayerStaticJs } from './vinylMusicPlayer';
+import { buildMusicAnimatorStaticCss } from './musicAnimator';
 
 export interface UiArcExportFeatureFlags {
   splitButton: boolean;
@@ -49,6 +50,7 @@ export interface UiArcExportFeatureFlags {
   p5js?: boolean;
   vfxImage?: boolean;
   vinylPlayer?: boolean;
+  musicAnimator?: boolean;
   themeSwitchAnimation: ThemeSwitchAnimation;
   themeSwitchDurationMs: number;
 }
@@ -536,6 +538,10 @@ figure.vsl-full-width-media figcaption { max-width: var(--max-w, 1120px); margin
 
   if (flags.vinylPlayer) {
     parts.push(buildVinylPlayerStaticCss());
+  }
+
+  if (flags.musicAnimator) {
+    parts.push(buildMusicAnimatorStaticCss());
   }
 
   return parts.join('\n');

@@ -77,6 +77,7 @@ export interface ExportFeatureManifest {
   hasP5js: boolean;
   hasVfxImageEffects: boolean;
   hasVinylPlayer: boolean;
+  hasMusicAnimator: boolean;
   modules: ExportModuleReport[];
   includedModulesCount: number;
   strippedModulesCount: number;
@@ -308,6 +309,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
   const hasP5js = blockSet.has('p5js');
   const hasVfxImageEffects = flags.vfxImage;
   const hasVinylPlayer = blockSet.has('vinyl_player');
+  const hasMusicAnimator = blockSet.has('music_animator');
 
   const modules: ExportModuleReport[] = [
     {
@@ -849,6 +851,17 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
       estimatedCssBytes: 6400,
       estimatedJsBytes: 5800,
     },
+    {
+      id: 'mod-music-animator',
+      label: 'Music Animator (45 Zero-Text Reactive Visualizations & Timeline)',
+      kind: 'block',
+      included: hasMusicAnimator,
+      reason: hasMusicAnimator
+        ? 'Used in published content (bundles assets/music-animator.js)'
+        : 'Not used in published entries — omitted',
+      estimatedCssBytes: 2800,
+      estimatedJsBytes: 24000,
+    },
   ];
 
   let estimatedSavedBytes = 0;
@@ -938,6 +951,7 @@ export function analyzeExportFeatures(state: CmsStateBundle): ExportFeatureManif
     hasP5js,
     hasVfxImageEffects,
     hasVinylPlayer,
+    hasMusicAnimator,
     modules,
     includedModulesCount,
     strippedModulesCount,

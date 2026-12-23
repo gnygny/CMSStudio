@@ -187,6 +187,7 @@ export const ALL_EPUB_BLOCK_TYPES: ContentBlockType[] = [
   'carousel_3d',
   'kinetic_text',
   'vinyl_player',
+  'music_animator',
 ];
 
 export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
@@ -247,6 +248,7 @@ export const EPUB_BLOCK_TYPE_LABELS: Record<ContentBlockType, string> = {
   carousel_3d: '3D Perspective Carousels',
   kinetic_text: 'Kinetic Text Animations',
   vinyl_player: 'Vinyl Record Music Players',
+  music_animator: 'Music Animators',
 };
 
 export function createDefaultEpubOptions(

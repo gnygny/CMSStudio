@@ -58,7 +58,8 @@ export type ContentBlockType =
   | 'carousel_3d'
   | 'kinetic_text'
   | 'p5js'
-  | 'vinyl_player';
+  | 'vinyl_player'
+  | 'music_animator';
 
 export interface FlexGallerySlide {
   id: string;
@@ -379,6 +380,7 @@ export interface ContentBlock {
     kineticText?: KineticTextConfig;
     p5jsBlock?: P5jsBlockConfig;
     vinylPlayer?: VinylPlayerConfig;
+    musicAnimator?: MusicAnimatorConfig;
     // Optional per-block responsive resizable frame settings
     blockFrame?: BlockResizableFrame;
   };
@@ -3428,6 +3430,122 @@ export interface VinylPlayerConfig {
   showDuration: boolean;
   tracks: VinylTrackItem[];
 }
+
+export type MusicAnimatorVisualId =
+  // 25 Core Signature Visuals (directly modeled on the user's reference illustrations, zero text)
+  | 'dna_helix'
+  | 'mixer_faders'
+  | 'ridgeline_peaks'
+  | 'radar_sweep'
+  | 'radial_pie_meter'
+  | 'internal_globe'
+  | 'dotted_orb'
+  | 'phase_vectorscope'
+  | 'treemap_blocks'
+  | 'tilted_grid_matrix'
+  | 'event_lanes'
+  | 'layered_dunes'
+  | 'flow_ribbon_brush'
+  | 'orbital_globe'
+  | 'contour_vortex'
+  | 'magnetic_dipoles'
+  | 'karman_vortex_street'
+  | 'polar_eq_rings'
+  | 'arc_tachometer'
+  | 'isometric_voxel_city'
+  | 'neural_synapse'
+  | 'target_array'
+  | 'step_sequencer_score'
+  | 'gravity_funnel'
+  | 'grain_nebula'
+  // 20 Additional Reactive Visuals built in the same calibrated aesthetic
+  | 'harmonic_spirograph'
+  | 'pendulum_wave_array'
+  | 'cymatics_chladni'
+  | 'voronoi_pulse_cells'
+  | 'lissajous_ribbon_knot'
+  | 'polar_aurora_curtain'
+  | 'seismic_drum_recorder'
+  | 'prism_refraction_beams'
+  | 'hex_honeycomb_eq'
+  | 'orbit_orrery_rings'
+  | 'moire_interference'
+  | 'waterfall_spectrogram'
+  | 'oscilloscope_ribbon_3d'
+  | 'constellation_mesh'
+  | 'pulse_rings_sonar'
+  | 'kinetic_bar_mirror'
+  | 'radial_string_harp'
+  | 'fluid_ripple_caustics'
+  | 'quantum_lattice_cube'
+  | 'laser_tunnel_rings';
+
+export type MusicAnimatorCategory =
+  | 'waves'
+  | 'geometry'
+  | 'meters'
+  | 'organic';
+
+export type MusicAnimatorPalettePreset =
+  | 'obsidian-amber'
+  | 'midnight-cyan'
+  | 'solar-crimson'
+  | 'emerald-telemetry'
+  | 'ultraviolet-noir'
+  | 'monochrome-lab'
+  | 'warm-linen';
+
+export type MusicAnimatorTransition =
+  | 'crossfade'
+  | 'slide'
+  | 'zoom-morph'
+  | 'wipe'
+  | 'iris';
+
+export interface MusicAnimatorTimelineClip {
+  id: string;
+  visualId: MusicAnimatorVisualId;
+  durationSec: number;
+  beatCount: number;
+  transition: MusicAnimatorTransition;
+  intensity: number;
+  speed: number;
+}
+
+export interface MusicAnimatorConfig {
+  activeVisualId: MusicAnimatorVisualId;
+  useTimeline: boolean;
+  timelineTrigger: 'time' | 'beats';
+  timelineLoop: boolean;
+  timelineAutoplay: boolean;
+  clips: MusicAnimatorTimelineClip[];
+  transitionStyle: MusicAnimatorTransition;
+  transitionDurationMs: number;
+  palettePreset: MusicAnimatorPalettePreset;
+  backgroundColor: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  transparentBackground: boolean;
+  fullWidth: boolean;
+  heightPx: number;
+  borderRadiusPx: number;
+  sensitivity: number;
+  smoothing: number;
+  beatPunch: number;
+  motionSpeed: number;
+  density: number;
+  glowIntensity: number;
+  ambientIdleMotion: boolean;
+  enableSwipe: boolean;
+  showNavArrows: boolean;
+  showDotBar: boolean;
+  showFullscreenButton: boolean;
+  showAudioSourceBadge: boolean;
+  listenToAllPageAudio: boolean;
+  fallbackAudioUrl: string;
+}
+
 
 
 

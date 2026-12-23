@@ -2713,11 +2713,15 @@ export async function startVerselioServer(
         previewFeatures.hasP5js &&
         (!fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'p5.min.js')) ||
           !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'p5-boot.js')));
+      const musicAnimatorMissing =
+        previewFeatures.hasMusicAnimator &&
+        !fs.existsSync(path.join(store.dirs.publicBuild, 'assets', 'music-animator.js'));
       const needsBuild =
         vaultChangedSinceBuild ||
         threeMissing ||
         audioReaderMissing ||
         p5Missing ||
+        musicAnimatorMissing ||
         !fs.existsSync(stylePath) ||
         !fs.existsSync(indexPath) ||
         !fs.existsSync(fxPath) ||

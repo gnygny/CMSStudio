@@ -34,6 +34,7 @@ import { renderKineticTextStaticHtml } from './kineticTextAnimation';
 import { renderP5jsBlockStaticHtml } from './p5jsBlock';
 import { normalizeVfxImageEffect, renderVfxImageStaticHtml } from './vfxImageEffects';
 import { renderVinylPlayerStaticHtml } from './vinylMusicPlayer';
+import { renderMusicAnimatorStaticHtml } from './musicAnimator';
 import {
   normalizeImgAutoParallaxConfig,
   wrapImgWithAutoParallax,
@@ -2394,6 +2395,10 @@ export function renderBlocksToStaticHtml(
 
         case 'vinyl_player': {
           return renderVinylPlayerStaticHtml(d.vinylPlayer, mapUrl, scrollAttr);
+        }
+
+        case 'music_animator': {
+          return renderMusicAnimatorStaticHtml(d.musicAnimator, mapUrl, scrollAttr);
         }
 
         case 'main_menu': {
