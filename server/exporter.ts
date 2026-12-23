@@ -157,6 +157,22 @@ function resolveDiskMediaPath(url: string, extraMediaDirs: string[] = []): strin
       }
     }
   }
+  if (
+    url.startsWith('/src/assets/videos/') ||
+    url === '/api/media/talking-avatar-woman.mp4' ||
+    url === '/api/media/talking-avatar-man.mp4'
+  ) {
+    const fname = path.basename(url);
+    if (!fname || fname === '.' || fname === '..') return null;
+    const roots = [process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter((r): r is string => Boolean(r));
+    for (const root of roots) {
+      const base = path.resolve(root, 'src', 'assets', 'videos');
+      const candidate = path.resolve(base, fname);
+      if (candidate.startsWith(base + path.sep) && fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
   if (url.startsWith('/api/media/file/')) {
     let rawName = '';
     try {

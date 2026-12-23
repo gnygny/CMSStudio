@@ -395,6 +395,9 @@ export function createDefaultBubbleAnimationConfig(): BubbleAnimationConfig {
     bgTransparent: true,
     bgColor: '#f8fafc',
     textColor: '#0f172a',
+    clickAudioEnabled: false,
+    clickAudioUrl: '',
+    clickAudioVolume: 0.85,
     showPricingCards: false,
     plans: [],
   };
@@ -410,6 +413,9 @@ export function normalizeBubbleAnimationConfig(raw?: Partial<BubbleAnimationConf
   const align =
     raw?.align === 'left' || raw?.align === 'right' || raw?.align === 'center' ? raw.align : def.align;
   const speechSide = raw?.speechSide === 'left' ? 'left' : 'right';
+  const rawAudioUrl = typeof raw?.clickAudioUrl === 'string' ? raw.clickAudioUrl.trim() : '';
+  const cleanedAudio = rawAudioUrl ? sanitizeMediaUrl(rawAudioUrl) : '';
+  const safeAudioUrl = cleanedAudio === '#' ? '' : cleanedAudio;
 
   return {
     ...def,
@@ -432,13 +438,19 @@ export function normalizeBubbleAnimationConfig(raw?: Partial<BubbleAnimationConf
     bgTransparent: raw?.bgTransparent !== false,
     bgColor: safeColor(raw?.bgColor, def.bgColor),
     textColor: safeColor(raw?.textColor, def.textColor),
+    clickAudioEnabled: Boolean(raw?.clickAudioEnabled),
+    clickAudioUrl: safeAudioUrl,
+    clickAudioVolume: clamp(Number(raw?.clickAudioVolume ?? def.clickAudioVolume ?? 0.85), 0.1, 1),
     // Never render legacy pricing cards inside Floating Pets Animation
     showPricingCards: false,
     plans: [],
   };
 }
 
-export function renderBubbleAnimationStaticHtml(raw?: Partial<BubbleAnimationConfig>): string {
+export function renderBubbleAnimationStaticHtml(
+  raw?: Partial<BubbleAnimationConfig>,
+  mapUrl?: (url: string) => string
+): string {
   const cfg = normalizeBubbleAnimationConfig(raw);
   const pet = normalizeFloatingPetType(cfg.petType);
   const preset = getFloatingPetPreset(pet);
@@ -456,12 +468,30 @@ export function renderBubbleAnimationStaticHtml(raw?: Partial<BubbleAnimationCon
       ? `<div class="vsl-pam-speech vsl-pam-speech-${esc(cfg.speechSide || 'right')}">${esc(cfg.speechText.trim())}</div>`
       : '';
 
-  return `<div class="vsl-bub-wrap vsl-bub-align-${esc(cfg.align || 'center')} vsl-bub-mood-${esc(cfg.mood || 'idle')}" data-vsl-bubbles="true" data-pet="${esc(pet)}" data-follow="${cfg.pointerFollow ? '1' : '0'}" data-mood="${esc(cfg.mood || 'idle')}" style="${bgStyle}--vsl-pam-size:${size}px;--vsl-pam-dur:${floatDur}s;--vsl-pam-accent:${esc(cfg.accentColor)};--vsl-pam-fg:${esc(cfg.textColor)};">
-    <div class="vsl-pam-stage vsl-pam-dir-${esc(cfg.speechSide || 'right')}">
-      <div class="vsl-pam-actor" role="img" aria-label="Animated ${esc(preset.label)}">
+  const rawResolvedAudio =
+    cfg.clickAudioEnabled && cfg.clickAudioUrl
+      ? mapUrl
+        ? mapUrl(cfg.clickAudioUrl)
+        : cfg.clickAudioUrl
+      : '';
+  const audioSrc = rawResolvedAudio ? sanitizeMediaUrl(rawResolvedAudio) : '';
+  const hasClickAudio = Boolean(cfg.clickAudioEnabled && audioSrc && audioSrc !== '#');
+  const vol = clamp(Number(cfg.clickAudioVolume ?? 0.85), 0.1, 1).toFixed(2);
+
+  const actorHtml = hasClickAudio
+    ? `<button type="button" class="vsl-pam-actor vsl-pam-actor-btn has-audio" data-vsl-pet-trigger="true" aria-label="Click ${esc(preset.label)} to play audio" title="Click to play audio">
         ${svgHtml}
         ${shadowHtml}
-      </div>
+      </button>
+      <audio class="vsl-pam-audio" data-vsl-pet-audio="true" preload="metadata" src="${esc(audioSrc)}"></audio>`
+    : `<div class="vsl-pam-actor" role="img" aria-label="Animated ${esc(preset.label)}">
+        ${svgHtml}
+        ${shadowHtml}
+      </div>`;
+
+  return `<div class="vsl-bub-wrap vsl-bub-align-${esc(cfg.align || 'center')} vsl-bub-mood-${esc(cfg.mood || 'idle')}" data-vsl-bubbles="true" data-pet="${esc(pet)}" data-follow="${cfg.pointerFollow ? '1' : '0'}" data-mood="${esc(cfg.mood || 'idle')}" data-click-audio="${hasClickAudio ? '1' : '0'}"${hasClickAudio ? ` data-audio-volume="${vol}"` : ''} style="${bgStyle}--vsl-pam-size:${size}px;--vsl-pam-dur:${floatDur}s;--vsl-pam-accent:${esc(cfg.accentColor)};--vsl-pam-fg:${esc(cfg.textColor)};">
+    <div class="vsl-pam-stage vsl-pam-dir-${esc(cfg.speechSide || 'right')}">
+      ${actorHtml}
       ${speechHtml}
     </div>
   </div>`;

@@ -77,6 +77,8 @@ export const MusicAnimatorBlockEditor: React.FC<MusicAnimatorBlockEditorProps> =
 
   const [galleryFilter, setGalleryFilter] = useState<GalleryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [paletteFilter, setPaletteFilter] = useState<'all' | 'dark' | 'vivid' | 'cool' | 'warm' | 'editorial'>('all');
+  const [paletteSearch, setPaletteSearch] = useState('');
   const [settingsTab, setSettingsTab] = useState<'style' | 'audio' | 'layout'>('style');
   const [selectedClipIdx, setSelectedClipIdx] = useState<number>(0);
   const [timelinePlaying, setTimelinePlaying] = useState<boolean>(cfg.timelineAutoplay);
@@ -646,6 +648,20 @@ export const MusicAnimatorBlockEditor: React.FC<MusicAnimatorBlockEditorProps> =
             </button>
           )}
 
+          <label
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 cursor-pointer hover:border-amber-500/60"
+            title="Expand Music Animator edge-to-edge across the full viewport width"
+          >
+            <input
+              type="checkbox"
+              data-testid="ma-fullwidth-toggle"
+              checked={cfg.fullWidth}
+              onChange={(e) => patch({ fullWidth: e.target.checked })}
+              className="rounded accent-amber-500"
+            />
+            <span>Full Width</span>
+          </label>
+
           <button
             type="button"
             onClick={() => {
@@ -1142,21 +1158,68 @@ export const MusicAnimatorBlockEditor: React.FC<MusicAnimatorBlockEditorProps> =
 
         {settingsTab === 'style' && (
           <div className="space-y-3">
-            <div>
-              <span className={labelCls}>Curated Palettes</span>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 mt-1.5">
-                {MUSIC_ANIMATOR_PALETTES.map((p) => (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className={labelCls}>
+                    40 Color &amp; Palette Themes
+                  </span>
+                  {(
+                    [
+                      ['all', `All (${MUSIC_ANIMATOR_PALETTES.length})`],
+                      ['dark', 'Studio Dark'],
+                      ['vivid', 'Vivid'],
+                      ['cool', 'Cool'],
+                      ['warm', 'Warm'],
+                      ['editorial', 'Editorial Light'],
+                    ] as const
+                  ).map(([cat, lbl]) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setPaletteFilter(cat)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition cursor-pointer ${
+                        paletteFilter === cat
+                          ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative w-full sm:w-40">
+                  <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={paletteSearch}
+                    onChange={(e) => setPaletteSearch(e.target.value)}
+                    placeholder="Filter 40 palettes…"
+                    className="w-full pl-6 pr-2 py-1 text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+              <div
+                data-testid="ma-palette-grid"
+                className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-8 gap-1.5 max-h-56 overflow-y-auto pr-1"
+              >
+                {MUSIC_ANIMATOR_PALETTES.filter((p) => {
+                  if (paletteFilter !== 'all' && p.category !== paletteFilter) return false;
+                  const q = paletteSearch.trim().toLowerCase();
+                  return !q || p.label.toLowerCase().includes(q) || p.id.includes(q);
+                }).map((p) => (
                   <button
                     key={p.id}
                     type="button"
+                    data-testid={`ma-palette-btn-${p.id}`}
                     onClick={() => applyPalettePreset(p.id)}
-                    className={`flex flex-col items-start gap-1 p-1.5 rounded-lg border text-left transition ${
+                    className={`flex flex-col items-start gap-1 p-1.5 rounded-lg border text-left transition cursor-pointer ${
                       cfg.palettePreset === p.id
-                        ? 'border-amber-500 bg-amber-500/10'
+                        ? 'border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/40'
                         : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
                     }`}
                   >
-                    <div className="flex items-center gap-1 w-full">
+                    <div className="flex items-center gap-0.5 w-full">
                       {[p.bg, p.primary, p.secondary, p.accent].map((col, idx) => (
                         <span
                           key={idx}

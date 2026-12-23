@@ -22,7 +22,10 @@ import { buildGeometricClipPath } from './masks';
 import { renderVideoHeroStaticHtml } from './videoHero';
 import { renderFullscreenMediaStaticHtml } from './fullscreenMedia';
 import { renderThreeJsSceneStaticHtml } from './threeJsScene';
-import { renderAudioReaderStaticHtml } from './audioReader';
+import {
+  renderAudioReaderStaticHtml,
+  resolveAudioReaderTalkingVideoUrl,
+} from './audioReader';
 import {
   isAnimatedGradientVariant,
   renderAnimatedGradientLayerHtml,
@@ -2295,7 +2298,7 @@ export function renderBlocksToStaticHtml(
         }
 
         case 'bubble_animation':
-          return renderBubbleAnimationStaticHtml(d.bubbleAnimation);
+          return renderBubbleAnimationStaticHtml(d.bubbleAnimation, mapUrl);
 
         case 'lottie': {
           const lb = d.lottieBlock
@@ -2390,7 +2393,12 @@ export function renderBlocksToStaticHtml(
                 audioUrl: d.audioReader.audioUrl ? mapUrl(d.audioReader.audioUrl) : '',
               }
             : undefined;
-          return renderAudioReaderStaticHtml(ar, scrollAttr);
+          const rawAvatarUrl =
+            ar && ar.talkingAvatarEnabled !== false
+              ? resolveAudioReaderTalkingVideoUrl(ar)
+              : '';
+          const mappedAvatarUrl = rawAvatarUrl ? mapUrl(rawAvatarUrl) : undefined;
+          return renderAudioReaderStaticHtml(ar, scrollAttr, mappedAvatarUrl);
         }
 
         case 'vinyl_player': {

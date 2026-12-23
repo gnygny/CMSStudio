@@ -20,6 +20,7 @@ export interface MusicAnimatorVisualMeta {
 export interface MusicAnimatorPaletteDef {
   id: MusicAnimatorPalettePreset;
   label: string;
+  category: 'dark' | 'vivid' | 'cool' | 'warm' | 'editorial';
   bg: string;
   primary: string;
   secondary: string;
@@ -39,62 +40,53 @@ export interface MusicAnimatorComboPreset {
 }
 
 export const MUSIC_ANIMATOR_PALETTES: MusicAnimatorPaletteDef[] = [
-  {
-    id: 'obsidian-amber',
-    label: 'Obsidian & Amber',
-    bg: '#0b0e14',
-    primary: '#6f87c4',
-    secondary: '#374c7c',
-    accent: '#e5a324',
-  },
-  {
-    id: 'midnight-cyan',
-    label: 'Midnight Cyan',
-    bg: '#070c14',
-    primary: '#38bdf8',
-    secondary: '#1d4ed8',
-    accent: '#f59e0b',
-  },
-  {
-    id: 'solar-crimson',
-    label: 'Solar Flare',
-    bg: '#100a0d',
-    primary: '#fb7185',
-    secondary: '#7c2d12',
-    accent: '#fbbf24',
-  },
-  {
-    id: 'emerald-telemetry',
-    label: 'Emerald Lab',
-    bg: '#08100d',
-    primary: '#34d399',
-    secondary: '#115e59',
-    accent: '#facc15',
-  },
-  {
-    id: 'ultraviolet-noir',
-    label: 'Ultraviolet Noir',
-    bg: '#0b0915',
-    primary: '#a78bfa',
-    secondary: '#4338ca',
-    accent: '#f472b6',
-  },
-  {
-    id: 'monochrome-lab',
-    label: 'Monochrome Silver',
-    bg: '#0c0d10',
-    primary: '#cbd5e1',
-    secondary: '#475569',
-    accent: '#ffffff',
-  },
-  {
-    id: 'warm-linen',
-    label: 'Warm Studio Paper',
-    bg: '#f5f1e8',
-    primary: '#233b7a',
-    secondary: '#7b8aa8',
-    accent: '#d97706',
-  },
+  // 1–10: Signature Studio & Telemetry Darks
+  { id: 'obsidian-amber', label: 'Obsidian & Amber', category: 'dark', bg: '#0b0e14', primary: '#6f87c4', secondary: '#374c7c', accent: '#e5a324' },
+  { id: 'midnight-cyan', label: 'Midnight Cyan', category: 'cool', bg: '#070c14', primary: '#38bdf8', secondary: '#1d4ed8', accent: '#f59e0b' },
+  { id: 'solar-crimson', label: 'Solar Flare', category: 'warm', bg: '#100a0d', primary: '#fb7185', secondary: '#7c2d12', accent: '#fbbf24' },
+  { id: 'emerald-telemetry', label: 'Emerald Lab', category: 'cool', bg: '#08100d', primary: '#34d399', secondary: '#115e59', accent: '#facc15' },
+  { id: 'ultraviolet-noir', label: 'Ultraviolet Noir', category: 'vivid', bg: '#0b0915', primary: '#a78bfa', secondary: '#4338ca', accent: '#f472b6' },
+  { id: 'monochrome-lab', label: 'Monochrome Silver', category: 'dark', bg: '#0c0d10', primary: '#cbd5e1', secondary: '#475569', accent: '#ffffff' },
+  { id: 'warm-linen', label: 'Warm Studio Paper', category: 'editorial', bg: '#f5f1e8', primary: '#233b7a', secondary: '#7b8aa8', accent: '#d97706' },
+  { id: 'arctic-ice', label: 'Arctic Ice', category: 'cool', bg: '#08121c', primary: '#7dd3fc', secondary: '#0284c7', accent: '#e0f2fe' },
+  { id: 'tokyo-neon', label: 'Tokyo Neon', category: 'vivid', bg: '#0c0617', primary: '#f43f5e', secondary: '#6d28d9', accent: '#22d3ee' },
+  { id: 'blood-moon', label: 'Blood Moon', category: 'warm', bg: '#130709', primary: '#ef4444', secondary: '#7f1d1d', accent: '#fca5a5' },
+
+  // 11–20: Organic, Architectural & Warm Metallic
+  { id: 'forest-moss', label: 'Forest Moss', category: 'dark', bg: '#09120c', primary: '#4ade80', secondary: '#166534', accent: '#bef264' },
+  { id: 'sahara-gold', label: 'Sahara Gold', category: 'warm', bg: '#141008', primary: '#f59e0b', secondary: '#92400e', accent: '#fef08a' },
+  { id: 'cobalt-blueprint', label: 'Cobalt Blueprint', category: 'cool', bg: '#091633', primary: '#60a5fa', secondary: '#1e40af', accent: '#f8fafc' },
+  { id: 'sakura-dusk', label: 'Sakura Dusk', category: 'vivid', bg: '#160d14', primary: '#f9a8d4', secondary: '#9d174d', accent: '#fde68a' },
+  { id: 'acid-lime', label: 'Acid Lime', category: 'vivid', bg: '#0a0f08', primary: '#a3e635', secondary: '#3f6212', accent: '#22d3ee' },
+  { id: 'deep-abyss', label: 'Deep Abyss', category: 'cool', bg: '#040a14', primary: '#0ea5e9', secondary: '#1e3a8a', accent: '#2dd4bf' },
+  { id: 'copper-foundry', label: 'Copper Foundry', category: 'warm', bg: '#130c09', primary: '#ea8c55', secondary: '#7c2d12', accent: '#fde047' },
+  { id: 'vapor-orchid', label: 'Vapor Orchid', category: 'vivid', bg: '#12091c', primary: '#e879f9', secondary: '#701a75', accent: '#38bdf8' },
+  { id: 'glacier-mint', label: 'Glacier Mint', category: 'cool', bg: '#071414', primary: '#5eead4', secondary: '#0f766e', accent: '#a5f3fc' },
+  { id: 'terracotta-clay', label: 'Terracotta Clay', category: 'warm', bg: '#19100c', primary: '#fb923c', secondary: '#9a3412', accent: '#fef3c7' },
+
+  // 21–30: Mastering Console, Retro CRT & Velvet
+  { id: 'crimson-velvet', label: 'Crimson Velvet', category: 'warm', bg: '#14080e', primary: '#e11d48', secondary: '#881337', accent: '#fda4af' },
+  { id: 'electric-indigo', label: 'Electric Indigo', category: 'vivid', bg: '#090b1d', primary: '#818cf8', secondary: '#3730a3', accent: '#34d399' },
+  { id: 'phosphor-crt', label: 'Phosphor CRT', category: 'dark', bg: '#051008', primary: '#22c55e', secondary: '#14532d', accent: '#86efac' },
+  { id: 'champagne-noir', label: 'Champagne Noir', category: 'dark', bg: '#11100e', primary: '#e7d2a8', secondary: '#78684e', accent: '#ffffff' },
+  { id: 'nordic-frost', label: 'Nordic Frost', category: 'editorial', bg: '#edf2f7', primary: '#1e3a5f', secondary: '#64748b', accent: '#0284c7' },
+  { id: 'ember-forge', label: 'Ember Forge', category: 'warm', bg: '#120906', primary: '#f97316', secondary: '#7c2d12', accent: '#facc15' },
+  { id: 'teal-telemetry', label: 'Teal Telemetry', category: 'cool', bg: '#071316', primary: '#14b8a6', secondary: '#115e59', accent: '#f97316' },
+  { id: 'lavender-haze', label: 'Lavender Haze', category: 'vivid', bg: '#110e1b', primary: '#c4b5fd', secondary: '#5b21b6', accent: '#f9a8d4' },
+  { id: 'graphite-lime', label: 'Graphite & Lime', category: 'dark', bg: '#121417', primary: '#84cc16', secondary: '#3f4852', accent: '#f8fafc' },
+  { id: 'sunset-coral', label: 'Sunset Coral', category: 'warm', bg: '#180d10', primary: '#ff7b6b', secondary: '#9f1239', accent: '#fcd34d' },
+
+  // 31–40: Jewel Tones, Editorial Print & Tactical
+  { id: 'jade-dynasty', label: 'Jade Dynasty', category: 'cool', bg: '#061410', primary: '#10b981', secondary: '#065f46', accent: '#fde047' },
+  { id: 'royal-amethyst', label: 'Royal Amethyst', category: 'vivid', bg: '#10081a', primary: '#c084fc', secondary: '#581c87', accent: '#fbbf24' },
+  { id: 'storm-slate', label: 'Storm Slate', category: 'dark', bg: '#0e131a', primary: '#94a3b8', secondary: '#334155', accent: '#38bdf8' },
+  { id: 'golden-hour', label: 'Golden Hour', category: 'warm', bg: '#17110a', primary: '#fbbf24', secondary: '#b45309', accent: '#fb7185' },
+  { id: 'cyber-magenta', label: 'Cyber Magenta', category: 'vivid', bg: '#110614', primary: '#ec4899', secondary: '#831843', accent: '#22d3ee' },
+  { id: 'olive-tactical', label: 'Olive Tactical', category: 'dark', bg: '#0f120b', primary: '#a3b18a', secondary: '#3a4a2c', accent: '#e9c46a' },
+  { id: 'iceberg-steel', label: 'Iceberg Steel', category: 'cool', bg: '#0b131b', primary: '#93c5fd', secondary: '#1d4ed8', accent: '#67e8f9' },
+  { id: 'rose-quartz', label: 'Rose Quartz', category: 'editorial', bg: '#fdf2f4', primary: '#be123c', secondary: '#9f6b7a', accent: '#d97706' },
+  { id: 'matrix-emerald', label: 'Matrix Emerald', category: 'dark', bg: '#040d07', primary: '#16a34a', secondary: '#14532d', accent: '#4ade80' },
+  { id: 'ivory-charcoal', label: 'Ivory & Charcoal', category: 'editorial', bg: '#faf8f5', primary: '#18181b', secondary: '#71717a', accent: '#e11d48' },
 ];
 
 export const MUSIC_ANIMATOR_PALETTE_MAP: Record<MusicAnimatorPalettePreset, MusicAnimatorPaletteDef> =

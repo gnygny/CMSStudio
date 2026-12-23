@@ -19,25 +19,32 @@ import {
 } from 'lucide-react';
 import type {
   MediaItem,
+  VinylDeckMode,
   VinylHighlightStyle,
   VinylLabelStyle,
   VinylPlayerConfig,
   VinylSideMode,
   VinylThemePreset,
+  VinylTonearmFinish,
   VinylTrackItem,
   VinylTransitionStyle,
+  VinylTurntableFinish,
 } from '../types/cms';
 import {
+  VINYL_DECK_MODES,
   VINYL_HIGHLIGHT_STYLES,
   VINYL_LABEL_STYLES,
   VINYL_SERIF_FONTS,
   VINYL_SIDE_MODES,
   VINYL_THEME_PRESETS,
+  VINYL_TONEARM_FINISHES,
   VINYL_TRANSITION_STYLES,
+  VINYL_TURNTABLE_FINISHES,
   buildVinylPlayerStaticCss,
   formatVinylTime,
   generateVinylWaveformBars,
   normalizeVinylPlayerConfig,
+  renderTurntableDeckSvg,
   renderVinylCenterLabelSvg,
 } from '../utils/vinylMusicPlayer';
 import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
@@ -73,6 +80,8 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
   const [swapTick, setSwapTick] = useState(0);
   const [editingTrackIdx, setEditingTrackIdx] = useState(0);
   const [railThumbStyle, setRailThumbStyle] = useState<{ y: number; h: number }>({ y: 0, h: 42 });
+  const [ttPitchPct, setTtPitchPct] = useState(0);
+  const [ttPowerOn, setTtPowerOn] = useState(true);
 
   const [mediaPicker, setMediaPicker] = useState<{
     open: boolean;
@@ -103,6 +112,14 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
   const ghostLabelSvg = useMemo(
     () => (ghostTrack ? renderVinylCenterLabelSvg(ghostTrack) : ''),
     [ghostTrack]
+  );
+  const turntableSvgs = useMemo(
+    () =>
+      renderTurntableDeckSvg(
+        cfg,
+        `ed_${cfg.turntableFinish}_${cfg.turntableTonearmFinish}`.replace(/[^a-zA-Z0-9_]/g, '')
+      ),
+    [cfg]
   );
 
   useEffect(() => {
@@ -196,6 +213,9 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
   };
 
   const togglePlay = () => {
+    if (!ttPowerOn && cfg.deckMode === 'turntable') {
+      setTtPowerOn(true);
+    }
     if (isPlaying) {
       try {
         audioRef.current?.pause();
@@ -207,6 +227,17 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
       playAudio(activeTrack);
     }
   };
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    const rate = Math.max(0.75, Math.min(1.35, 1 + ttPitchPct / 100));
+    try {
+      el.playbackRate = rate;
+    } catch {
+      // ignore
+    }
+  }, [ttPitchPct]);
 
   const handleSelectTrack = (nextIdx: number, direction: number, autoPlay = false) => {
     const wrapped = ((nextIdx % tracks.length) + tracks.length) % tracks.length;
@@ -357,7 +388,10 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
 
   const duration = !useSimClock && audioDuration > 0.5 ? audioDuration : activeTrack.durationSec || 60;
   const progressRatio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
-  const spinSec = (60 / Math.max(12, cfg.vinylSpinRpm || 33.3)).toFixed(3);
+  const effectiveRpm = Math.max(12, (cfg.vinylSpinRpm || 33.3) * (1 + ttPitchPct / 100));
+  const spinSec = (60 / effectiveRpm).toFixed(3);
+  const deckMode: VinylDeckMode = cfg.deckMode === 'turntable' ? 'turntable' : 'sleeve-vinyl';
+  const is45Rpm = (cfg.vinylSpinRpm || 33.3) >= 40;
   const showSide = cfg.sideMode !== 'none';
   const showTabs = cfg.sideMode === 'switchable';
   const showCovers = cfg.sideMode === 'switchable' || cfg.sideMode === 'covers' || cfg.sideMode === 'split';
@@ -383,14 +417,47 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
               Vinyl Atelier Music Player
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Animated vinyl slide-out &amp; specular light spin · custom per-track labels · 3-per-row rise-up covers · magnetic rail playlist
+              {deckMode === 'turntable'
+                ? 'Direct-drive turntable deck · animated S-curved tonearm & spinning strobe platter'
+                : 'Animated vinyl slide-out & specular light spin · 3-per-row rise-up covers · magnetic rail playlist'}
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-          <span>{tracks.length} tracks</span>
-          <span>·</span>
-          <span>{cfg.transitionStyle}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
+            role="group"
+            aria-label="Player deck animation mode"
+          >
+            {VINYL_DECK_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                data-testid={`vinyl-deckmode-${m.id}`}
+                aria-pressed={deckMode === m.id}
+                onClick={() => patch({ deckMode: m.id })}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                  deckMode === m.id
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="vinyl-header-fullwidth-toggle"
+              checked={cfg.fullWidth}
+              onChange={(e) => patch({ fullWidth: e.target.checked })}
+            />
+            <span>Full Width</span>
+          </label>
+          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            {tracks.length} tracks
+          </span>
         </div>
       </div>
 
@@ -398,12 +465,17 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
       <div
         ref={rootRef}
         data-testid="vinyl-player-live-preview"
-        className={`vsl-vp-root${cfg.transparentBackground ? ' is-transparent' : ''} vsl-vp-side-${cfg.sidePosition} vsl-vp-mode-${cfg.sideMode} vsl-vp-hl-${cfg.activeTrackHighlight} vsl-vp-tr-${cfg.transitionStyle}`}
-        data-state={isPlaying ? 'playing' : 'paused'}
+        data-deck-mode={deckMode}
+        className={`vsl-vp-root${cfg.fullWidth ? ' is-full-width' : ''}${cfg.transparentBackground ? ' is-transparent' : ''} vsl-vp-deckmode-${deckMode} vsl-vp-side-${cfg.sidePosition} vsl-vp-mode-${cfg.sideMode} vsl-vp-hl-${cfg.activeTrackHighlight} vsl-vp-tr-${cfg.transitionStyle}`}
+        data-state={isPlaying && ttPowerOn ? 'playing' : 'paused'}
         data-active-idx={safeActiveIdx}
         style={
           {
             margin: 0,
+            width: '100%',
+            maxWidth: '100%',
+            left: 'auto',
+            right: 'auto',
             '--vsl-vp-bg': cfg.transparentBackground ? 'transparent' : cfg.surfaceColor,
             '--vsl-vp-ink': cfg.inkColor,
             '--vsl-vp-muted': cfg.mutedColor,
@@ -418,6 +490,9 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
             '--vsl-vp-spin-s': `${spinSec}s`,
             '--vsl-vp-sheen': cfg.vinylReflectionIntensity.toFixed(2),
             '--vsl-vp-vinyl-color': activeTrack.vinylColor || '#111111',
+            '--vsl-vp-tt-strobe': cfg.turntableStrobeColor || '#ef4444',
+            '--vsl-vp-tt-power': cfg.turntablePowerLedColor || '#22c55e',
+            '--vsl-vp-arm-track': `${(progressRatio * 15).toFixed(2)}deg`,
             backgroundImage: cfg.transparentBackground
               ? 'linear-gradient(45deg, rgba(148,163,184,0.14) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.14) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.14) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.14) 75%)'
               : undefined,
@@ -443,13 +518,140 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
         <div className="vsl-vp-layout">
           {/* Main Vinyl Deck + Waveform + Transport */}
           <div className="vsl-vp-main">
-            <div className="vsl-vp-stage">
-              <div className="vsl-vp-deck-host">
-                {ghostTrack && swapDir && (
+            {deckMode === 'turntable' ? (
+              <div className="vsl-vp-stage vsl-vp-stage-turntable">
+                <div
+                  className={`vsl-vp-tt-unit vsl-vp-tt-finish-${cfg.turntableFinish || 'brushed-silver'}${!ttPowerOn ? ' is-power-off' : ''}`}
+                  data-testid="vinyl-preview-turntable"
+                  data-rpm={is45Rpm ? '45' : '33'}
+                >
                   <div
-                    key={`ghost-${swapTick}`}
-                    className={`vsl-vp-deck vsl-vp-deck-ghost is-exiting-${swapDir}`}
-                    aria-hidden="true"
+                    className="contents"
+                    dangerouslySetInnerHTML={{ __html: turntableSvgs.chassisSvg }}
+                  />
+                  <div className="vsl-vp-tt-platter-slot">
+                    {ghostTrack && swapDir && (
+                      <div
+                        key={`tt-ghost-${swapTick}`}
+                        className={`vsl-vp-tt-disc vsl-vp-deck-ghost is-exiting-${swapDir}`}
+                        aria-hidden="true"
+                      >
+                        <div className="vsl-vp-vinyl">
+                          <div className="vsl-vp-vinyl-grooves" />
+                          <div className="vsl-vp-vinyl-sheen" />
+                          <div
+                            className="vsl-vp-label"
+                            dangerouslySetInnerHTML={{ __html: ghostLabelSvg }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div
+                      key={`tt-live-${swapTick}`}
+                      className={`vsl-vp-tt-disc vsl-vp-deck-live${swapDir ? ` is-entering-${swapDir}` : ''}`}
+                    >
+                      <div className="vsl-vp-vinyl">
+                        <div className="vsl-vp-vinyl-grooves" />
+                        <div className="vsl-vp-vinyl-sheen" />
+                        <div
+                          className="vsl-vp-label"
+                          dangerouslySetInnerHTML={{ __html: activeLabelSvg }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    className="contents"
+                    dangerouslySetInnerHTML={{ __html: turntableSvgs.tonearmSvg }}
+                  />
+                  {cfg.turntableShowControls !== false && (
+                    <>
+                      <button
+                        type="button"
+                        className="vsl-vp-tt-startstop"
+                        data-testid="vinyl-tt-startstop"
+                        aria-label="Start or stop turntable platter"
+                        title="Start / Stop"
+                        onClick={togglePlay}
+                      />
+                      <div className="vsl-vp-tt-pitch-wrap" title={`Pitch: ${ttPitchPct > 0 ? '+' : ''}${ttPitchPct}%`}>
+                        <input
+                          type="range"
+                          className="vsl-vp-tt-pitch"
+                          min={-8}
+                          max={8}
+                          step={0.5}
+                          value={ttPitchPct}
+                          aria-label="Turntable pitch speed"
+                          onChange={(e) => setTtPitchPct(Number(e.target.value))}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className={`vsl-vp-tt-rpm-knob${is45Rpm ? ' is-45' : ''}`}
+                        aria-label="Toggle 33 or 45 RPM speed"
+                        title="Toggle 33⅓ / 45 RPM"
+                        onClick={() => patch({ vinylSpinRpm: is45Rpm ? 33.3 : 45 })}
+                      >
+                        <span className="vsl-vp-tt-rpm-labels">
+                          <i>33</i>
+                          <i>45</i>
+                        </span>
+                        <span className="vsl-vp-tt-rpm-dial" />
+                      </button>
+                      <button
+                        type="button"
+                        className={`vsl-vp-tt-power${!ttPowerOn ? ' is-off' : ''}`}
+                        aria-label="Turntable power switch"
+                        title="Power"
+                        onClick={() => {
+                          const next = !ttPowerOn;
+                          setTtPowerOn(next);
+                          if (!next && isPlaying) {
+                            try {
+                              audioRef.current?.pause();
+                            } catch {
+                              // ignore
+                            }
+                            setIsPlaying(false);
+                          }
+                        }}
+                      >
+                        <span className="vsl-vp-tt-power-led" />
+                        <span className="vsl-vp-tt-power-lbl">POWER</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="vsl-vp-stage">
+                <div className="vsl-vp-deck-host">
+                  {ghostTrack && swapDir && (
+                    <div
+                      key={`ghost-${swapTick}`}
+                      className={`vsl-vp-deck vsl-vp-deck-ghost is-exiting-${swapDir}`}
+                      aria-hidden="true"
+                    >
+                      <div className="vsl-vp-vinyl-wrap">
+                        <div className="vsl-vp-vinyl">
+                          <div className="vsl-vp-vinyl-grooves" />
+                          <div className="vsl-vp-vinyl-sheen" />
+                          <div
+                            className="vsl-vp-label"
+                            dangerouslySetInnerHTML={{ __html: ghostLabelSvg }}
+                          />
+                        </div>
+                      </div>
+                      <div className="vsl-vp-sleeve">
+                        <img src={ghostTrack.coverUrl} alt="" />
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    key={`live-${swapTick}`}
+                    className={`vsl-vp-deck vsl-vp-deck-live${swapDir ? ` is-entering-${swapDir}` : ''}`}
                   >
                     <div className="vsl-vp-vinyl-wrap">
                       <div className="vsl-vp-vinyl">
@@ -457,52 +659,33 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
                         <div className="vsl-vp-vinyl-sheen" />
                         <div
                           className="vsl-vp-label"
-                          dangerouslySetInnerHTML={{ __html: ghostLabelSvg }}
+                          dangerouslySetInnerHTML={{ __html: activeLabelSvg }}
                         />
                       </div>
                     </div>
                     <div className="vsl-vp-sleeve">
-                      <img src={ghostTrack.coverUrl} alt="" />
+                      <img src={activeTrack.coverUrl} alt={activeTrack.title} />
+                      {cfg.showCoverExpandBadge && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (expandedCoverIdx !== null) handleCloseCoverShowcase();
+                            else {
+                              setSideTab('covers');
+                              handleOpenCoverShowcase(safeActiveIdx);
+                            }
+                          }}
+                          aria-label="Inspect full album cover"
+                          className="vsl-vp-sleeve-badge"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-                  </div>
-                )}
-
-                <div
-                  key={`live-${swapTick}`}
-                  className={`vsl-vp-deck vsl-vp-deck-live${swapDir ? ` is-entering-${swapDir}` : ''}`}
-                >
-                  <div className="vsl-vp-vinyl-wrap">
-                    <div className="vsl-vp-vinyl">
-                      <div className="vsl-vp-vinyl-grooves" />
-                      <div className="vsl-vp-vinyl-sheen" />
-                      <div
-                        className="vsl-vp-label"
-                        dangerouslySetInnerHTML={{ __html: activeLabelSvg }}
-                      />
-                    </div>
-                  </div>
-                  <div className="vsl-vp-sleeve">
-                    <img src={activeTrack.coverUrl} alt={activeTrack.title} />
-                    {cfg.showCoverExpandBadge && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (expandedCoverIdx !== null) handleCloseCoverShowcase();
-                          else {
-                            setSideTab('covers');
-                            handleOpenCoverShowcase(safeActiveIdx);
-                          }
-                        }}
-                        aria-label="Inspect full album cover"
-                        className="vsl-vp-sleeve-badge"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* Title + Fullscreen Only (NO Download Icon) */}
             <div className="vsl-vp-header-row">
@@ -845,6 +1028,121 @@ export const VinylMusicPlayerEditor: React.FC<VinylMusicPlayerEditorProps> = ({
         {/* TAB 1: APPEARANCE */}
         {settingsTab === 'appearance' && (
           <div className="space-y-3">
+            {/* Deck Animation Style Picker: Record & Cover vs Turntable Deck */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {VINYL_DECK_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => patch({ deckMode: m.id })}
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    deckMode === m.id
+                      ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 inline-flex items-center justify-center w-7 h-7 rounded-lg shrink-0 ${
+                      deckMode === m.id
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    <Disc3 className="w-4 h-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold">{m.label}</span>
+                    <span className="block text-[10px] opacity-80 leading-snug">{m.description}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Turntable Deck Hardware Customization */}
+            {deckMode === 'turntable' && (
+              <div
+                data-testid="vinyl-turntable-options"
+                className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Turntable Hardware &amp; Finish
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cfg.turntableShowControls !== false}
+                      onChange={(e) => patch({ turntableShowControls: e.target.checked })}
+                    />
+                    <span>Show On-Deck Start/Stop, Pitch, RPM &amp; Power</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {VINYL_TURNTABLE_FINISHES.map((fin) => (
+                    <button
+                      key={fin.id}
+                      type="button"
+                      data-testid={`vinyl-tt-finish-${fin.id}`}
+                      onClick={() => patch({ turntableFinish: fin.id as VinylTurntableFinish })}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                        cfg.turntableFinish === fin.id
+                          ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+                      }`}
+                    >
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-slate-400/50"
+                        style={{
+                          background: `linear-gradient(135deg, ${fin.deckLight}, ${fin.deckBg}, ${fin.deckDark})`,
+                        }}
+                      />
+                      <span>{fin.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className={labelCls}>
+                    Tonearm &amp; Headshell Finish
+                    <select
+                      value={cfg.turntableTonearmFinish}
+                      onChange={(e) =>
+                        patch({ turntableTonearmFinish: e.target.value as VinylTonearmFinish })
+                      }
+                      className={`${inputCls} mt-1`}
+                    >
+                      {VINYL_TONEARM_FINISHES.map((arm) => (
+                        <option key={arm.id} value={arm.id}>
+                          {arm.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className={labelCls}>
+                    Strobe Lamp Color
+                    <input
+                      type="color"
+                      value={cfg.turntableStrobeColor || '#ef4444'}
+                      onChange={(e) => patch({ turntableStrobeColor: e.target.value })}
+                      className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer bg-transparent"
+                    />
+                  </label>
+
+                  <label className={labelCls}>
+                    Power LED Color
+                    <input
+                      type="color"
+                      value={cfg.turntablePowerLedColor || '#22c55e'}
+                      onChange={(e) => patch({ turntablePowerLedColor: e.target.value })}
+                      className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer bg-transparent"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-1.5">
               {VINYL_THEME_PRESETS.map((preset) => (
                 <button

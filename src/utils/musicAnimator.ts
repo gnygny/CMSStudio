@@ -253,24 +253,24 @@ export function buildMusicAnimatorStaticCss(): string {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 9px;
+  padding: 4px 10px;
   border-radius: 6px;
-  background: rgba(11, 14, 20, 0.56);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  color: #cbd5e1;
+  color: #f1f5f9;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   letter-spacing: 0.04em;
   z-index: 6;
-  opacity: 0.28;
+  opacity: 0.72;
   transition: opacity 0.25s ease, border-color 0.25s ease;
   pointer-events: none;
 }
 .vsl-ma-root[data-audio-live="true"] .vsl-ma-audio-badge,
 .vsl-ma-root:hover .vsl-ma-audio-badge {
-  opacity: 0.88;
+  opacity: 0.94;
 }
 .vsl-ma-root[data-audio-live="true"] .vsl-ma-audio-badge {
   border-color: rgba(229, 163, 36, 0.5);

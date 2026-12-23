@@ -356,6 +356,24 @@ export async function startVerselioServer(
     res.send(DEMO_VIDEO_MP4);
   });
 
+  // Built-in realistic talking presenter videos (woman & man) for Audio Reader play button
+  for (const gender of ['woman', 'man'] as const) {
+    const fname = `talking-avatar-${gender}.mp4`;
+    app.get(`/api/media/${fname}`, (_req, res) => {
+      const roots = [process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter((r): r is string => Boolean(r));
+      for (const root of roots) {
+        const candidate = path.resolve(root, 'src', 'assets', 'videos', fname);
+        if (fs.existsSync(candidate)) {
+          res.setHeader('Content-Type', 'video/mp4');
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.sendFile(candidate);
+          return;
+        }
+      }
+      res.status(404).type('text/plain').send('Talking avatar video not found');
+    });
+  }
+
   app.get('/api/media/demo-lottie', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');

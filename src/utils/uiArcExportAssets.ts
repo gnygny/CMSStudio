@@ -236,6 +236,11 @@ export function buildUiArcStaticCss(flags: UiArcExportFeatureFlags): string {
 .vsl-pam-stage { display: inline-flex; align-items: center; gap: 1rem; max-width: 100%; }
 .vsl-pam-dir-left { flex-direction: row-reverse; }
 .vsl-pam-actor { display: inline-flex; flex-direction: column; align-items: center; position: relative; flex-shrink: 0; }
+.vsl-pam-actor-btn { background: transparent; border: 0; padding: 0; margin: 0; cursor: pointer; font: inherit; color: inherit; outline-offset: 6px; border-radius: 9999px; transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.vsl-pam-actor-btn:hover { transform: scale(1.06); }
+.vsl-pam-actor-btn:active, .vsl-pam-actor-btn.is-chime { transform: scale(0.95) translateY(-4px); }
+.vsl-pam-actor-btn:focus-visible { outline: 2px solid var(--vsl-pam-accent, #3b82f6); }
+.vsl-pam-audio { display: none; }
 .vsl-pam-svg { display: block; width: var(--vsl-pam-size, 104px); height: var(--vsl-pam-size, 104px); overflow: visible; filter: drop-shadow(0 10px 18px color-mix(in srgb, var(--vsl-pam-accent, #3b82f6) 24%, rgba(15,23,42,0.14))); animation: vslPamFloat var(--vsl-pam-dur, 3.4s) ease-in-out infinite; }
 .vsl-pam-shadow { width: calc(var(--vsl-pam-size, 104px) * 0.54); height: max(8px, calc(var(--vsl-pam-size, 104px) * 0.1)); margin-top: 2px; border-radius: 9999px; background: radial-gradient(ellipse at center, rgba(15,23,42,0.22) 0%, transparent 72%); animation: vslPamShadow var(--vsl-pam-dur, 3.4s) ease-in-out infinite; }
 .vsl-pam-eyes { transform-origin: 52px 50px; animation: vslPamBlink 4.6s ease-in-out infinite; }
@@ -775,6 +780,28 @@ export function buildUiArcStaticJs(flags: UiArcExportFeatureFlags): string {
         g.setAttribute('cy', (by + oy * 0.8).toFixed(2));
       });
     }, { passive: true });
+  });
+  // Floating Pets Optional Click-to-Play Audio Runtime
+  document.querySelectorAll('[data-vsl-bubbles="true"][data-click-audio="1"]').forEach(function(wrap) {
+    var trigger = wrap.querySelector('[data-vsl-pet-trigger="true"]');
+    var audio = wrap.querySelector('[data-vsl-pet-audio="true"]');
+    if (!trigger || !audio) return;
+    var vol = parseFloat(wrap.getAttribute('data-audio-volume') || '0.85');
+    if (isFinite(vol)) {
+      try { audio.volume = Math.max(0.05, Math.min(1, vol)); } catch(_e) {}
+    }
+    var timer = 0;
+    trigger.addEventListener('click', function() {
+      try {
+        audio.currentTime = 0;
+        var p = audio.play();
+        if (p && typeof p.catch === 'function') p.catch(function(){});
+      } catch(_e) {}
+      wrap.setAttribute('data-audio-played', String((parseInt(wrap.getAttribute('data-audio-played') || '0', 10) || 0) + 1));
+      trigger.classList.add('is-chime');
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function() { trigger.classList.remove('is-chime'); }, 280);
+    });
   });
 `);
   }

@@ -2137,6 +2137,7 @@ export const EntryEditor: React.FC<EntryEditorProps> = ({
         return (
           <BubbleAnimationBlockEditor
             value={block.data.bubbleAnimation}
+            media={state.media}
             onChange={(bubbleAnimation) => patchBlock({ bubbleAnimation })}
           />
         );

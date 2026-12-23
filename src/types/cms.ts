@@ -667,6 +667,17 @@ export type AudioReaderShadowPreset =
   | 'colored-glow'
   | 'hard-offset';
 
+export type AudioReaderSpectrumStyle =
+  | 'squares'
+  | 'circles'
+  | 'diamonds'
+  | 'hexagons'
+  | 'pills'
+  | 'triangles'
+  | 'bars';
+
+export type AudioReaderAvatarGender = 'woman' | 'man';
+
 export interface AudioReaderConfig {
   audioUrl: string;
   title: string;
@@ -696,6 +707,25 @@ export interface AudioReaderConfig {
   buttonPosition: 'left' | 'right';
   shadowPreset: AudioReaderShadowPreset;
   shadowColor: string;
+  // Talking person video play button
+  talkingAvatarEnabled?: boolean;
+  talkingAvatarGender?: AudioReaderAvatarGender;
+  talkingAvatarCustomVideoUrl?: string;
+  // Customizable animated LED matrix spectrum (squares, circles, diamonds, hexagons, pills, triangles, bars)
+  spectrumStyle?: AudioReaderSpectrumStyle;
+  spectrumColumns?: number; // 12 - 48
+  spectrumRows?: number; // 3 - 10
+  spectrumCellGap?: number; // 1 - 8
+  spectrumCellRadius?: number; // 0 - 12
+  spectrumBaseColor?: string;
+  spectrumMidColor?: string;
+  spectrumPeakColor?: string;
+  spectrumGridColor?: string;
+  spectrumShowGrid?: boolean;
+  spectrumPeakHold?: boolean;
+  spectrumMirror?: boolean;
+  spectrumGlow?: boolean;
+  spectrumPreset?: string;
 }
 
 export type ImgAutoParallaxTrigger = 'auto' | 'hover' | 'scroll' | 'gyro';
@@ -890,6 +920,10 @@ export interface BubbleAnimationConfig {
   bgTransparent?: boolean;
   bgColor: string;
   textColor: string;
+  // Optional click-to-play audio from Media Library
+  clickAudioEnabled?: boolean;
+  clickAudioUrl?: string;
+  clickAudioVolume?: number; // 0.1 - 1.0
   // Legacy optional fields kept for backward compatibility with older saved drafts
   heading?: string;
   subtitle?: string;
@@ -3400,8 +3434,25 @@ export interface VinylTrackItem {
   caption?: string;
 }
 
+export type VinylDeckMode = 'sleeve-vinyl' | 'turntable';
+
+export type VinylTurntableFinish =
+  | 'brushed-silver'
+  | 'obsidian-black'
+  | 'champagne-gold'
+  | 'midnight-slate'
+  | 'copper-studio';
+
+export type VinylTonearmFinish = 'obsidian-chrome' | 'brushed-silver' | 'gold-brass';
+
 export interface VinylPlayerConfig {
   themePreset: VinylThemePreset;
+  deckMode?: VinylDeckMode;
+  turntableFinish?: VinylTurntableFinish;
+  turntableTonearmFinish?: VinylTonearmFinish;
+  turntableStrobeColor?: string;
+  turntablePowerLedColor?: string;
+  turntableShowControls?: boolean;
   surfaceColor: string;
   inkColor: string;
   mutedColor: string;
@@ -3493,7 +3544,40 @@ export type MusicAnimatorPalettePreset =
   | 'emerald-telemetry'
   | 'ultraviolet-noir'
   | 'monochrome-lab'
-  | 'warm-linen';
+  | 'warm-linen'
+  | 'arctic-ice'
+  | 'tokyo-neon'
+  | 'blood-moon'
+  | 'forest-moss'
+  | 'sahara-gold'
+  | 'cobalt-blueprint'
+  | 'sakura-dusk'
+  | 'acid-lime'
+  | 'deep-abyss'
+  | 'copper-foundry'
+  | 'vapor-orchid'
+  | 'glacier-mint'
+  | 'terracotta-clay'
+  | 'crimson-velvet'
+  | 'electric-indigo'
+  | 'phosphor-crt'
+  | 'champagne-noir'
+  | 'nordic-frost'
+  | 'ember-forge'
+  | 'teal-telemetry'
+  | 'lavender-haze'
+  | 'graphite-lime'
+  | 'sunset-coral'
+  | 'jade-dynasty'
+  | 'royal-amethyst'
+  | 'storm-slate'
+  | 'golden-hour'
+  | 'cyber-magenta'
+  | 'olive-tactical'
+  | 'iceberg-steel'
+  | 'rose-quartz'
+  | 'matrix-emerald'
+  | 'ivory-charcoal';
 
 export type MusicAnimatorTransition =
   | 'crossfade'

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import WaveSurfer from 'wavesurfer.js';
 import {
   FolderOpen,
   Music,
@@ -8,14 +7,17 @@ import {
   Sliders,
   Sparkles,
   Square,
+  UserRound,
   X,
 } from 'lucide-react';
 import type {
+  AudioReaderAvatarGender,
   AudioReaderButtonShape,
   AudioReaderButtonSize,
   AudioReaderButtonStyle,
   AudioReaderConfig,
   AudioReaderShadowPreset,
+  AudioReaderSpectrumStyle,
   AudioReaderWidthPreset,
   MediaItem,
 } from '../types/cms';
@@ -24,10 +26,15 @@ import {
   AUDIO_READER_BUTTON_SIZES,
   AUDIO_READER_BUTTON_STYLES,
   AUDIO_READER_SHADOW_PRESETS,
+  AUDIO_READER_SPECTRUM_PRESETS,
+  AUDIO_READER_SPECTRUM_STYLES,
+  AUDIO_READER_TALKING_AVATARS,
   AUDIO_READER_WIDTH_PRESETS,
+  drawAudioReaderMatrixSpectrum,
   formatAudioReaderTime,
   normalizeAudioReaderConfig,
   resolveAudioReaderShadowCss,
+  resolveAudioReaderTalkingVideoUrl,
 } from '../utils/audioReader';
 import { MediaLibraryPickerModal } from './MediaLibraryPickerModal';
 
@@ -45,54 +52,60 @@ const STYLE_PRESETS: Array<{
   patch: Partial<AudioReaderConfig>;
 }> = [
   {
-    id: 'midnight',
-    label: 'Midnight Cyan',
+    id: 'signal-paper',
+    label: 'Signal Paper',
     patch: {
-      backgroundColor: '#0f172a',
-      borderColor: '#334155',
-      showBorder: true,
-      textColor: '#f8fafc',
-      waveColor: '#64748b',
-      progressColor: '#38bdf8',
-      cursorColor: '#f8fafc',
-      buttonBgColor: '#38bdf8',
-      buttonIconColor: '#0f172a',
-      shadowPreset: 'medium',
-      shadowColor: '#0f172a',
-    },
-  },
-  {
-    id: 'paper',
-    label: 'Editorial Paper',
-    patch: {
-      backgroundColor: '#ffffff',
+      backgroundColor: '#f8fafc',
       borderColor: '#e2e8f0',
       showBorder: true,
       textColor: '#0f172a',
-      waveColor: '#cbd5e1',
-      progressColor: '#4f46e5',
-      cursorColor: '#1e1b4b',
-      buttonBgColor: '#4f46e5',
+      buttonBgColor: '#15803d',
       buttonIconColor: '#ffffff',
+      spectrumBaseColor: '#14532d',
+      spectrumMidColor: '#2ea86f',
+      spectrumPeakColor: '#6ee7b7',
+      spectrumGridColor: '#cbd5e1',
+      cursorColor: '#14532d',
       shadowPreset: 'subtle',
       shadowColor: '#0f172a',
     },
   },
   {
-    id: 'emerald',
-    label: 'Studio Emerald',
+    id: 'midnight',
+    label: 'Midnight Emerald',
     patch: {
-      backgroundColor: '#052e2b',
-      borderColor: '#115e59',
+      backgroundColor: '#0f172a',
+      borderColor: '#334155',
       showBorder: true,
-      textColor: '#ecfdf5',
-      waveColor: '#2dd4bf',
-      progressColor: '#34d399',
-      cursorColor: '#ffffff',
-      buttonBgColor: '#10b981',
-      buttonIconColor: '#022c22',
+      textColor: '#f8fafc',
+      buttonBgColor: '#2ea86f',
+      buttonIconColor: '#ffffff',
+      spectrumBaseColor: '#14532d',
+      spectrumMidColor: '#2ea86f',
+      spectrumPeakColor: '#6ee7b7',
+      spectrumGridColor: '#64748b',
+      cursorColor: '#6ee7b7',
+      shadowPreset: 'medium',
+      shadowColor: '#0f172a',
+    },
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean Studio',
+    patch: {
+      backgroundColor: '#082f49',
+      borderColor: '#0c4a6e',
+      showBorder: true,
+      textColor: '#f0f9ff',
+      buttonBgColor: '#0ea5e9',
+      buttonIconColor: '#082f49',
+      spectrumBaseColor: '#1e3a8a',
+      spectrumMidColor: '#0284c7',
+      spectrumPeakColor: '#7dd3fc',
+      spectrumGridColor: '#38bdf8',
+      cursorColor: '#bae6fd',
       shadowPreset: 'colored-glow',
-      shadowColor: '#10b981',
+      shadowColor: '#0ea5e9',
     },
   },
   {
@@ -103,11 +116,13 @@ const STYLE_PRESETS: Array<{
       borderColor: '#18181b',
       showBorder: true,
       textColor: '#18181b',
-      waveColor: '#d6d3d1',
-      progressColor: '#ea580c',
-      cursorColor: '#18181b',
       buttonBgColor: '#ea580c',
       buttonIconColor: '#ffffff',
+      spectrumBaseColor: '#78350f',
+      spectrumMidColor: '#f59e0b',
+      spectrumPeakColor: '#fde68a',
+      spectrumGridColor: '#d6d3d1',
+      cursorColor: '#18181b',
       shadowPreset: 'hard-offset',
       shadowColor: '#18181b',
     },
@@ -124,9 +139,9 @@ function isAudioMediaItem(item: MediaItem): boolean {
 
 function hexAlpha(hex: string, alpha: number): string {
   const cleaned = hex.trim().replace(/^#/, '');
-  let r = 56;
-  let g = 189;
-  let b = 248;
+  let r = 46;
+  let g = 168;
+  let b = 111;
   if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
     r = parseInt(cleaned[0] + cleaned[0], 16);
     g = parseInt(cleaned[1] + cleaned[1], 16);
@@ -137,6 +152,25 @@ function hexAlpha(hex: string, alpha: number): string {
     b = parseInt(cleaned.slice(4, 6), 16);
   }
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function buildSeededMatrixLevels(seedText: string, cols: number): number[] {
+  let h = 2166136261;
+  const str = String(seedText || 'verselio-signal');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  const out: number[] = [];
+  for (let k = 0; k < cols; k++) {
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
+    const rnd = ((h >>> 0) % 1000) / 1000;
+    const burst = k % 5 === 1 || k % 7 === 2 ? 0.42 : 0.14;
+    out.push(Math.max(0.18, Math.min(0.98, 0.24 + burst + 0.34 * rnd)));
+  }
+  return out;
 }
 
 export interface AudioReaderBlockEditorProps {
@@ -153,277 +187,335 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
   const cfg = useMemo(() => normalizeAudioReaderConfig(value), [value]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBtnHovered, setIsBtnHovered] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [fallbackActive, setFallbackActive] = useState(false);
-  const waveContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const wsRef = useRef<WaveSurfer | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const freqBinsRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const levelsRef = useRef<number[]>([]);
+  const capsRef = useRef<number[]>([]);
+  const draggingRef = useRef(false);
 
   const audioItems = useMemo(() => media.filter(isAudioMediaItem), [media]);
-
   const selectedMedia = useMemo(
     () => audioItems.find((m) => m.url === cfg.audioUrl) || null,
     [audioItems, cfg.audioUrl]
   );
 
+  const cols = cfg.spectrumColumns || 28;
+  const baseLevels = useMemo(
+    () => buildSeededMatrixLevels(`${cfg.audioUrl}|${cfg.title}`, cols),
+    [cfg.audioUrl, cfg.title, cols]
+  );
+
+  const talkingAvatarActive = cfg.talkingAvatarEnabled !== false;
+  const talkingVideoUrl = useMemo(() => resolveAudioReaderTalkingVideoUrl(cfg), [cfg]);
+
   const patch = (partial: Partial<AudioReaderConfig>) => {
     onChange(normalizeAudioReaderConfig({ ...cfg, ...partial }));
   };
 
-  // Mount WaveSurfer instance when audioUrl changes
+  // Reset audio state when source URL changes
   useEffect(() => {
-    const container = waveContainerRef.current;
-    if (!container) return;
-
-    if (wsRef.current) {
-      try {
-        wsRef.current.destroy();
-      } catch {
-        // Ignore teardown errors
-      }
-      wsRef.current = null;
-    }
-
+    const audioEl = audioElRef.current;
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
-    setLoadError(null);
-    setFallbackActive(false);
-
-    if (!cfg.audioUrl) {
-      return;
-    }
-
-    let disposed = false;
-    const mediaEl = audioElRef.current || undefined;
-    if (mediaEl) {
+    if (audioEl) {
       try {
-        mediaEl.pause();
-        mediaEl.currentTime = 0;
-        if (mediaEl.getAttribute('src') !== cfg.audioUrl) {
-          mediaEl.src = cfg.audioUrl;
+        audioEl.pause();
+        audioEl.currentTime = 0;
+        if (cfg.audioUrl && audioEl.getAttribute('src') !== cfg.audioUrl) {
+          audioEl.src = cfg.audioUrl;
+          audioEl.load();
         }
-        mediaEl.load();
       } catch {
-        // Ignore audio reset errors
+        // Ignore reset errors
       }
     }
+  }, [cfg.audioUrl]);
 
-    const ws = WaveSurfer.create({
-      container,
-      url: cfg.audioUrl,
-      media: mediaEl,
-      height: cfg.waveformHeightPx,
-      waveColor: cfg.waveColor,
-      progressColor: cfg.progressColor,
-      cursorColor: cfg.cursorColor,
-      cursorWidth: cfg.cursorWidth,
-      barWidth: cfg.barWidth,
-      barGap: cfg.barGap,
-      barRadius: cfg.barRadius,
-      normalize: cfg.normalize,
-      interact: true,
-      dragToSeek: true,
-      fillParent: true,
-    });
-
-    wsRef.current = ws;
-
-    ws.on('ready', (dur) => {
-      if (disposed) return;
-      const d = Number.isFinite(dur) && dur > 0 ? dur : ws.getDuration() || mediaEl?.duration || 0;
-      setDuration(Number.isFinite(d) ? d : 0);
-      setLoadError(null);
-      setFallbackActive(false);
-    });
-    ws.on('play', () => {
-      if (!disposed) setIsPlaying(true);
-    });
-    ws.on('pause', () => {
-      if (!disposed) setIsPlaying(false);
-    });
-    ws.on('finish', () => {
-      if (disposed) return;
+  // Keep talking presenter video synced with audio playing state
+  useEffect(() => {
+    const videoEl = videoElRef.current;
+    if (!videoEl) return;
+    if (isPlaying && talkingAvatarActive) {
+      videoEl.muted = true;
+      videoEl.loop = true;
+      videoEl.play().catch(() => {});
+    } else {
       try {
-        ws.setTime(0);
+        videoEl.pause();
+        videoEl.currentTime = 0;
       } catch {
         // Ignore
       }
-      setIsPlaying(false);
-      setCurrentTime(0);
-    });
-    ws.on('timeupdate', (cur) => {
-      if (!disposed) setCurrentTime(cur);
-    });
-    ws.on('seeking', (cur) => {
-      if (!disposed) setCurrentTime(cur);
-    });
-    ws.on('interaction', (newTime) => {
-      if (!disposed) setCurrentTime(newTime);
-    });
-    ws.on('error', () => {
-      if (disposed) return;
-      setIsPlaying(false);
-      setFallbackActive(true);
-      setLoadError(null);
-    });
-
-    return () => {
-      disposed = true;
-      wsRef.current = null;
-      try {
-        ws.destroy();
-      } catch {
-        // Ignore AbortError on destroy during load
-      }
-    };
-    // Only recreate WaveSurfer when audio source URL changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfg.audioUrl]);
-
-  // Apply live visual customization updates to WaveSurfer without reloading audio
-  useEffect(() => {
-    const ws = wsRef.current;
-    if (!ws) return;
-    try {
-      ws.setOptions({
-        height: cfg.waveformHeightPx,
-        waveColor: cfg.waveColor,
-        progressColor: cfg.progressColor,
-        cursorColor: cfg.cursorColor,
-        cursorWidth: cfg.cursorWidth,
-        barWidth: cfg.barWidth,
-        barGap: cfg.barGap,
-        barRadius: cfg.barRadius,
-        normalize: cfg.normalize,
-      });
-    } catch {
-      // Ignore if instance is mid-teardown
     }
-  }, [
-    cfg.waveformHeightPx,
-    cfg.waveColor,
-    cfg.progressColor,
-    cfg.cursorColor,
-    cfg.cursorWidth,
-    cfg.barWidth,
-    cfg.barGap,
-    cfg.barRadius,
-    cfg.normalize,
-  ]);
+  }, [isPlaying, talkingAvatarActive, talkingVideoUrl]);
 
-  const handleTogglePlayStop = () => {
-    if (!cfg.audioUrl) return;
-    const ws = wsRef.current;
-    const audioEl = audioElRef.current;
-    if (fallbackActive && audioEl) {
-      if (!audioEl.paused) {
-        audioEl.pause();
-        audioEl.currentTime = 0;
-        setIsPlaying(false);
-        setCurrentTime(0);
-      } else {
-        audioEl.play().then(
-          () => setIsPlaying(true),
-          () => setIsPlaying(false)
-        );
-      }
-      return;
-    }
-    if (!ws) return;
-    if (ws.isPlaying()) {
-      ws.stop();
-      setIsPlaying(false);
-      setCurrentTime(0);
-    } else {
-      ws.play().catch(() => {
-        if (audioEl) {
-          audioEl.play().then(
-            () => {
-              setFallbackActive(true);
-              setIsPlaying(true);
-            },
-            () => setIsPlaying(false)
-          );
-        } else {
-          setIsPlaying(false);
-        }
-      });
-    }
-  };
-
-  // Sync time/ended events from fallback <audio> element when fallbackActive is true
+  // Listen to native <audio> metadata, timeupdate, play, pause, ended
   useEffect(() => {
     const audioEl = audioElRef.current;
-    if (!audioEl || !fallbackActive) return;
-    const onTime = () => setCurrentTime(audioEl.currentTime || 0);
+    if (!audioEl) return;
     const onMeta = () => {
       if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
         setDuration(audioEl.duration);
       }
     };
+    const onTime = () => setCurrentTime(audioEl.currentTime || 0);
+    const onPlay = () => setIsPlaying(true);
+    const onPause = () => setIsPlaying(false);
     const onEnd = () => {
-      setIsPlaying(false);
+      audioEl.currentTime = 0;
       setCurrentTime(0);
+      setIsPlaying(false);
     };
-    audioEl.addEventListener('timeupdate', onTime);
     audioEl.addEventListener('loadedmetadata', onMeta);
+    audioEl.addEventListener('timeupdate', onTime);
+    audioEl.addEventListener('play', onPlay);
+    audioEl.addEventListener('pause', onPause);
     audioEl.addEventListener('ended', onEnd);
     return () => {
-      audioEl.removeEventListener('timeupdate', onTime);
       audioEl.removeEventListener('loadedmetadata', onMeta);
+      audioEl.removeEventListener('timeupdate', onTime);
+      audioEl.removeEventListener('play', onPlay);
+      audioEl.removeEventListener('pause', onPause);
       audioEl.removeEventListener('ended', onEnd);
     };
-  }, [fallbackActive]);
+  }, []);
 
-  const fallbackBars = useMemo(() => {
-    let seed = 17;
-    const key = cfg.audioUrl || 'audio';
-    for (let i = 0; i < key.length; i++) seed = (seed * 31 + key.charCodeAt(i)) % 9973;
-    return Array.from({ length: 64 }, (_, i) => {
-      const v = Math.sin(i * 0.43 + seed) * 0.35 + Math.cos(i * 0.19 + seed * 0.5) * 0.25 + 0.52;
-      return Math.max(0.14, Math.min(0.96, v));
-    });
-  }, [cfg.audioUrl]);
+  // Animate & render customizable LED Matrix Spectrum on <canvas>
+  useEffect(() => {
+    levelsRef.current = baseLevels.slice();
+    capsRef.current = baseLevels.slice();
+  }, [baseLevels]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let raf = 0;
+
+    const drawFrame = () => {
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(140, Math.round(rect.width || 380));
+      const cssH = Math.max(32, cfg.waveformHeightPx || 68);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const audioEl = audioElRef.current;
+      const cur = audioEl ? audioEl.currentTime || 0 : currentTime;
+      const dur =
+        audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0
+          ? audioEl.duration
+          : duration;
+      const ratio = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+      const nowSec = performance.now() * 0.006;
+
+      let hasRealEnergy = false;
+      let avgEnergy = 0;
+      const analyser = analyserRef.current;
+      const bins = freqBinsRef.current;
+      if (isPlaying && analyser && bins) {
+        try {
+          analyser.getByteFrequencyData(bins);
+          const activeSpan = Math.max(8, Math.floor(bins.length * 0.42));
+          let sum = 0;
+          for (let i = 0; i < activeSpan; i++) {
+            sum += bins[i];
+            if (bins[i] > 3) hasRealEnergy = true;
+          }
+          avgEnergy = sum / (activeSpan * 255);
+        } catch {
+          // fallback modulation
+        }
+      }
+
+      if (levelsRef.current.length !== cols) {
+        levelsRef.current = baseLevels.slice();
+        capsRef.current = baseLevels.slice();
+      }
+
+      for (let c = 0; c < cols; c++) {
+        let target = baseLevels[c] ?? 0.35;
+        if (isPlaying) {
+          const b1 = 0.5 + 0.5 * Math.sin(nowSec * 2.1 + c * 0.62);
+          const b2 = 0.5 + 0.5 * Math.cos(nowSec * 3.4 - c * 0.38);
+          if (hasRealEnergy && bins) {
+            const maxBin = Math.max(8, Math.floor(bins.length * 0.38));
+            const frac = c / Math.max(1, cols - 1);
+            const logBin = Math.min(maxBin - 1, Math.floor(Math.pow(maxBin, frac) - 1));
+            const neighbor = Math.min(maxBin - 1, logBin + 1);
+            const rawBand = ((bins[logBin] + bins[neighbor]) * 0.5) / 255;
+            const energyPulse = Math.min(1, avgEnergy * 2.6);
+            const musicalFloor = energyPulse * (0.22 + 0.46 * (baseLevels[c] ?? 0.35) + 0.34 * b1 * b2);
+            target = Math.max(0.18, Math.min(0.99, Math.max(rawBand * 1.28, musicalFloor)));
+          } else {
+            target = Math.max(0.18, Math.min(0.99, (baseLevels[c] ?? 0.3) * 0.48 + b1 * 0.34 + b2 * 0.24));
+          }
+        }
+        levelsRef.current[c] = isPlaying
+          ? levelsRef.current[c] * 0.52 + target * 0.48
+          : baseLevels[c] ?? 0.35;
+        if (levelsRef.current[c] >= capsRef.current[c]) {
+          capsRef.current[c] = levelsRef.current[c];
+        } else {
+          capsRef.current[c] = Math.max(
+            levelsRef.current[c],
+            capsRef.current[c] - (isPlaying ? 0.018 : 0.04)
+          );
+        }
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      drawAudioReaderMatrixSpectrum(
+        ctx,
+        cssW,
+        cssH,
+        cfg,
+        levelsRef.current,
+        capsRef.current,
+        ratio,
+        isPlaying
+      );
+      ctx.restore();
+    };
+
+    const loop = () => {
+      drawFrame();
+      if (isPlaying) {
+        raf = requestAnimationFrame(loop);
+      }
+    };
+
+    drawFrame();
+    if (isPlaying) {
+      raf = requestAnimationFrame(loop);
+    }
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => drawFrame());
+      ro.observe(canvas);
+    }
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
+  }, [cfg, baseLevels, cols, isPlaying, currentTime, duration]);
+
+  const ensureAnalyser = () => {
+    if (analyserRef.current || !audioElRef.current) return;
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const src = ctx.createMediaElementSource(audioElRef.current);
+      const an = ctx.createAnalyser();
+      an.fftSize = 128;
+      an.smoothingTimeConstant = 0.72;
+      src.connect(an);
+      an.connect(ctx.destination);
+      audioCtxRef.current = ctx;
+      analyserRef.current = an;
+      freqBinsRef.current = new Uint8Array(new ArrayBuffer(an.frequencyBinCount));
+    } catch {
+      // Graceful fallback
+    }
+  };
+
+  const handleTogglePlayStop = () => {
+    if (!cfg.audioUrl) return;
+    const audioEl = audioElRef.current;
+    if (!audioEl) return;
+    if (isPlaying) {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+      setIsPlaying(false);
+      setCurrentTime(0);
+      return;
+    }
+    ensureAnalyser();
+    if (audioCtxRef.current?.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    audioEl.play().then(
+      () => setIsPlaying(true),
+      () => setIsPlaying(false)
+    );
+  };
+
+  const seekFromClientX = (clientX: number) => {
+    const canvas = canvasRef.current;
+    const audioEl = audioElRef.current;
+    if (!canvas || !audioEl) return;
+    const rect = canvas.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : duration;
+    if (dur > 0) {
+      audioEl.currentTime = pct * dur;
+      setCurrentTime(audioEl.currentTime);
+    }
+  };
 
   // Compute live preview button styles
-  const btnPx = cfg.buttonSize === 'sm' ? 44 : cfg.buttonSize === 'lg' ? 62 : 52;
+  const btnPx = cfg.buttonSize === 'sm' ? 48 : cfg.buttonSize === 'lg' ? 68 : 56;
   const iconPx = cfg.buttonSize === 'sm' ? 18 : cfg.buttonSize === 'lg' ? 26 : 22;
-  const btnRadius =
-    cfg.buttonShape === 'circle' || cfg.buttonShape === 'pill'
+  const morphingPillToAvatar = isPlaying && talkingAvatarActive && cfg.buttonShape === 'pill';
+  const btnRadius = morphingPillToAvatar
+    ? '14px'
+    : cfg.buttonShape === 'circle' || cfg.buttonShape === 'pill'
       ? '9999px'
       : cfg.buttonShape === 'rounded'
         ? '14px'
-        : '4px';
+        : '6px';
 
   const buttonInlineStyle: React.CSSProperties = {
-    minWidth: btnPx,
-    minHeight: btnPx,
-    width: cfg.buttonShape === 'pill' ? 'auto' : btnPx,
-    height: btnPx,
-    padding: cfg.buttonShape === 'pill' ? '0 18px' : 0,
+    minWidth: morphingPillToAvatar ? 60 : btnPx,
+    minHeight: morphingPillToAvatar ? 60 : btnPx,
+    width: morphingPillToAvatar ? 60 : cfg.buttonShape === 'pill' ? 'auto' : btnPx,
+    height: morphingPillToAvatar ? 60 : btnPx,
+    padding: !morphingPillToAvatar && cfg.buttonShape === 'pill' ? '0 18px' : 0,
     borderRadius: btnRadius,
     borderWidth: 2,
     borderStyle: 'solid',
-    borderColor: cfg.buttonStyle === 'outline' ? cfg.buttonBgColor : 'transparent',
+    borderColor:
+      isPlaying && talkingAvatarActive
+        ? 'rgba(255,255,255,0.4)'
+        : cfg.buttonStyle === 'outline'
+          ? cfg.buttonBgColor
+          : 'transparent',
     background:
       cfg.buttonStyle === 'outline'
         ? 'transparent'
         : cfg.buttonStyle === 'soft'
           ? hexAlpha(cfg.buttonBgColor, 0.16)
           : cfg.buttonStyle === 'gradient'
-            ? `linear-gradient(135deg, ${cfg.buttonBgColor}, ${cfg.progressColor})`
+            ? `linear-gradient(135deg, ${cfg.buttonBgColor}, ${cfg.spectrumPeakColor || cfg.progressColor})`
             : cfg.buttonBgColor,
     color:
       cfg.buttonStyle === 'outline' || cfg.buttonStyle === 'soft'
         ? cfg.buttonBgColor
         : cfg.buttonIconColor,
     boxShadow:
-      cfg.buttonStyle === 'solid' || cfg.buttonStyle === 'gradient'
-        ? `0 6px 16px -4px ${hexAlpha(cfg.buttonBgColor, 0.35)}`
-        : 'none',
+      isPlaying && talkingAvatarActive
+        ? `0 8px 24px -6px rgba(15,23,42,0.45), 0 0 0 2px ${cfg.buttonBgColor}`
+        : cfg.buttonStyle === 'solid' || cfg.buttonStyle === 'gradient'
+          ? `0 6px 16px -4px ${hexAlpha(cfg.buttonBgColor, 0.35)}`
+          : 'none',
   };
 
   const previewMaxWidth =
@@ -437,16 +529,24 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
 
   return (
     <div className={cardCls} data-testid="audio-reader-editor">
-      <audio ref={audioElRef} src={cfg.audioUrl || undefined} preload="metadata" className="hidden" />
-      {/* Live Interactive WaveSurfer.js Preview */}
+      <audio
+        ref={audioElRef}
+        src={cfg.audioUrl || undefined}
+        preload="metadata"
+        className="hidden"
+      />
+
+      {/* Live Interactive Matrix Spectrum + Talking Presenter Preview */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
-            <Music className="w-3.5 h-3.5 text-indigo-500" />
-            <span>Reader Live Preview (wavesurfer.js)</span>
+            <Music className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Reader Live Preview (Talking Presenter &amp; Signal Matrix)</span>
           </div>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Click anywhere on the spectrum to seek
+            {isPlaying && talkingAvatarActive
+              ? 'Hover the talking presenter to see the stop square · click to stop'
+              : 'Press Play to launch the talking presenter & animated signal spectrum'}
           </span>
         </div>
 
@@ -454,6 +554,8 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
           <div
             data-testid="audio-reader-preview-card"
             data-state={isPlaying ? 'playing' : 'idle'}
+            data-spectrum-style={cfg.spectrumStyle || 'squares'}
+            data-avatar-gender={cfg.talkingAvatarGender || 'woman'}
             style={{
               maxWidth: previewMaxWidth,
               margin: '0 auto',
@@ -495,76 +597,114 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
                 type="button"
                 data-testid="audio-reader-preview-toggle"
                 onClick={handleTogglePlayStop}
+                onMouseEnter={() => setIsBtnHovered(true)}
+                onMouseLeave={() => setIsBtnHovered(false)}
+                onFocus={() => setIsBtnHovered(true)}
+                onBlur={() => setIsBtnHovered(false)}
                 disabled={!cfg.audioUrl}
-                aria-label={isPlaying ? `Stop ${cfg.title || 'audio'}` : `Play ${cfg.title || 'audio'}`}
+                aria-label={
+                  isPlaying ? `Stop ${cfg.title || 'audio'}` : `Play ${cfg.title || 'audio'}`
+                }
                 aria-pressed={isPlaying}
                 style={buttonInlineStyle}
-                className="shrink-0 inline-flex items-center justify-center gap-1.5 font-semibold transition-transform hover:scale-105 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                className="relative overflow-hidden shrink-0 inline-flex items-center justify-center gap-1.5 font-semibold transition-all hover:scale-105 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
-                {isPlaying ? (
-                  <Square style={{ width: iconPx, height: iconPx }} className="fill-current" />
-                ) : (
-                  <Play
-                    style={{ width: iconPx, height: iconPx, transform: 'translateX(1px)' }}
-                    className="fill-current"
-                  />
+                {!isPlaying && (
+                  <>
+                    <Play
+                      style={{ width: iconPx, height: iconPx, transform: 'translateX(1px)' }}
+                      className="fill-current"
+                    />
+                    {cfg.buttonShape === 'pill' && <span className="text-xs">Play</span>}
+                  </>
                 )}
-                {cfg.buttonShape === 'pill' && (
-                  <span className="text-xs">{isPlaying ? 'Stop' : 'Play'}</span>
+
+                {isPlaying && !talkingAvatarActive && (
+                  <>
+                    <Square style={{ width: iconPx, height: iconPx }} className="fill-current" />
+                    {cfg.buttonShape === 'pill' && <span className="text-xs">Stop</span>}
+                  </>
+                )}
+
+                {talkingAvatarActive && (
+                  <>
+                    <video
+                      ref={videoElRef}
+                      data-testid="audio-reader-talking-video"
+                      src={talkingVideoUrl}
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                      aria-hidden="true"
+                      className={`absolute inset-0 w-full h-full object-cover object-[center_25%] pointer-events-none transition-opacity duration-200 ${
+                        isPlaying ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                    {isPlaying && (
+                      <span
+                        data-testid="audio-reader-hover-square"
+                        aria-hidden="true"
+                        className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-150 ${
+                          isBtnHovered ? 'opacity-100' : 'opacity-0'
+                        }`}
+                        style={{
+                          background: 'rgba(15, 23, 42, 0.26)',
+                          backdropFilter: 'blur(1.5px)',
+                        }}
+                      >
+                        <span
+                          className="block rounded-[4px] transition-transform duration-150"
+                          style={{
+                            width: '44%',
+                            height: '44%',
+                            background: 'rgba(255, 255, 255, 0.44)',
+                            border: '2px solid rgba(255, 255, 255, 0.88)',
+                            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
+                            transform: isBtnHovered ? 'scale(1)' : 'scale(0.86)',
+                          }}
+                        />
+                      </span>
+                    )}
+                  </>
                 )}
               </button>
 
               <div className="flex-1 min-w-0">
-                <div
-                  ref={waveContainerRef}
+                <canvas
+                  ref={canvasRef}
                   data-testid="audio-reader-preview-waveform"
-                  className={`w-full cursor-pointer ${fallbackActive ? 'hidden' : ''}`}
-                  style={{ minHeight: cfg.waveformHeightPx }}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Audio signal spectrum scrubber"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.round(duration || 100)}
+                  aria-valuenow={Math.round(currentTime)}
+                  onPointerDown={(e) => {
+                    draggingRef.current = true;
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    seekFromClientX(e.clientX);
+                  }}
+                  onPointerMove={(e) => {
+                    if (draggingRef.current) seekFromClientX(e.clientX);
+                  }}
+                  onPointerUp={() => {
+                    draggingRef.current = false;
+                  }}
+                  onPointerCancel={() => {
+                    draggingRef.current = false;
+                  }}
+                  className="block w-full cursor-pointer select-none touch-none"
+                  style={{ height: cfg.waveformHeightPx }}
                 />
-                {fallbackActive && cfg.audioUrl && (
-                  <div
-                    role="slider"
-                    aria-label="Audio spectrum seek bar"
-                    aria-valuemin={0}
-                    aria-valuemax={Math.round(duration || 100)}
-                    aria-valuenow={Math.round(currentTime)}
-                    tabIndex={0}
-                    onClick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-                      const audioEl = audioElRef.current;
-                      if (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
-                        audioEl.currentTime = ratio * audioEl.duration;
-                        setCurrentTime(audioEl.currentTime);
-                      }
-                    }}
-                    className="w-full flex items-center cursor-pointer select-none"
-                    style={{ height: cfg.waveformHeightPx, gap: `${Math.max(1, cfg.barGap)}px` }}
-                  >
-                    {fallbackBars.map((h, i) => {
-                      const ratio = duration > 0 ? currentTime / duration : 0;
-                      const played = i / fallbackBars.length <= ratio;
-                      return (
-                        <span
-                          key={i}
-                          className="flex-1"
-                          style={{
-                            height: `${Math.round(h * 100)}%`,
-                            backgroundColor: played ? cfg.progressColor : cfg.waveColor,
-                            borderRadius: `${cfg.barRadius}px`,
-                          }}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
                 {!cfg.audioUrl && (
-                  <div className="text-xs opacity-70 py-2">
-                    Select an audio file from your Media Library below to render its waveform.
+                  <div className="text-xs opacity-70 pt-1">
+                    Select an audio file from your Media Library below to play &amp; animate.
                   </div>
-                )}
-                {loadError && (
-                  <div className="text-xs text-rose-400 mt-1">{loadError}</div>
                 )}
               </div>
             </div>
@@ -688,136 +828,66 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
         </div>
       </div>
 
-      {/* 2. Size & Spectrum Geometry */}
+      {/* 2. Talking Presenter Play Button (Woman / Man) */}
       <div className={sectionCls}>
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
-          <Sliders className="w-3.5 h-3.5 text-indigo-500" />
-          <span>Size & Audio Spectrum</span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <label className={labelCls}>
-            Block Width
-            <select
-              value={cfg.widthPreset}
-              onChange={(e) => patch({ widthPreset: e.target.value as AudioReaderWidthPreset })}
-              className={`${inputCls} mt-1`}
-            >
-              {AUDIO_READER_WIDTH_PRESETS.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className={labelCls}>
-            Spectrum Height (<span className="tabular-nums">{cfg.waveformHeightPx}px</span>)
-            <input
-              type="range"
-              min={32}
-              max={180}
-              step={4}
-              value={cfg.waveformHeightPx}
-              onChange={(e) => patch({ waveformHeightPx: Number(e.target.value) })}
-              className="w-full mt-2 accent-indigo-600"
-            />
-          </label>
-
-          <label className={labelCls}>
-            Inner Padding (<span className="tabular-nums">{cfg.paddingPx}px</span>)
-            <input
-              type="range"
-              min={10}
-              max={44}
-              step={2}
-              value={cfg.paddingPx}
-              onChange={(e) => patch({ paddingPx: Number(e.target.value) })}
-              className="w-full mt-2 accent-indigo-600"
-            />
-          </label>
-
-          <label className={labelCls}>
-            Corner Radius (<span className="tabular-nums">{cfg.borderRadiusPx}px</span>)
-            <input
-              type="range"
-              min={0}
-              max={36}
-              step={2}
-              value={cfg.borderRadiusPx}
-              disabled={cfg.widthPreset === 'full-bleed'}
-              onChange={(e) => patch({ borderRadiusPx: Number(e.target.value) })}
-              className="w-full mt-2 accent-indigo-600 disabled:opacity-40"
-            />
-          </label>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-center">
-          <label className={labelCls}>
-            Bar Width (<span className="tabular-nums">{cfg.barWidth}px</span>)
-            <input
-              type="range"
-              min={1}
-              max={10}
-              value={cfg.barWidth}
-              onChange={(e) => patch({ barWidth: Number(e.target.value) })}
-              className="w-full mt-2 accent-indigo-600"
-            />
-          </label>
-
-          <label className={labelCls}>
-            Bar Gap (<span className="tabular-nums">{cfg.barGap}px</span>)
-            <input
-              type="range"
-              min={0}
-              max={8}
-              value={cfg.barGap}
-              onChange={(e) => patch({ barGap: Number(e.target.value) })}
-              className="w-full mt-2 accent-indigo-600"
-            />
-          </label>
-
-          <label className={labelCls}>
-            Bar Roundness (<span className="tabular-nums">{cfg.barRadius}px</span>)
-            <input
-              type="range"
-              min={0}
-              max={10}
-              value={cfg.barRadius}
-              onChange={(e) => patch({ barRadius: Number(e.target.value) })}
-              className="w-full mt-2 accent-indigo-600"
-            />
-          </label>
-
-          <label className={labelCls}>
-            Cursor Width (<span className="tabular-nums">{cfg.cursorWidth}px</span>)
-            <input
-              type="range"
-              min={0}
-              max={6}
-              value={cfg.cursorWidth}
-              onChange={(e) => patch({ cursorWidth: Number(e.target.value) })}
-              className="w-full mt-2 accent-indigo-600"
-            />
-          </label>
-
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 pt-3 cursor-pointer">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+            <UserRound className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Talking Presenter Video Button</span>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
             <input
               type="checkbox"
-              checked={cfg.normalize}
-              onChange={(e) => patch({ normalize: e.target.checked })}
-              className="rounded accent-indigo-600"
+              data-testid="audio-reader-avatar-toggle"
+              checked={talkingAvatarActive}
+              onChange={(e) => patch({ talkingAvatarEnabled: e.target.checked })}
+              className="rounded accent-emerald-600"
             />
-            <span>Normalize Peaks</span>
+            <span>Switch Play button to talking person video while playing</span>
           </label>
         </div>
-      </div>
 
-      {/* 3. Play / Stop Button Customization */}
-      <div className={sectionCls}>
-        <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-          Play / Stop Button
-        </div>
+        {talkingAvatarActive && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {AUDIO_READER_TALKING_AVATARS.map((av) => {
+              const selected = (cfg.talkingAvatarGender || 'woman') === av.gender;
+              return (
+                <button
+                  key={av.gender}
+                  type="button"
+                  data-testid={`audio-reader-avatar-${av.gender}`}
+                  aria-pressed={selected}
+                  onClick={() =>
+                    patch({
+                      talkingAvatarGender: av.gender as AudioReaderAvatarGender,
+                      talkingAvatarCustomVideoUrl: '',
+                    })
+                  }
+                  className={`flex items-center gap-3 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    selected
+                      ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-500/40'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950 hover:border-emerald-400'
+                  }`}
+                >
+                  <img
+                    src={av.posterUrl}
+                    alt={av.label}
+                    className="w-11 h-11 rounded-lg object-cover object-top shrink-0 border border-slate-200 dark:border-slate-700"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      {av.label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                      Realistic looping talking video · hover reveals transparent stop square
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <label className={labelCls}>
             Button Shape
@@ -878,12 +948,200 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
         </div>
       </div>
 
-      {/* 4. Colors & Shadow */}
+      {/* 3. Customizable Animated Signal Spectrum (Squares & 6 Additional Shapes) */}
+      <div className={sectionCls}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+            <Sliders className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Animated Signal Spectrum (Shape &amp; Matrix)</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            {AUDIO_READER_SPECTRUM_PRESETS.map((sp) => (
+              <button
+                key={sp.id}
+                type="button"
+                data-testid={`audio-reader-sp-preset-${sp.id}`}
+                onClick={() =>
+                  patch({
+                    spectrumPreset: sp.id,
+                    spectrumBaseColor: sp.baseColor,
+                    spectrumMidColor: sp.midColor,
+                    spectrumPeakColor: sp.peakColor,
+                    spectrumGridColor: sp.gridColor,
+                    progressColor: sp.midColor,
+                    cursorColor: sp.peakColor,
+                  })
+                }
+                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                  cfg.spectrumPreset === sp.id
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+                }`}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-[2px]"
+                  style={{ background: sp.midColor }}
+                />
+                <span>{sp.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 7 Shape Buttons */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+          {AUDIO_READER_SPECTRUM_STYLES.map((st) => {
+            const active = (cfg.spectrumStyle || 'squares') === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                data-testid={`audio-reader-shape-${st.id}`}
+                aria-pressed={active}
+                onClick={() => patch({ spectrumStyle: st.id as AudioReaderSpectrumStyle })}
+                title={st.description}
+                className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+                }`}
+              >
+                {st.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <label className={labelCls}>
+            Columns (<span className="tabular-nums">{cfg.spectrumColumns || 28}</span>)
+            <input
+              type="range"
+              min={12}
+              max={48}
+              value={cfg.spectrumColumns || 28}
+              onChange={(e) => patch({ spectrumColumns: Number(e.target.value) })}
+              className="w-full mt-2 accent-emerald-600"
+            />
+          </label>
+
+          <label className={labelCls}>
+            Rows (<span className="tabular-nums">{cfg.spectrumRows || 4}</span>)
+            <input
+              type="range"
+              min={3}
+              max={10}
+              value={cfg.spectrumRows || 4}
+              onChange={(e) => patch({ spectrumRows: Number(e.target.value) })}
+              className="w-full mt-2 accent-emerald-600"
+            />
+          </label>
+
+          <label className={labelCls}>
+            Cell Gap (<span className="tabular-nums">{cfg.spectrumCellGap ?? 3}px</span>)
+            <input
+              type="range"
+              min={1}
+              max={8}
+              value={cfg.spectrumCellGap ?? 3}
+              onChange={(e) => patch({ spectrumCellGap: Number(e.target.value) })}
+              className="w-full mt-2 accent-emerald-600"
+            />
+          </label>
+
+          <label className={labelCls}>
+            Cell Radius (<span className="tabular-nums">{cfg.spectrumCellRadius ?? 3}px</span>)
+            <input
+              type="range"
+              min={0}
+              max={12}
+              value={cfg.spectrumCellRadius ?? 3}
+              onChange={(e) => patch({ spectrumCellRadius: Number(e.target.value) })}
+              className="w-full mt-2 accent-emerald-600"
+            />
+          </label>
+
+          <label className={labelCls}>
+            Spectrum Height (<span className="tabular-nums">{cfg.waveformHeightPx}px</span>)
+            <input
+              type="range"
+              min={32}
+              max={180}
+              step={4}
+              value={cfg.waveformHeightPx}
+              onChange={(e) => patch({ waveformHeightPx: Number(e.target.value) })}
+              className="w-full mt-2 accent-emerald-600"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {(
+            [
+              ['spectrumBaseColor', 'Deep Base Cells'],
+              ['spectrumMidColor', 'Active Mid Cells'],
+              ['spectrumPeakColor', 'Top Peak Cells'],
+              ['spectrumGridColor', 'Inactive Grid'],
+            ] as Array<[keyof AudioReaderConfig, string]>
+          ).map(([key, label]) => (
+            <label key={key} className={labelCls}>
+              {label}
+              <input
+                type="color"
+                value={String(cfg[key] || '#2ea86f')}
+                onChange={(e) => patch({ [key]: e.target.value } as Partial<AudioReaderConfig>)}
+                className="mt-1 w-full h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer bg-transparent"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-200">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cfg.spectrumShowGrid !== false}
+              onChange={(e) => patch({ spectrumShowGrid: e.target.checked })}
+              className="rounded accent-emerald-600"
+            />
+            <span>Show Background Grid</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cfg.spectrumPeakHold !== false}
+              onChange={(e) => patch({ spectrumPeakHold: e.target.checked })}
+              className="rounded accent-emerald-600"
+            />
+            <span>Peak-Hold Caps</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.spectrumMirror)}
+              onChange={(e) => patch({ spectrumMirror: e.target.checked })}
+              className="rounded accent-emerald-600"
+            />
+            <span>Symmetric Mirror Mode</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.spectrumGlow)}
+              onChange={(e) => patch({ spectrumGlow: e.target.checked })}
+              className="rounded accent-emerald-600"
+            />
+            <span>Soft LED Glow</span>
+          </label>
+        </div>
+      </div>
+
+      {/* 4. Card Layout, Colors & Shadow */}
       <div className={sectionCls}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
             <Palette className="w-3.5 h-3.5 text-indigo-500" />
-            <span>Colors, Border & Shadow</span>
+            <span>Card Width, Colors &amp; Shadow</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {STYLE_PRESETS.map((preset) => (
@@ -899,18 +1157,71 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <label className={labelCls}>
+            Block Width
+            <select
+              value={cfg.widthPreset}
+              onChange={(e) => patch({ widthPreset: e.target.value as AudioReaderWidthPreset })}
+              className={`${inputCls} mt-1`}
+            >
+              {AUDIO_READER_WIDTH_PRESETS.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className={labelCls}>
+            Inner Padding (<span className="tabular-nums">{cfg.paddingPx}px</span>)
+            <input
+              type="range"
+              min={10}
+              max={44}
+              step={2}
+              value={cfg.paddingPx}
+              onChange={(e) => patch({ paddingPx: Number(e.target.value) })}
+              className="w-full mt-2 accent-indigo-600"
+            />
+          </label>
+
+          <label className={labelCls}>
+            Corner Radius (<span className="tabular-nums">{cfg.borderRadiusPx}px</span>)
+            <input
+              type="range"
+              min={0}
+              max={36}
+              step={2}
+              value={cfg.borderRadiusPx}
+              disabled={cfg.widthPreset === 'full-bleed'}
+              onChange={(e) => patch({ borderRadiusPx: Number(e.target.value) })}
+              className="w-full mt-2 accent-indigo-600 disabled:opacity-40"
+            />
+          </label>
+
+          <label className={labelCls}>
+            Cursor Width (<span className="tabular-nums">{cfg.cursorWidth}px</span>)
+            <input
+              type="range"
+              min={0}
+              max={6}
+              value={cfg.cursorWidth}
+              onChange={(e) => patch({ cursorWidth: Number(e.target.value) })}
+              className="w-full mt-2 accent-indigo-600"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
           {(
             [
               ['backgroundColor', 'Card BG'],
               ['textColor', 'Text'],
-              ['waveColor', 'Spectrum'],
-              ['progressColor', 'Progress'],
-              ['cursorColor', 'Cursor'],
               ['buttonBgColor', 'Button Accent'],
               ['buttonIconColor', 'Button Icon'],
               ['borderColor', 'Border'],
-              ['shadowColor', 'Shadow Color'],
+              ['shadowColor', 'Shadow'],
             ] as Array<[keyof AudioReaderConfig, string]>
           ).map(([key, label]) => (
             <label key={key} className={labelCls}>

@@ -9,6 +9,8 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  Volume2,
+  X,
 } from 'lucide-react';
 import type {
   AnnouncementBarConfig,
@@ -887,10 +889,16 @@ export const ExpandableCardBlockEditor: React.FC<{
  * ==========================================================================*/
 export const BubbleAnimationBlockEditor: React.FC<{
   value?: Partial<BubbleAnimationConfig>;
+  media?: MediaItem[];
   onChange: (next: BubbleAnimationConfig) => void;
-}> = ({ value, onChange }) => {
+}> = ({ value, media = [], onChange }) => {
   const cfg = normalizeBubbleAnimationConfig(value);
-  const patch = (p: Partial<BubbleAnimationConfig>) => onChange({ ...cfg, ...p });
+  const patch = (p: Partial<BubbleAnimationConfig>) =>
+    onChange(normalizeBubbleAnimationConfig({ ...cfg, ...p }));
+  const [audioPickerOpen, setAudioPickerOpen] = useState(false);
+  const [petChimePulse, setPetChimePulse] = useState(false);
+  const petAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pulseTimerRef = useRef<number>(0);
 
   const activePet = normalizeFloatingPetType(cfg.petType);
   const activePreset = getFloatingPetPreset(activePet);
@@ -899,6 +907,40 @@ export const BubbleAnimationBlockEditor: React.FC<{
   const eyeColor = cfg.eyeColor || activePreset.defaultEyeColor;
   const size = Math.max(56, Math.min(220, cfg.bubbleSizePx || 104));
   const previewSize = Math.min(132, Math.max(64, size));
+  const hasClickAudio = Boolean(cfg.clickAudioEnabled && cfg.clickAudioUrl);
+
+  const audioItems = useMemo(
+    () =>
+      media.filter(
+        (m) =>
+          m.kind === 'audio' ||
+          /\.(mp3|wav|ogg|m4a|flac|aac)(\?|$)/i.test(m.url) ||
+          /demo-audio|sfx-/i.test(m.url)
+      ),
+    [media]
+  );
+
+  const selectedAudioItem = useMemo(
+    () => audioItems.find((m) => m.url === cfg.clickAudioUrl) || null,
+    [audioItems, cfg.clickAudioUrl]
+  );
+
+  const triggerPetClickAudio = () => {
+    if (!hasClickAudio) return;
+    const el = petAudioRef.current;
+    if (el) {
+      try {
+        el.volume = Math.max(0.1, Math.min(1, cfg.clickAudioVolume ?? 0.85));
+        el.currentTime = 0;
+        el.play().catch(() => {});
+      } catch {
+        // ignore playback errors
+      }
+    }
+    setPetChimePulse(true);
+    if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = window.setTimeout(() => setPetChimePulse(false), 320);
+  };
 
   const selectPet = (petId: typeof activePet) => {
     const nextPreset = getFloatingPetPreset(petId);
@@ -1153,10 +1195,110 @@ export const BubbleAnimationBlockEditor: React.FC<{
         </div>
       )}
 
+      {/* Optional Click-to-Play Audio from Media Library */}
+      <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="floating-pet-audio-toggle"
+              checked={Boolean(cfg.clickAudioEnabled)}
+              onChange={(e) => patch({ clickAudioEnabled: e.target.checked })}
+              className="rounded accent-blue-600"
+            />
+            <Volume2 className="w-3.5 h-3.5 text-sky-500" />
+            <span>Play audio file from Media Library when pet is clicked</span>
+          </label>
+          {hasClickAudio && (
+            <button
+              type="button"
+              onClick={triggerPetClickAudio}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 hover:bg-sky-100 cursor-pointer"
+            >
+              <Volume2 className="w-3 h-3" />
+              <span>Test Sound</span>
+            </button>
+          )}
+        </div>
+
+        {cfg.clickAudioEnabled && (
+          <div
+            data-testid="floating-pet-audio-controls"
+            className="space-y-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-950/70"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="floating-pet-open-audio-library"
+                onClick={() => setAudioPickerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Select Audio from Library</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => patch({ clickAudioUrl: '/api/media/sfx-button-click' })}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400 transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-sky-500" />
+                <span>Chime SFX</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => patch({ clickAudioUrl: '/api/media/demo-audio' })}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400 transition-colors cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Demo Track</span>
+              </button>
+              {cfg.clickAudioUrl && (
+                <button
+                  type="button"
+                  onClick={() => patch({ clickAudioUrl: '' })}
+                  aria-label="Clear pet audio"
+                  title="Clear audio"
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+              <label className={`${labelCls} sm:col-span-2`}>
+                Audio File URL {selectedAudioItem ? `(${selectedAudioItem.filename})` : ''}
+                <input
+                  type="text"
+                  data-testid="floating-pet-audio-url"
+                  value={cfg.clickAudioUrl || ''}
+                  onChange={(e) => patch({ clickAudioUrl: e.target.value })}
+                  placeholder="/api/media/sfx-button-click or pick from Library"
+                  className={`${inputCls} mt-1`}
+                />
+              </label>
+              <label className={labelCls}>
+                Volume ({Math.round((cfg.clickAudioVolume ?? 0.85) * 100)}%)
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={cfg.clickAudioVolume ?? 0.85}
+                  onChange={(e) => patch({ clickAudioVolume: Number(e.target.value) })}
+                  className="w-full mt-2 accent-blue-600"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Live Floating Pet Preview */}
       <div
         data-testid="floating-pet-live-preview"
         data-pet={activePet}
+        data-click-audio={hasClickAudio ? '1' : '0'}
         className={`rounded-xl p-5 border border-slate-200 dark:border-slate-800 flex items-center gap-3 vsl-bub-mood-${cfg.mood || 'idle'} ${
           cfg.speechSide === 'left' ? 'flex-row-reverse' : ''
         } ${
@@ -1173,21 +1315,67 @@ export const BubbleAnimationBlockEditor: React.FC<{
               : cfg.bgColor,
         }}
       >
-        <div className="flex flex-col items-center">
-          <FloatingPetSvg cfg={cfg} size={previewSize} />
-          {cfg.showShadow !== false && (
-            <div
-              className="rounded-full bg-slate-900/20 dark:bg-black/45 blur-[2px]"
-              style={{ width: `${Math.round(previewSize * 0.54)}px`, height: '9px', marginTop: '2px' }}
-            />
-          )}
-        </div>
+        {hasClickAudio && (
+          <audio
+            ref={petAudioRef}
+            src={cfg.clickAudioUrl}
+            preload="metadata"
+            className="hidden"
+          />
+        )}
+        {hasClickAudio ? (
+          <button
+            type="button"
+            data-testid="floating-pet-preview-trigger"
+            onClick={triggerPetClickAudio}
+            aria-label={`Click ${activePreset.label} to play audio`}
+            title="Click pet to play audio"
+            className={`flex flex-col items-center bg-transparent border-0 p-0 cursor-pointer transition-transform hover:scale-105 ${
+              petChimePulse ? 'scale-95 -translate-y-1' : ''
+            }`}
+          >
+            <FloatingPetSvg cfg={cfg} size={previewSize} />
+            {cfg.showShadow !== false && (
+              <div
+                className="rounded-full bg-slate-900/20 dark:bg-black/45 blur-[2px]"
+                style={{ width: `${Math.round(previewSize * 0.54)}px`, height: '9px', marginTop: '2px' }}
+              />
+            )}
+          </button>
+        ) : (
+          <div className="flex flex-col items-center">
+            <FloatingPetSvg cfg={cfg} size={previewSize} />
+            {cfg.showShadow !== false && (
+              <div
+                className="rounded-full bg-slate-900/20 dark:bg-black/45 blur-[2px]"
+                style={{ width: `${Math.round(previewSize * 0.54)}px`, height: '9px', marginTop: '2px' }}
+              />
+            )}
+          </div>
+        )}
         {cfg.showSpeechBubble && cfg.speechText && (
           <div className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 shadow-sm max-w-[200px]">
             {cfg.speechText}
           </div>
         )}
       </div>
+
+      <MediaLibraryPickerModal
+        open={audioPickerOpen}
+        media={media}
+        accept="audio"
+        title="Select Click Audio for Floating Pet"
+        subtitle="Pick an audio file from your Verselio Media Library to play when visitors click this pet."
+        selectedUrls={cfg.clickAudioUrl ? [cfg.clickAudioUrl] : []}
+        onClose={() => setAudioPickerOpen(false)}
+        onSelect={(items) => {
+          const picked = items[0];
+          if (picked) {
+            patch({ clickAudioEnabled: true, clickAudioUrl: picked.url });
+          }
+          setAudioPickerOpen(false);
+        }}
+      />
     </div>
   );
 };
