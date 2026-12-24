@@ -980,6 +980,16 @@ html.vsl-cp-admin-hide [contenteditable="true"] {
 @keyframes vslPlCubePop { 0%, 70%, 100% { transform: scale(1); opacity: 1; } 35% { transform: scale(0.2); opacity: 0.22; } }
 @keyframes vslPlMorph { 0%, 100% { transform: rotate(0deg); rx: 6px; } 50% { transform: rotate(180deg) scale(0.84); rx: 26px; } }
 @keyframes vslPlHourglass { 0% { transform: rotate(0deg); } 45%, 55% { transform: rotate(180deg); } 95%, 100% { transform: rotate(360deg); } }
+@keyframes vslArGlowSpin { from { transform: translate(-50%, -50%) rotate(0deg); } to { transform: translate(-50%, -50%) rotate(360deg); } }
+.vsl-ar-glow-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  animation: vslArGlowSpin 2.1s linear infinite;
+  will-change: transform;
+}
 
 /* Smooth reduced-motion respect */
 @media (prefers-reduced-motion: reduce) {

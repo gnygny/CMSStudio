@@ -463,10 +463,12 @@ export function buildP5jsSandboxSrcdoc(
   const safeCode = escapeScriptTagClose(cfg.code || DEFAULT_P5JS_SCRIPT);
   const safeId = JSON.stringify(instanceId);
   const shimJs = escapeScriptTagClose(buildP5jsBootShimJs());
+  const p5WebGpuUrl = p5ScriptAbsoluteUrl.replace(/p5\.min\.js(\?.*)?$/i, 'p5.webgpu.min.js$1');
   const p5LoaderTag =
     inlineP5Source && inlineP5Source.length > 1000
       ? `<script>${escapeScriptTagClose(inlineP5Source)}</script>`
-      : `<script src="${escapeHtmlAttr(p5ScriptAbsoluteUrl)}" crossorigin="anonymous"></script>`;
+      : `<script src="${escapeHtmlAttr(p5ScriptAbsoluteUrl)}" crossorigin="anonymous" onerror="window.__vslP5LocalFailed=true"></script>
+<script src="${escapeHtmlAttr(p5WebGpuUrl)}" crossorigin="anonymous" onerror="void 0"></script>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -524,10 +526,35 @@ ${safeCode}
 (function(){
   var INSTANCE_ID = ${safeId};
   var attempts = 0;
+  var cdnFallbackStarted = false;
+  function loadCdnFallback() {
+    if (cdnFallbackStarted) return;
+    cdnFallbackStarted = true;
+    var s1 = document.createElement('script');
+    s1.src = 'https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.js';
+    s1.crossOrigin = 'anonymous';
+    s1.onload = function() {
+      var s2 = document.createElement('script');
+      s2.src = 'https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.webgpu.js';
+      s2.crossOrigin = 'anonymous';
+      s2.onload = function() { attempts = 0; ensureBoot(); };
+      s2.onerror = function() { attempts = 0; ensureBoot(); };
+      document.head.appendChild(s2);
+    };
+    s1.onerror = function() {
+      attempts = 20;
+      ensureBoot();
+    };
+    document.head.appendChild(s1);
+  }
   function ensureBoot() {
     try {
       var P5Ctor = typeof window.p5 === 'function' ? window.p5 : (window.p5 && typeof window.p5.default === 'function' ? window.p5.default : null);
       if (!P5Ctor) {
+        if ((window.__vslP5LocalFailed || attempts >= 4) && !cdnFallbackStarted) {
+          loadCdnFallback();
+          return;
+        }
         if (attempts < 15) {
           attempts++;
           setTimeout(ensureBoot, 80);
@@ -543,6 +570,8 @@ ${safeCode}
         try { window.parent.postMessage({ type: 'vsl-p5js-error', id: INSTANCE_ID, message: el.textContent }, '*'); } catch(_e) {}
         return;
       }
+      var prevErr = document.getElementById('vsl-p5-err-box');
+      if (prevErr && prevErr.parentNode) prevErr.parentNode.removeChild(prevErr);
       var hasGlobalFns = typeof window.setup === 'function' || typeof window.draw === 'function';
       if (hasGlobalFns && !P5Ctor.instance && window._setupDone === undefined && !document.querySelector('canvas')) {
         try { new P5Ctor(); } catch(_e) {}
@@ -616,6 +645,7 @@ export function collectP5jsExportFiles(
 <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${bg};}main,canvas{display:block;max-width:100%;max-height:100%;}</style>
 <script src="./p5-boot.js" defer></script>
 <script src="./p5.min.js" defer></script>
+<script src="./p5.webgpu.min.js" defer></script>
 <script src="./p5-sketch-${key}.js" defer></script>
 </head>
 <body></body>

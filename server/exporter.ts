@@ -171,11 +171,19 @@ function resolveDiskMediaPath(url: string, extraMediaDirs: string[] = []): strin
     const fname = path.basename(url);
     if (!fname || fname === '.' || fname === '..') return null;
     const roots = [process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter((r): r is string => Boolean(r));
+    const relDirs = [
+      ['src', 'assets', 'videos'],
+      ['public', 'assets', 'videos'],
+      ['dist', 'assets', 'videos'],
+      ['dist', 'src', 'assets', 'videos'],
+    ];
     for (const root of roots) {
-      const base = path.resolve(root, 'src', 'assets', 'videos');
-      const candidate = path.resolve(base, fname);
-      if (candidate.startsWith(base + path.sep) && fs.existsSync(candidate)) {
-        return candidate;
+      for (const parts of relDirs) {
+        const base = path.resolve(root, ...parts);
+        const candidate = path.resolve(base, fname);
+        if (candidate.startsWith(base + path.sep) && fs.existsSync(candidate)) {
+          return candidate;
+        }
       }
     }
   }
@@ -4206,26 +4214,37 @@ export async function buildStaticSiteZip(
     addText('assets/music-animator.js', buildMusicAnimatorStaticJs());
   }
 
-  // Bundle self-hosted p5.js library & strict-CSP external sketch files ONLY when published content uses p5js
+  // Bundle self-hosted p5.js + p5.webgpu.js libraries & strict-CSP external sketch files ONLY when published content uses p5js
   if (deepAudit.manifest.hasP5js) {
-    let p5SrcPath = path.resolve(process.cwd(), 'node_modules', 'p5', 'lib', 'p5.min.js');
-    try {
-      const localReq = createRequire(import.meta.url);
-      const resolvedP5 = localReq.resolve('p5/lib/p5.min.js');
-      if (resolvedP5) {
-        p5SrcPath = resolvedP5;
+    const p5Roots = [process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter((r): r is string => Boolean(r));
+    const resolveP5LibFile = (filename: 'p5.min.js' | 'p5.webgpu.min.js'): string | null => {
+      const candidates: string[] = [];
+      for (const root of p5Roots) {
+        candidates.push(path.resolve(root, 'dist', 'vendor', filename));
+        candidates.push(path.resolve(root, 'public', 'vendor', filename));
+        candidates.push(path.resolve(root, 'node_modules', 'p5', 'lib', filename));
       }
-    } catch {
-      // Fallback to cwd node_modules/p5/lib/p5.min.js
-    }
-    if (fs.existsSync(p5SrcPath)) {
-      const bin = fs.readFileSync(p5SrcPath);
-      zip.file('assets/p5.min.js', bin);
-      files['assets/p5.min.js'] = '[p5-library-min]';
-      if (publicBuildDir) {
-        const outPath = path.resolve(publicBuildDir, 'assets', 'p5.min.js');
-        fs.mkdirSync(path.dirname(outPath), { recursive: true });
-        fs.writeFileSync(outPath, bin);
+      try {
+        const localReq = createRequire(import.meta.url);
+        const pkgEntry = localReq.resolve('p5');
+        candidates.push(path.resolve(path.dirname(pkgEntry), '..', 'lib', filename));
+      } catch {
+        // Fallback to candidates above
+      }
+      return candidates.find((p) => fs.existsSync(p)) || null;
+    };
+
+    for (const libName of ['p5.min.js', 'p5.webgpu.min.js'] as const) {
+      const srcPath = resolveP5LibFile(libName);
+      if (srcPath) {
+        const bin = fs.readFileSync(srcPath);
+        zip.file(`assets/${libName}`, bin);
+        files[`assets/${libName}`] = `[${libName}]`;
+        if (publicBuildDir) {
+          const outPath = path.resolve(publicBuildDir, 'assets', libName);
+          fs.mkdirSync(path.dirname(outPath), { recursive: true });
+          fs.writeFileSync(outPath, bin);
+        }
       }
     }
     const publishedEntries = [...state.posts, ...state.pages].filter(

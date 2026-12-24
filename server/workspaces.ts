@@ -333,8 +333,9 @@ export class WorkspaceManager {
       slug = `${baseSlug.slice(0, 42)}-${suffix++}`;
     }
 
-    // Ensure source store has been initialized on disk before duplicating
-    this.getStoreForRecord(source);
+    // Ensure source store has been initialized on disk and includes default startup media before duplicating
+    const srcStore = this.getStoreForRecord(source);
+    srcStore.ensureDefaultStartupMedia(true);
     const srcDir = path.resolve(this.resolveWorkspaceDir(source));
     const destDir = safeResolveChild(this.workspacesRootDir, slug);
     const rootWithSep = path.resolve(this.workspacesRootDir) + path.sep;
@@ -368,9 +369,33 @@ export class WorkspaceManager {
     };
 
     const clonedStore = new FlatFileCmsStore(destDir);
+    // Explicitly guarantee every physical media library file from source is duplicated into cloned CMS
+    if (fs.existsSync(srcStore.dirs.media)) {
+      fs.mkdirSync(clonedStore.dirs.media, { recursive: true });
+      for (const entry of fs.readdirSync(srcStore.dirs.media, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const srcMediaPath = path.join(srcStore.dirs.media, entry.name);
+        const destMediaPath = path.join(clonedStore.dirs.media, entry.name);
+        if (!fs.existsSync(destMediaPath)) {
+          fs.copyFileSync(srcMediaPath, destMediaPath);
+        }
+      }
+    }
+    const sourceMediaSnapshot = srcStore.getState().media.map((m) => ({ ...m }));
     clonedStore.updateState((s) => {
       s.siteSettings.siteName = name;
+      // Preserve every source Media Library item (both uploaded and default startup files)
+      const existingIds = new Set((s.media || []).map((m) => m.id));
+      const existingUrls = new Set((s.media || []).map((m) => m.url));
+      for (const item of sourceMediaSnapshot) {
+        if (!existingIds.has(item.id) && !existingUrls.has(item.url)) {
+          s.media.push(item);
+          existingIds.add(item.id);
+          existingUrls.add(item.url);
+        }
+      }
     });
+    clonedStore.ensureDefaultStartupMedia(true);
     this.stores.set(record.id, clonedStore);
 
     this.registry.workspaces.push(record);
@@ -429,6 +454,8 @@ export class WorkspaceManager {
 
     const activeWorkspace = this.getActiveWorkspace();
     const activeStore = this.getStoreForRecord(activeWorkspace);
+    // Keep all original startup default media files in the Media Library after any CMS deletion
+    activeStore.ensureDefaultStartupMedia(true);
     return { deleted: target, activeWorkspace, activeStore, activeChanged: wasActive };
   }
 }

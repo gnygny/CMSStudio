@@ -423,6 +423,7 @@ export function resolveAudioReaderStyleVars(cfg: AudioReaderConfig): Record<stri
     '--vsl-ar-btn-soft-hover': softBtnHover,
     '--vsl-ar-btn-glow': btnGlow,
     '--vsl-ar-progress': cfg.progressColor,
+    '--vsl-ar-spec-peak': cfg.spectrumPeakColor || cfg.progressColor || '#6ee7b7',
   };
 }
 
@@ -709,19 +710,28 @@ export function renderAudioReaderStaticHtml(
 
   const avatarVideoHtml =
     hasAvatar && avatarVideoUrl
-      ? `<video class="vsl-ar-avatar-video" data-vsl-ar-video="true" src="${escapeHtml(avatarVideoUrl)}" muted loop playsinline preload="metadata" aria-hidden="true"></video><span class="vsl-ar-avatar-hover" data-vsl-ar-hover-square="true" aria-hidden="true"><span class="vsl-ar-hover-sq"></span></span>`
+      ? `<video class="vsl-ar-avatar-video" data-vsl-ar-video="true" src="${escapeHtml(avatarVideoUrl)}" muted loop playsinline preload="metadata" aria-hidden="true"></video>`
+      : '';
+  const avatarHoverHtml =
+    hasAvatar && avatarVideoUrl
+      ? `<span class="vsl-ar-avatar-hover" data-vsl-ar-hover-square="true" aria-hidden="true"><span class="vsl-ar-hover-sq"></span></span>`
       : '';
 
   return `<section class="${classes.join(' ')}" data-vsl-audio-reader="true" data-state="idle" data-ar-mode="canvas" data-has-avatar="${hasAvatar && avatarVideoUrl ? 'true' : 'false'}" data-avatar-gender="${escapeHtml(cfg.talkingAvatarGender || 'woman')}" data-spectrum-style="${escapeHtml(cfg.spectrumStyle || 'squares')}" data-button-pos="${cfg.buttonPosition}" data-button-shape="${cfg.buttonShape}" data-button-size="${cfg.buttonSize}" data-button-style="${cfg.buttonStyle}" data-width-preset="${cfg.widthPreset}" data-current-time="0" data-duration="0" style="${escapeHtml(styleInline)}"${scrollAttr}>
   <div class="vsl-ar-card">
     ${headerHtml}
     <div class="vsl-ar-stage">
-      <button type="button" class="vsl-ar-btn${hasAvatar && avatarVideoUrl ? ' has-avatar' : ''}" data-vsl-ar-toggle="true" aria-label="Play ${escapeHtml(accessibleName)}" aria-pressed="false"${!cfg.audioUrl ? ' disabled' : ''}>
-        <svg class="vsl-ar-ico vsl-ar-ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.15-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/></svg>
-        <svg class="vsl-ar-ico vsl-ar-ico-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-        ${pillLabelHtml}
-        ${avatarVideoHtml}
-      </button>
+      <div class="vsl-ar-btn-wrap" data-vsl-ar-btn-wrap="true">
+        <span class="vsl-ar-glow-halo" data-vsl-ar-glow-halo="true" aria-hidden="true"></span>
+        <span class="vsl-ar-glow-ring" data-vsl-ar-glow-ring="true" aria-hidden="true"></span>
+        <button type="button" class="vsl-ar-btn${hasAvatar && avatarVideoUrl ? ' has-avatar' : ''}" data-vsl-ar-toggle="true" aria-label="Play ${escapeHtml(accessibleName)}" aria-pressed="false"${!cfg.audioUrl ? ' disabled' : ''}>
+          ${avatarVideoHtml}
+          <svg class="vsl-ar-ico vsl-ar-ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.15-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/></svg>
+          <svg class="vsl-ar-ico vsl-ar-ico-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          ${pillLabelHtml}
+          ${avatarHoverHtml}
+        </button>
+      </div>
       <div class="vsl-ar-wave-wrap">
         <div class="vsl-ar-wave" data-vsl-ar-wave="true"></div>
         <canvas class="vsl-ar-canvas" data-vsl-ar-canvas="true" aria-label="Audio spectrum scrubber for ${escapeHtml(accessibleName)}"></canvas>
@@ -812,8 +822,83 @@ html, body {
 .vsl-ar[data-button-pos="right"] .vsl-ar-stage {
   flex-direction: row-reverse;
 }
+@keyframes vsl-ar-glow-spin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+.vsl-ar-btn-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  isolation: isolate;
+  transition: transform 180ms ease;
+}
+.vsl-ar-btn-wrap:hover {
+  transform: scale(1.04);
+}
+.vsl-ar-btn-wrap:active {
+  transform: scale(0.96);
+}
+.vsl-ar-glow-halo,
+.vsl-ar-glow-ring {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+.vsl-ar-glow-halo {
+  inset: -6px;
+  z-index: 0;
+  filter: blur(9px);
+}
+.vsl-ar-glow-ring {
+  inset: -3px;
+  z-index: 1;
+  background: var(--vsl-ar-btn-soft, rgba(46, 168, 111, 0.24));
+}
+.vsl-ar-glow-halo::before,
+.vsl-ar-glow-ring::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%) rotate(0deg);
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 115deg,
+    var(--vsl-ar-btn-bg, #2ea86f) 210deg,
+    var(--vsl-ar-spec-peak, #6ee7b7) 302deg,
+    #ffffff 346deg,
+    transparent 360deg
+  );
+  animation: vsl-ar-glow-spin 2.1s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+.vsl-ar[data-state="playing"] .vsl-ar-glow-halo {
+  opacity: 0.85;
+}
+.vsl-ar[data-state="playing"] .vsl-ar-glow-ring {
+  opacity: 1;
+}
+.vsl-ar[data-state="playing"] .vsl-ar-glow-halo::before,
+.vsl-ar[data-state="playing"] .vsl-ar-glow-ring::before {
+  animation-play-state: running;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vsl-ar-glow-halo::before,
+  .vsl-ar-glow-ring::before {
+    animation: none;
+  }
+}
 .vsl-ar-btn {
   position: relative;
+  z-index: 2;
+  isolation: isolate;
   overflow: hidden;
   flex: 0 0 auto;
   display: inline-flex;
@@ -830,19 +915,15 @@ html, body {
   font-family: inherit;
   font-weight: 600;
   line-height: 1;
-  transition: transform 180ms ease, filter 180ms ease, background-color 180ms ease, box-shadow 180ms ease, width 220ms ease, height 220ms ease, border-radius 220ms ease;
+  transition: filter 180ms ease, background-color 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
   box-shadow: 0 6px 16px -4px var(--vsl-ar-btn-glow, rgba(46, 168, 111, 0.35));
 }
 .vsl-ar-btn:hover:not(:disabled) {
-  transform: scale(1.04);
   filter: brightness(1.05);
-}
-.vsl-ar-btn:active:not(:disabled) {
-  transform: scale(0.96);
 }
 .vsl-ar-btn:focus-visible {
   outline: 2px solid var(--vsl-ar-progress, #2ea86f);
-  outline-offset: 3px;
+  outline-offset: 4px;
 }
 .vsl-ar-btn:disabled {
   opacity: 0.45;
@@ -872,14 +953,36 @@ html, body {
 }
 .vsl-ar[data-button-size="lg"] .vsl-ar-ico { width: 26px; height: 26px; }
 
-/* Shapes */
-.vsl-ar[data-button-shape="circle"] .vsl-ar-btn { border-radius: 9999px; }
-.vsl-ar[data-button-shape="rounded"] .vsl-ar-btn { border-radius: 14px; }
-.vsl-ar[data-button-shape="square"] .vsl-ar-btn { border-radius: 6px; }
+/* Shapes (exact same dimensions & concentric glow border radii in both idle and playing states) */
+.vsl-ar[data-button-shape="circle"] .vsl-ar-btn,
+.vsl-ar[data-button-shape="circle"] .vsl-ar-btn-wrap,
+.vsl-ar[data-button-shape="circle"] .vsl-ar-glow-ring,
+.vsl-ar[data-button-shape="circle"] .vsl-ar-glow-halo { border-radius: 9999px; }
+
+.vsl-ar[data-button-shape="rounded"] .vsl-ar-btn,
+.vsl-ar[data-button-shape="rounded"] .vsl-ar-btn-wrap { border-radius: 14px; }
+.vsl-ar[data-button-shape="rounded"] .vsl-ar-glow-ring { border-radius: 17px; }
+.vsl-ar[data-button-shape="rounded"] .vsl-ar-glow-halo { border-radius: 20px; }
+
+.vsl-ar[data-button-shape="square"] .vsl-ar-btn,
+.vsl-ar[data-button-shape="square"] .vsl-ar-btn-wrap { border-radius: 6px; }
+.vsl-ar[data-button-shape="square"] .vsl-ar-glow-ring { border-radius: 9px; }
+.vsl-ar[data-button-shape="square"] .vsl-ar-glow-halo { border-radius: 12px; }
+
 .vsl-ar[data-button-shape="pill"] .vsl-ar-btn {
   width: auto;
+  min-width: 108px;
   padding: 0 1.15rem;
   border-radius: 9999px;
+}
+.vsl-ar[data-button-shape="pill"] .vsl-ar-btn-wrap,
+.vsl-ar[data-button-shape="pill"] .vsl-ar-glow-ring,
+.vsl-ar[data-button-shape="pill"] .vsl-ar-glow-halo { border-radius: 9999px; }
+.vsl-ar[data-button-shape="pill"][data-button-size="sm"] .vsl-ar-btn {
+  min-width: 96px;
+}
+.vsl-ar[data-button-shape="pill"][data-button-size="lg"] .vsl-ar-btn {
+  min-width: 124px;
 }
 
 /* Styles */
@@ -906,26 +1009,39 @@ html, body {
 }
 
 /* Play / Stop unique button state */
+.vsl-ar-ico,
+.vsl-ar-btn-text {
+  position: relative;
+  z-index: 1;
+  transition: opacity 180ms ease;
+}
 .vsl-ar-ico-stop,
 .vsl-ar-lbl-stop {
   display: none;
 }
-.vsl-ar[data-state="playing"] .vsl-ar-ico-play,
-.vsl-ar[data-state="playing"] .vsl-ar-lbl-play {
+.vsl-ar[data-state="playing"]:not([data-has-avatar="true"]) .vsl-ar-ico-play,
+.vsl-ar[data-state="playing"]:not([data-has-avatar="true"]) .vsl-ar-lbl-play {
   display: none;
 }
 .vsl-ar[data-state="playing"]:not([data-has-avatar="true"]) .vsl-ar-ico-stop,
 .vsl-ar[data-state="playing"]:not([data-has-avatar="true"]) .vsl-ar-lbl-stop {
   display: inline-block;
 }
+/* When Talking Presenter video plays in the button background, fade Play icon/label without collapsing button width */
+.vsl-ar[data-state="playing"][data-has-avatar="true"] .vsl-ar-ico-play,
+.vsl-ar[data-state="playing"][data-has-avatar="true"] .vsl-ar-lbl-play {
+  opacity: 0;
+  pointer-events: none;
+}
 .vsl-ar-ico-play {
   transform: translateX(1px);
 }
 
-/* Realistic Talking Presenter Video Button + Transparent Hover Square Overlay */
+/* Realistic Talking Presenter Video in Button Background + Transparent Hover Square Overlay */
 .vsl-ar-avatar-video {
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   border-radius: inherit;
@@ -933,12 +1049,13 @@ html, body {
   object-position: center 36%;
   opacity: 0;
   pointer-events: none;
-  transform: scale(1.06);
-  transition: opacity 220ms ease, transform 260ms ease;
+  transform: scale(1.04);
+  transition: opacity 220ms ease, transform 240ms ease;
 }
 .vsl-ar-avatar-hover {
   position: absolute;
   inset: 0;
+  z-index: 2;
   border-radius: inherit;
   display: flex;
   align-items: center;
@@ -960,14 +1077,9 @@ html, body {
   transition: transform 170ms ease;
   transform: scale(0.86);
 }
-.vsl-ar[data-state="playing"][data-has-avatar="true"] .vsl-ar-btn.has-avatar {
-  padding: 0;
-  border-color: rgba(255, 255, 255, 0.35);
-  box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.45), 0 0 0 2px var(--vsl-ar-btn-bg, #2ea86f);
-}
-.vsl-ar[data-state="playing"][data-has-avatar="true"][data-button-shape="pill"] .vsl-ar-btn.has-avatar {
-  min-width: 96px;
-  border-radius: 9999px;
+.vsl-ar[data-state="playing"] .vsl-ar-btn {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 6px 18px -6px rgba(15, 23, 42, 0.5);
 }
 .vsl-ar[data-state="playing"][data-has-avatar="true"] .vsl-ar-avatar-video {
   opacity: 1;

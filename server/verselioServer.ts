@@ -360,14 +360,24 @@ export async function startVerselioServer(
   for (const gender of ['woman', 'man'] as const) {
     const fname = `talking-avatar-${gender}.mp4`;
     app.get(`/api/media/${fname}`, (_req, res) => {
-      const roots = [process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter((r): r is string => Boolean(r));
+      const roots = [options.assetsRoot, process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter(
+        (r): r is string => Boolean(r)
+      );
+      const subpaths = [
+        ['src', 'assets', 'videos', fname],
+        ['public', 'assets', 'videos', fname],
+        ['dist', 'assets', 'videos', fname],
+        ['dist', 'src', 'assets', 'videos', fname],
+      ];
       for (const root of roots) {
-        const candidate = path.resolve(root, 'src', 'assets', 'videos', fname);
-        if (fs.existsSync(candidate)) {
-          res.setHeader('Content-Type', 'video/mp4');
-          res.setHeader('Cache-Control', 'public, max-age=86400');
-          res.sendFile(candidate);
-          return;
+        for (const parts of subpaths) {
+          const candidate = path.resolve(root, ...parts);
+          if (fs.existsSync(candidate)) {
+            res.setHeader('Content-Type', 'video/mp4');
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.sendFile(candidate);
+            return;
+          }
         }
       }
       res.status(404).type('text/plain').send('Talking avatar video not found');
@@ -381,33 +391,44 @@ export async function startVerselioServer(
     res.send(JSON.stringify(SAMPLE_LOTTIE_ORBIT_JSON));
   });
 
-  // Self-hosted p5.js library for live sandbox previews in EntryEditor (zero external CDN)
-  const serveP5MinJs = (_req: Request, res: Response) => {
-    const candidates: string[] = [];
-    try {
-      const localReq = createRequire(import.meta.url);
-      const resolved = localReq.resolve('p5/lib/p5.min.js');
-      if (resolved) candidates.push(resolved);
-    } catch {
-      // ignore
-    }
-    if (options.assetsRoot) {
-      candidates.push(path.resolve(options.assetsRoot, 'node_modules', 'p5', 'lib', 'p5.min.js'));
-    }
-    candidates.push(path.resolve(process.cwd(), 'node_modules', 'p5', 'lib', 'p5.min.js'));
-    const p5SrcPath = candidates.find((p) => fs.existsSync(p));
-    if (!p5SrcPath) {
-      res.status(404).type('text/plain').send('p5.min.js not found');
-      return;
-    }
-    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.sendFile(p5SrcPath);
+  // Self-hosted p5.js + p5.webgpu.js library assets for live sandbox previews & desktop builds
+  const createServeP5Asset = (filename: 'p5.min.js' | 'p5.webgpu.min.js') => {
+    return (_req: Request, res: Response) => {
+      const candidates: string[] = [];
+      const roots = [options.assetsRoot, process.env.VERSELIO_ASSETS_ROOT, process.cwd()].filter(
+        (r): r is string => Boolean(r)
+      );
+      for (const root of roots) {
+        candidates.push(path.resolve(root, 'dist', 'vendor', filename));
+        candidates.push(path.resolve(root, 'public', 'vendor', filename));
+        candidates.push(path.resolve(root, 'node_modules', 'p5', 'lib', filename));
+      }
+      try {
+        const localReq = createRequire(import.meta.url);
+        const pkgEntry = localReq.resolve('p5');
+        const pkgRoot = path.resolve(path.dirname(pkgEntry), '..');
+        candidates.push(path.resolve(pkgRoot, 'lib', filename));
+      } catch {
+        // ignore package resolution errors
+      }
+      const p5SrcPath = candidates.find((p) => fs.existsSync(p));
+      if (!p5SrcPath) {
+        res.status(404).type('text/plain').send(`${filename} not found`);
+        return;
+      }
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.sendFile(p5SrcPath);
+    };
   };
+  const serveP5MinJs = createServeP5Asset('p5.min.js');
+  const serveP5WebGpuJs = createServeP5Asset('p5.webgpu.min.js');
   app.get('/vendor/p5.min.js', serveP5MinJs);
   app.get('/api/vendor/p5.min.js', serveP5MinJs);
+  app.get('/vendor/p5.webgpu.min.js', serveP5WebGpuJs);
+  app.get('/api/vendor/p5.webgpu.min.js', serveP5WebGpuJs);
 
   app.get('/api/media/file/:filename', (req, res) => {
     try {
@@ -2971,7 +2992,7 @@ export async function startVerselioServer(
       res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
       res.setHeader(
         'Content-Security-Policy',
-        "default-src 'self' https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-src 'self' https:;"
+        "default-src 'self' https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-src 'self' https:;"
       );
       const stateSnapshot = store.getState();
       const metaPath = path.join(store.dirs.publicBuild, '.verselio-build-meta.json');

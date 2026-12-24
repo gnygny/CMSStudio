@@ -46,8 +46,8 @@ function loadP5VendorSource(): Promise<string | null> {
   if (cachedP5Source) return Promise.resolve(cachedP5Source);
   if (!inflightP5SourcePromise) {
     inflightP5SourcePromise = (async () => {
-      // Self-hosted Express vendor endpoints (works 100% offline, behind auth proxies, and in desktop/Electron builds)
-      for (const endpoint of ['/api/vendor/p5.min.js', '/vendor/p5.min.js']) {
+      // Self-hosted vendor endpoints (/vendor/p5.min.js ships inside dist/vendor/ & public/vendor/ with zero API audit noise)
+      for (const endpoint of ['/vendor/p5.min.js', '/api/vendor/p5.min.js']) {
         try {
           const res = await fetch(endpoint, { credentials: 'same-origin', cache: 'force-cache' });
           if (res.ok) {
@@ -171,8 +171,8 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   };
 
   const p5VendorUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '/api/vendor/p5.min.js';
-    return new URL('/api/vendor/p5.min.js', window.location.origin).href;
+    if (typeof window === 'undefined') return '/vendor/p5.min.js';
+    return new URL('/vendor/p5.min.js', window.location.origin).href;
   }, []);
 
   const previewSrcdoc = useMemo(

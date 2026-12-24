@@ -131,7 +131,12 @@ export class SystemAuditLog {
     for (const r of this.responses) {
       if (r.outcome === 'ok') okCount++;
       if (r.outcome === 'client-error' || r.outcome === 'server-error') errorCount++;
-      if (!r.isJson && !r.path.startsWith('/api/media/') && !r.path.startsWith('/api/export/')) {
+      if (
+        !r.isJson &&
+        !r.path.startsWith('/api/media/') &&
+        !r.path.startsWith('/api/export/') &&
+        !r.path.startsWith('/api/vendor/')
+      ) {
         nonJsonCount++;
       }
       durationSum += r.durationMs;

@@ -4,10 +4,12 @@ import {
   Music,
   Palette,
   Play,
+  RotateCcw,
   Sliders,
   Sparkles,
   Square,
   UserRound,
+  Video,
   X,
 } from 'lucide-react';
 import type {
@@ -137,6 +139,14 @@ function isAudioMediaItem(item: MediaItem): boolean {
   );
 }
 
+function isVideoMediaItem(item: MediaItem): boolean {
+  return (
+    item.kind === 'video' ||
+    /\.(mp4|webm|ogv|mov|m4v)(\?|$)/i.test(item.url) ||
+    /talking-avatar-(woman|man)\.mp4/i.test(item.url)
+  );
+}
+
 function hexAlpha(hex: string, alpha: number): string {
   const cleaned = hex.trim().replace(/^#/, '');
   let r = 46;
@@ -186,6 +196,7 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
 }) => {
   const cfg = useMemo(() => normalizeAudioReaderConfig(value), [value]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [videoPickerOpen, setVideoPickerOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBtnHovered, setIsBtnHovered] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -202,6 +213,7 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
   const draggingRef = useRef(false);
 
   const audioItems = useMemo(() => media.filter(isAudioMediaItem), [media]);
+  const videoItems = useMemo(() => media.filter(isVideoMediaItem), [media]);
   const selectedMedia = useMemo(
     () => audioItems.find((m) => m.url === cfg.audioUrl) || null,
     [audioItems, cfg.audioUrl]
@@ -215,6 +227,10 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
 
   const talkingAvatarActive = cfg.talkingAvatarEnabled !== false;
   const talkingVideoUrl = useMemo(() => resolveAudioReaderTalkingVideoUrl(cfg), [cfg]);
+  const selectedVideoMedia = useMemo(
+    () => videoItems.find((m) => m.url === talkingVideoUrl) || null,
+    [videoItems, talkingVideoUrl]
+  );
 
   const patch = (partial: Partial<AudioReaderConfig>) => {
     onChange(normalizeAudioReaderConfig({ ...cfg, ...partial }));
@@ -471,32 +487,47 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
     }
   };
 
-  // Compute live preview button styles
+  // Compute live preview button styles (exact same dimensions & shape whether idle or playing)
   const btnPx = cfg.buttonSize === 'sm' ? 48 : cfg.buttonSize === 'lg' ? 68 : 56;
+  const pillMinW = cfg.buttonSize === 'sm' ? 96 : cfg.buttonSize === 'lg' ? 124 : 108;
   const iconPx = cfg.buttonSize === 'sm' ? 18 : cfg.buttonSize === 'lg' ? 26 : 22;
-  const pillPlayingAvatar = isPlaying && talkingAvatarActive && cfg.buttonShape === 'pill';
   const btnRadius =
     cfg.buttonShape === 'circle' || cfg.buttonShape === 'pill'
       ? '9999px'
       : cfg.buttonShape === 'rounded'
         ? '14px'
         : '6px';
+  const glowRingRadius =
+    cfg.buttonShape === 'circle' || cfg.buttonShape === 'pill'
+      ? '9999px'
+      : cfg.buttonShape === 'rounded'
+        ? '17px'
+        : '9px';
+  const glowHaloRadius =
+    cfg.buttonShape === 'circle' || cfg.buttonShape === 'pill'
+      ? '9999px'
+      : cfg.buttonShape === 'rounded'
+        ? '20px'
+        : '12px';
+  const glowAccent = cfg.buttonBgColor || '#2ea86f';
+  const glowPeak = cfg.spectrumPeakColor || cfg.progressColor || '#6ee7b7';
+  const glowConic = `conic-gradient(from 0deg, transparent 0deg, transparent 115deg, ${glowAccent} 210deg, ${glowPeak} 302deg, #ffffff 346deg, transparent 360deg)`;
 
   const buttonInlineStyle: React.CSSProperties = {
-    minWidth: pillPlayingAvatar ? 96 : btnPx,
+    minWidth: cfg.buttonShape === 'pill' ? pillMinW : btnPx,
     minHeight: btnPx,
-    width: cfg.buttonShape === 'pill' ? (pillPlayingAvatar ? 96 : 'auto') : btnPx,
+    width: cfg.buttonShape === 'pill' ? 'auto' : btnPx,
     height: btnPx,
-    padding: !pillPlayingAvatar && cfg.buttonShape === 'pill' ? '0 18px' : 0,
+    padding: cfg.buttonShape === 'pill' ? '0 18px' : 0,
     borderRadius: btnRadius,
+    isolation: 'isolate',
     borderWidth: 2,
     borderStyle: 'solid',
-    borderColor:
-      isPlaying && talkingAvatarActive
-        ? 'rgba(255,255,255,0.4)'
-        : cfg.buttonStyle === 'outline'
-          ? cfg.buttonBgColor
-          : 'transparent',
+    borderColor: isPlaying
+      ? 'rgba(255,255,255,0.22)'
+      : cfg.buttonStyle === 'outline'
+        ? cfg.buttonBgColor
+        : 'transparent',
     background:
       cfg.buttonStyle === 'outline'
         ? 'transparent'
@@ -509,12 +540,11 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
       cfg.buttonStyle === 'outline' || cfg.buttonStyle === 'soft'
         ? cfg.buttonBgColor
         : cfg.buttonIconColor,
-    boxShadow:
-      isPlaying && talkingAvatarActive
-        ? `0 8px 24px -6px rgba(15,23,42,0.45), 0 0 0 2px ${cfg.buttonBgColor}`
-        : cfg.buttonStyle === 'solid' || cfg.buttonStyle === 'gradient'
-          ? `0 6px 16px -4px ${hexAlpha(cfg.buttonBgColor, 0.35)}`
-          : 'none',
+    boxShadow: isPlaying
+      ? '0 6px 18px -6px rgba(15,23,42,0.5)'
+      : cfg.buttonStyle === 'solid' || cfg.buttonStyle === 'gradient'
+        ? `0 6px 16px -4px ${hexAlpha(cfg.buttonBgColor, 0.35)}`
+        : 'none',
   };
 
   const previewMaxWidth =
@@ -592,41 +622,67 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
                 cfg.buttonPosition === 'right' ? 'flex-row-reverse' : 'flex-row'
               }`}
             >
-              <button
-                type="button"
-                data-testid="audio-reader-preview-toggle"
-                onClick={handleTogglePlayStop}
-                onMouseEnter={() => setIsBtnHovered(true)}
-                onMouseLeave={() => setIsBtnHovered(false)}
-                onFocus={() => setIsBtnHovered(true)}
-                onBlur={() => setIsBtnHovered(false)}
-                disabled={!cfg.audioUrl}
-                aria-label={
-                  isPlaying ? `Stop ${cfg.title || 'audio'}` : `Play ${cfg.title || 'audio'}`
-                }
-                aria-pressed={isPlaying}
-                style={buttonInlineStyle}
-                className="relative overflow-hidden shrink-0 inline-flex items-center justify-center gap-1.5 font-semibold transition-all hover:scale-105 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              <div
+                data-testid="audio-reader-btn-wrap"
+                className="relative inline-flex shrink-0 transition-transform duration-150 hover:scale-105 active:scale-95"
+                style={{ borderRadius: btnRadius, isolation: 'isolate' }}
               >
-                {!isPlaying && (
-                  <>
-                    <Play
-                      style={{ width: iconPx, height: iconPx, transform: 'translateX(1px)' }}
-                      className="fill-current"
-                    />
-                    {cfg.buttonShape === 'pill' && <span className="text-xs">Play</span>}
-                  </>
-                )}
+                {/* Rotating soft outer glow halo while playing */}
+                <span
+                  data-testid="audio-reader-glow-halo"
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -inset-[6px] z-0 overflow-hidden transition-opacity duration-300 ${
+                    isPlaying ? 'opacity-85' : 'opacity-0'
+                  }`}
+                  style={{ borderRadius: glowHaloRadius, filter: 'blur(9px)' }}
+                >
+                  <span
+                    className="vsl-ar-glow-spinner"
+                    style={{
+                      background: glowConic,
+                      animationPlayState: isPlaying ? 'running' : 'paused',
+                    }}
+                  />
+                </span>
 
-                {isPlaying && !talkingAvatarActive && (
-                  <>
-                    <Square style={{ width: iconPx, height: iconPx }} className="fill-current" />
-                    {cfg.buttonShape === 'pill' && <span className="text-xs">Stop</span>}
-                  </>
-                )}
+                {/* Rotating crisp luminous glow border track while playing */}
+                <span
+                  data-testid="audio-reader-glow-ring"
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -inset-[3px] z-[1] overflow-hidden transition-opacity duration-200 ${
+                    isPlaying ? 'opacity-100' : 'opacity-0'
+                  }`}
+                  style={{
+                    borderRadius: glowRingRadius,
+                    background: hexAlpha(glowAccent, 0.24),
+                  }}
+                >
+                  <span
+                    className="vsl-ar-glow-spinner"
+                    style={{
+                      background: glowConic,
+                      animationPlayState: isPlaying ? 'running' : 'paused',
+                    }}
+                  />
+                </span>
 
-                {talkingAvatarActive && (
-                  <>
+                <button
+                  type="button"
+                  data-testid="audio-reader-preview-toggle"
+                  onClick={handleTogglePlayStop}
+                  onMouseEnter={() => setIsBtnHovered(true)}
+                  onMouseLeave={() => setIsBtnHovered(false)}
+                  onFocus={() => setIsBtnHovered(true)}
+                  onBlur={() => setIsBtnHovered(false)}
+                  disabled={!cfg.audioUrl}
+                  aria-label={
+                    isPlaying ? `Stop ${cfg.title || 'audio'}` : `Play ${cfg.title || 'audio'}`
+                  }
+                  aria-pressed={isPlaying}
+                  style={buttonInlineStyle}
+                  className="relative z-[2] overflow-hidden shrink-0 inline-flex items-center justify-center gap-1.5 font-semibold transition-all disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {talkingAvatarActive && (
                     <video
                       ref={videoElRef}
                       data-testid="audio-reader-talking-video"
@@ -636,39 +692,61 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
                       playsInline
                       preload="metadata"
                       aria-hidden="true"
-                      className={`absolute inset-0 w-full h-full rounded-[inherit] object-cover object-[center_36%] pointer-events-none transition-opacity duration-200 ${
+                      className={`absolute inset-0 z-0 w-full h-full rounded-[inherit] object-cover object-[center_36%] pointer-events-none transition-opacity duration-200 ${
                         isPlaying ? 'opacity-100' : 'opacity-0'
                       }`}
                     />
-                    {isPlaying && (
+                  )}
+
+                  {(!isPlaying || talkingAvatarActive) && (
+                    <span
+                      className={`relative z-10 inline-flex items-center justify-center gap-1.5 transition-opacity duration-150 ${
+                        isPlaying && talkingAvatarActive ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                      }`}
+                    >
+                      <Play
+                        style={{ width: iconPx, height: iconPx, transform: 'translateX(1px)' }}
+                        className="fill-current"
+                      />
+                      {cfg.buttonShape === 'pill' && <span className="text-xs">Play</span>}
+                    </span>
+                  )}
+
+                  {isPlaying && !talkingAvatarActive && (
+                    <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
+                      <Square style={{ width: iconPx, height: iconPx }} className="fill-current" />
+                      {cfg.buttonShape === 'pill' && <span className="text-xs">Stop</span>}
+                    </span>
+                  )}
+
+                  {talkingAvatarActive && isPlaying && (
+                    <span
+                      data-testid="audio-reader-hover-square"
+                      aria-hidden="true"
+                      className={`absolute inset-0 z-20 rounded-[inherit] flex items-center justify-center pointer-events-none transition-opacity duration-150 ${
+                        isBtnHovered ? 'opacity-100' : 'opacity-0'
+                      }`}
+                      style={{
+                        background: 'rgba(15, 23, 42, 0.26)',
+                        backdropFilter: 'blur(1.5px)',
+                      }}
+                    >
                       <span
-                        data-testid="audio-reader-hover-square"
-                        aria-hidden="true"
-                        className={`absolute inset-0 rounded-[inherit] flex items-center justify-center pointer-events-none transition-opacity duration-150 ${
-                          isBtnHovered ? 'opacity-100' : 'opacity-0'
-                        }`}
+                        className="block rounded-[4px] transition-transform duration-150"
                         style={{
-                          background: 'rgba(15, 23, 42, 0.26)',
-                          backdropFilter: 'blur(1.5px)',
+                          height: '44%',
+                          aspectRatio: '1 / 1',
+                          maxWidth: '44%',
+                          background: 'rgba(255, 255, 255, 0.44)',
+                          border: '2px solid rgba(255, 255, 255, 0.88)',
+                          boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
+                          transform: isBtnHovered ? 'scale(1)' : 'scale(0.86)',
                         }}
-                      >
-                        <span
-                          className="block rounded-[4px] transition-transform duration-150"
-                          style={{
-                            height: '44%',
-                            aspectRatio: '1 / 1',
-                            maxWidth: '44%',
-                            background: 'rgba(255, 255, 255, 0.44)',
-                            border: '2px solid rgba(255, 255, 255, 0.88)',
-                            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
-                            transform: isBtnHovered ? 'scale(1)' : 'scale(0.86)',
-                          }}
-                        />
-                      </span>
-                    )}
-                  </>
-                )}
-              </button>
+                      />
+                    </span>
+                  )}
+                </button>
+              </div>
 
               <div className="flex-1 min-w-0">
                 <canvas
@@ -848,43 +926,124 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
         </div>
 
         {talkingAvatarActive && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {AUDIO_READER_TALKING_AVATARS.map((av) => {
-              const selected = (cfg.talkingAvatarGender || 'woman') === av.gender;
-              return (
-                <button
-                  key={av.gender}
-                  type="button"
-                  data-testid={`audio-reader-avatar-${av.gender}`}
-                  aria-pressed={selected}
-                  onClick={() =>
-                    patch({
-                      talkingAvatarGender: av.gender as AudioReaderAvatarGender,
-                      talkingAvatarCustomVideoUrl: '',
-                    })
-                  }
-                  className={`flex items-center gap-3 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                    selected
-                      ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-500/40'
-                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950 hover:border-emerald-400'
-                  }`}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {AUDIO_READER_TALKING_AVATARS.map((av) => {
+                const selected =
+                  !cfg.talkingAvatarCustomVideoUrl &&
+                  (cfg.talkingAvatarGender || 'woman') === av.gender;
+                const defaultFilename =
+                  av.gender === 'man' ? 'talking-avatar-man.mp4' : 'talking-avatar-woman.mp4';
+                return (
+                  <button
+                    key={av.gender}
+                    type="button"
+                    data-testid={`audio-reader-avatar-${av.gender}`}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      patch({
+                        talkingAvatarGender: av.gender as AudioReaderAvatarGender,
+                        talkingAvatarCustomVideoUrl: '',
+                      })
+                    }
+                    className={`flex items-center gap-3 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      selected
+                        ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-500/40'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950 hover:border-emerald-400'
+                    }`}
+                  >
+                    <img
+                      src={av.posterUrl}
+                      alt={av.label}
+                      className="w-11 h-11 rounded-lg object-cover object-top shrink-0 border border-slate-200 dark:border-slate-700"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {av.label}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug truncate">
+                        Library default: <span className="font-mono">{defaultFilename}</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  <Video className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Presenter Video from Media Library</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="audio-reader-open-video-library"
+                    onClick={() => setVideoPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                  >
+                    <FolderOpen className="w-3 h-3" />
+                    <span>Choose Video from Library</span>
+                  </button>
+                  {cfg.talkingAvatarCustomVideoUrl && (
+                    <button
+                      type="button"
+                      data-testid="audio-reader-reset-video"
+                      onClick={() => patch({ talkingAvatarCustomVideoUrl: '' })}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400 transition-colors cursor-pointer"
+                      title="Reset to default talking presenter video"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Default</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                Active button video:{' '}
+                <span
+                  data-testid="audio-reader-active-video-name"
+                  className="font-medium font-mono text-slate-900 dark:text-slate-100"
                 >
-                  <img
-                    src={av.posterUrl}
-                    alt={av.label}
-                    className="w-11 h-11 rounded-lg object-cover object-top shrink-0 border border-slate-200 dark:border-slate-700"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      {av.label}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                      Realistic looping talking video · hover reveals transparent stop square
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
+                  {selectedVideoMedia
+                    ? selectedVideoMedia.filename
+                    : talkingVideoUrl.split('/').pop() || talkingVideoUrl}
+                </span>
+                {' · '}resized cleanly inside the button background while keeping its exact shape.
+              </div>
+
+              {videoItems.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {videoItems.slice(0, 6).map((item) => {
+                    const active = talkingVideoUrl === item.url;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          if (item.url === '/api/media/talking-avatar-woman.mp4') {
+                            patch({ talkingAvatarGender: 'woman', talkingAvatarCustomVideoUrl: '' });
+                          } else if (item.url === '/api/media/talking-avatar-man.mp4') {
+                            patch({ talkingAvatarGender: 'man', talkingAvatarCustomVideoUrl: '' });
+                          } else {
+                            patch({ talkingAvatarCustomVideoUrl: item.url });
+                          }
+                        }}
+                        className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors truncate max-w-[200px] cursor-pointer ${
+                          active
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+                        }`}
+                      >
+                        {item.filename}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1284,6 +1443,29 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
             });
           }
           setPickerOpen(false);
+        }}
+      />
+
+      <MediaLibraryPickerModal
+        open={videoPickerOpen}
+        media={media}
+        accept="video"
+        title="Select Presenter Video from Media Library"
+        subtitle="Choose talking-avatar-woman.mp4, talking-avatar-man.mp4, or any video in your Media Library."
+        selectedUrls={talkingVideoUrl ? [talkingVideoUrl] : []}
+        onClose={() => setVideoPickerOpen(false)}
+        onSelect={(items) => {
+          const picked = items[0];
+          if (picked) {
+            if (picked.url === '/api/media/talking-avatar-woman.mp4') {
+              patch({ talkingAvatarGender: 'woman', talkingAvatarCustomVideoUrl: '' });
+            } else if (picked.url === '/api/media/talking-avatar-man.mp4') {
+              patch({ talkingAvatarGender: 'man', talkingAvatarCustomVideoUrl: '' });
+            } else {
+              patch({ talkingAvatarCustomVideoUrl: picked.url });
+            }
+          }
+          setVideoPickerOpen(false);
         }}
       />
     </div>

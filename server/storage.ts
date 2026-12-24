@@ -534,6 +534,217 @@ export class FlatFileCmsStore {
     };
   }
 
+  public createDefaultStartupMedia(
+    now = new Date().toISOString(),
+    prevDate = new Date(Date.now() - 32 * 86400_000).toISOString()
+  ): MediaItem[] {
+    return [
+      {
+        id: 'med-arch',
+        title: 'Forest Concrete Pavilion',
+        filename: 'hero_architecture_studio.jpg',
+        url: DEFAULT_IMAGES.heroArch,
+        kind: 'image',
+        mimeType: 'image/jpeg',
+        sizeBytes: 342000,
+        compressedBytes: 218000,
+        width: 1600,
+        height: 900,
+        category: 'Architecture',
+        tags: ['hero', 'pavilion', 'forest'],
+        alt: 'Concrete and oak timber pavilion in misty pine forest at dawn',
+        caption: 'Primary architectural hero photography',
+        uploadedAt: prevDate,
+      },
+      {
+        id: 'med-desk',
+        title: 'North Light Studio Desk',
+        filename: 'hero_editorial_desk.jpg',
+        url: DEFAULT_IMAGES.heroDesk,
+        kind: 'image',
+        mimeType: 'image/jpeg',
+        sizeBytes: 289000,
+        compressedBytes: 184000,
+        width: 1600,
+        height: 900,
+        category: 'Editorial',
+        tags: ['desk', 'sketchbook', 'minimal'],
+        alt: 'Minimalist studio desk with open architectural sketchbook and pen',
+        caption: 'Editorial workspace study',
+        uploadedAt: prevDate,
+      },
+      {
+        id: 'med-book',
+        title: 'Monograph 01 Hardcover',
+        filename: 'product_monograph_book.jpg',
+        url: DEFAULT_IMAGES.productBook,
+        kind: 'image',
+        mimeType: 'image/jpeg',
+        sizeBytes: 254000,
+        compressedBytes: 161000,
+        width: 1200,
+        height: 900,
+        category: 'Store',
+        tags: ['book', 'product', 'monograph'],
+        alt: 'Cloth-bound minimalist architecture monograph on travertine pedestal',
+        caption: 'Limited edition monograph volume',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-avatar',
+        title: 'Claire Vasseur Portrait',
+        filename: 'avatar_chief_editor.jpg',
+        url: DEFAULT_IMAGES.avatarEditor,
+        kind: 'image',
+        mimeType: 'image/jpeg',
+        sizeBytes: 198000,
+        compressedBytes: 124000,
+        width: 1024,
+        height: 1024,
+        category: 'Authors',
+        tags: ['portrait', 'editor'],
+        alt: 'Editorial headshot portrait of Claire Vasseur',
+        caption: 'Chief Editor author portrait',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-vector-mark',
+        title: 'Verselio Vector Logomark',
+        filename: 'verselio-emblem.svg',
+        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="20" fill="#0f172a"/><path d="M28 34 L60 90 L92 34" fill="none" stroke="#3b82f6" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="36" r="7" fill="#f8fafc"/></svg>'),
+        kind: 'vector',
+        mimeType: 'image/svg+xml',
+        sizeBytes: 420,
+        compressedBytes: 245,
+        width: 120,
+        height: 120,
+        category: 'Brand',
+        tags: ['svg', 'vector', 'logo'],
+        alt: 'Verselio geometric vector emblem',
+        caption: 'Scalable SVG brand identity asset',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-ambient-audio',
+        title: 'Welcome Home',
+        filename: 'welcome-home-acoustic.wav',
+        url: '/api/media/demo-audio',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 352844,
+        compressedBytes: 124600,
+        category: 'Audio',
+        tags: ['music', 'acoustic', 'artist:Said The Sky'],
+        alt: 'Warm harmonic acoustic progression for the Music Player and audio blocks',
+        caption: 'Icarus & I',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-ambient-audio-2',
+        title: 'Studio Acoustic Field Recording',
+        filename: 'studio-acoustic-session.wav',
+        url: '/api/media/demo-audio-2',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 441044,
+        compressedBytes: 158200,
+        category: 'Audio',
+        tags: ['music', 'ambient', 'artist:Claire Vasseur'],
+        alt: 'Atmospheric minor-seventh harmonic sketch from the Verselio Media Library',
+        caption: 'Quiet Structures OST',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-ambient-audio-3',
+        title: 'Midnight Glass & Rain',
+        filename: 'midnight-glass-rain.wav',
+        url: '/api/media/demo-audio-3',
+        kind: 'audio',
+        mimeType: 'audio/wav',
+        sizeBytes: 396944,
+        compressedBytes: 141900,
+        category: 'Audio',
+        tags: ['music', 'electronic', 'artist:Nordic Acoustic Ensemble'],
+        alt: 'Evening shimmer chords recorded for multi-track playlists and radio mixes',
+        caption: 'Field Recordings Vol. I',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-lottie-orbit',
+        title: 'Orbital Pulse Lottie',
+        filename: 'orbital-pulse.lottie.json',
+        url: '/api/media/demo-lottie',
+        kind: 'lottie',
+        mimeType: 'application/json',
+        sizeBytes: 2480,
+        compressedBytes: 1420,
+        category: 'Animations',
+        tags: ['lottie', 'vector', 'animation'],
+        alt: 'Built-in Orbital Pulse Lottie vector animation from the Media Library',
+        caption: 'Ready-to-use Lottie JSON animation for Lottie blocks',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-talking-avatar-woman',
+        title: 'Talking Presenter — Woman',
+        filename: 'talking-avatar-woman.mp4',
+        url: '/api/media/talking-avatar-woman.mp4',
+        kind: 'video',
+        mimeType: 'video/mp4',
+        sizeBytes: 24576,
+        compressedBytes: 24576,
+        width: 480,
+        height: 480,
+        category: 'Presenters',
+        tags: ['video', 'presenter', 'woman', 'reader', 'loop'],
+        alt: 'Realistic looping talking woman presenter video for the Audio Reader block',
+        caption: 'Default Woman Talking Presenter video',
+        uploadedAt: now,
+      },
+      {
+        id: 'med-talking-avatar-man',
+        title: 'Talking Presenter — Man',
+        filename: 'talking-avatar-man.mp4',
+        url: '/api/media/talking-avatar-man.mp4',
+        kind: 'video',
+        mimeType: 'video/mp4',
+        sizeBytes: 24576,
+        compressedBytes: 24576,
+        width: 480,
+        height: 480,
+        category: 'Presenters',
+        tags: ['video', 'presenter', 'man', 'reader', 'loop'],
+        alt: 'Realistic looping talking man presenter video for the Audio Reader block',
+        caption: 'Default Man Talking Presenter video',
+        uploadedAt: now,
+      },
+      ...this.createBuiltInClickSoundMedia(now),
+    ];
+  }
+
+  public ensureDefaultStartupMedia(persistIfChanged = false): MediaItem[] {
+    const state = this.getState();
+    const defaults = this.createDefaultStartupMedia();
+    const existingIds = new Set((state.media || []).map((m) => m.id));
+    const existingUrls = new Set((state.media || []).map((m) => m.url));
+    const missing = defaults.filter((m) => !existingIds.has(m.id) && !existingUrls.has(m.url));
+    if (missing.length > 0) {
+      if (persistIfChanged) {
+        this.updateState((draft) => {
+          const ids = new Set((draft.media || []).map((m) => m.id));
+          const urls = new Set((draft.media || []).map((m) => m.url));
+          const toAdd = defaults.filter((m) => !ids.has(m.id) && !urls.has(m.url));
+          if (toAdd.length > 0) {
+            draft.media = [...(draft.media || []), ...toAdd];
+          }
+        });
+        return this.getState().media;
+      }
+      state.media = [...(state.media || []), ...missing];
+    }
+    return state.media;
+  }
+
   private createInitialSeedState(): CmsStateBundle {
     const now = new Date().toISOString();
     const currentMonth = now.slice(0, 7); // YYYY-MM
@@ -1204,154 +1415,7 @@ export class FlatFileCmsStore {
       },
     ];
 
-    const media: MediaItem[] = [
-      {
-        id: 'med-arch',
-        title: 'Forest Concrete Pavilion',
-        filename: 'hero_architecture_studio.jpg',
-        url: DEFAULT_IMAGES.heroArch,
-        kind: 'image',
-        mimeType: 'image/jpeg',
-        sizeBytes: 342000,
-        compressedBytes: 218000,
-        width: 1600,
-        height: 900,
-        category: 'Architecture',
-        tags: ['hero', 'pavilion', 'forest'],
-        alt: 'Concrete and oak timber pavilion in misty pine forest at dawn',
-        caption: 'Primary architectural hero photography',
-        uploadedAt: prevDate,
-      },
-      {
-        id: 'med-desk',
-        title: 'North Light Studio Desk',
-        filename: 'hero_editorial_desk.jpg',
-        url: DEFAULT_IMAGES.heroDesk,
-        kind: 'image',
-        mimeType: 'image/jpeg',
-        sizeBytes: 289000,
-        compressedBytes: 184000,
-        width: 1600,
-        height: 900,
-        category: 'Editorial',
-        tags: ['desk', 'sketchbook', 'minimal'],
-        alt: 'Minimalist studio desk with open architectural sketchbook and pen',
-        caption: 'Editorial workspace study',
-        uploadedAt: prevDate,
-      },
-      {
-        id: 'med-book',
-        title: 'Monograph 01 Hardcover',
-        filename: 'product_monograph_book.jpg',
-        url: DEFAULT_IMAGES.productBook,
-        kind: 'image',
-        mimeType: 'image/jpeg',
-        sizeBytes: 254000,
-        compressedBytes: 161000,
-        width: 1200,
-        height: 900,
-        category: 'Store',
-        tags: ['book', 'product', 'monograph'],
-        alt: 'Cloth-bound minimalist architecture monograph on travertine pedestal',
-        caption: 'Limited edition monograph volume',
-        uploadedAt: now,
-      },
-      {
-        id: 'med-avatar',
-        title: 'Claire Vasseur Portrait',
-        filename: 'avatar_chief_editor.jpg',
-        url: DEFAULT_IMAGES.avatarEditor,
-        kind: 'image',
-        mimeType: 'image/jpeg',
-        sizeBytes: 198000,
-        compressedBytes: 124000,
-        width: 1024,
-        height: 1024,
-        category: 'Authors',
-        tags: ['portrait', 'editor'],
-        alt: 'Editorial headshot portrait of Claire Vasseur',
-        caption: 'Chief Editor author portrait',
-        uploadedAt: now,
-      },
-      {
-        id: 'med-vector-mark',
-        title: 'Verselio Vector Logomark',
-        filename: 'verselio-emblem.svg',
-        url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="20" fill="#0f172a"/><path d="M28 34 L60 90 L92 34" fill="none" stroke="#3b82f6" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="36" r="7" fill="#f8fafc"/></svg>'),
-        kind: 'vector',
-        mimeType: 'image/svg+xml',
-        sizeBytes: 420,
-        compressedBytes: 245,
-        width: 120,
-        height: 120,
-        category: 'Brand',
-        tags: ['svg', 'vector', 'logo'],
-        alt: 'Verselio geometric vector emblem',
-        caption: 'Scalable SVG brand identity asset',
-        uploadedAt: now,
-      },
-      {
-        id: 'med-ambient-audio',
-        title: 'Welcome Home',
-        filename: 'welcome-home-acoustic.wav',
-        url: '/api/media/demo-audio',
-        kind: 'audio',
-        mimeType: 'audio/wav',
-        sizeBytes: 352844,
-        compressedBytes: 124600,
-        category: 'Audio',
-        tags: ['music', 'acoustic', 'artist:Said The Sky'],
-        alt: 'Warm harmonic acoustic progression for the Music Player and audio blocks',
-        caption: 'Icarus & I',
-        uploadedAt: now,
-      },
-      {
-        id: 'med-ambient-audio-2',
-        title: 'Studio Acoustic Field Recording',
-        filename: 'studio-acoustic-session.wav',
-        url: '/api/media/demo-audio-2',
-        kind: 'audio',
-        mimeType: 'audio/wav',
-        sizeBytes: 441044,
-        compressedBytes: 158200,
-        category: 'Audio',
-        tags: ['music', 'ambient', 'artist:Claire Vasseur'],
-        alt: 'Atmospheric minor-seventh harmonic sketch from the Verselio Media Library',
-        caption: 'Quiet Structures OST',
-        uploadedAt: now,
-      },
-      {
-        id: 'med-ambient-audio-3',
-        title: 'Midnight Glass & Rain',
-        filename: 'midnight-glass-rain.wav',
-        url: '/api/media/demo-audio-3',
-        kind: 'audio',
-        mimeType: 'audio/wav',
-        sizeBytes: 396944,
-        compressedBytes: 141900,
-        category: 'Audio',
-        tags: ['music', 'electronic', 'artist:Nordic Acoustic Ensemble'],
-        alt: 'Evening shimmer chords recorded for multi-track playlists and radio mixes',
-        caption: 'Field Recordings Vol. I',
-        uploadedAt: now,
-      },
-      {
-        id: 'med-lottie-orbit',
-        title: 'Orbital Pulse Lottie',
-        filename: 'orbital-pulse.lottie.json',
-        url: '/api/media/demo-lottie',
-        kind: 'lottie',
-        mimeType: 'application/json',
-        sizeBytes: 2480,
-        compressedBytes: 1420,
-        category: 'Animations',
-        tags: ['lottie', 'vector', 'animation'],
-        alt: 'Built-in Orbital Pulse Lottie vector animation from the Media Library',
-        caption: 'Ready-to-use Lottie JSON animation for Lottie blocks',
-        uploadedAt: now,
-      },
-      ...this.createBuiltInClickSoundMedia(now),
-    ];
+    const media: MediaItem[] = this.createDefaultStartupMedia(now, prevDate);
 
     const galleries = this.createDefaultGalleries(now, prevDate);
 
@@ -2247,11 +2311,12 @@ export class FlatFileCmsStore {
       return seed;
     }
 
-    const builtInClickSfx = this.createBuiltInClickSoundMedia();
+    const defaultStartupMedia = this.createDefaultStartupMedia();
+    const existingMediaIds = new Set((collections.media || []).map((m) => m.id));
     const existingMediaUrls = new Set((collections.media || []).map((m) => m.url));
     const hydratedMedia = [
       ...(collections.media || []),
-      ...builtInClickSfx.filter((m) => !existingMediaUrls.has(m.url)),
+      ...defaultStartupMedia.filter((m) => !existingMediaIds.has(m.id) && !existingMediaUrls.has(m.url)),
     ];
 
     const bundle: CmsStateBundle = {

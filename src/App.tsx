@@ -674,45 +674,82 @@ export default function App() {
     ALL_NAV_ITEMS.find((i) => i.id === section)?.icon || LayoutDashboard;
   const activeSectionStyle = SECTION_ICON_STYLES[section];
 
-  const sidebarContent = (
+  const renderSidebarContent = (collapsed: boolean) => (
     <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200/90 dark:border-slate-800">
-      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 shrink-0">
-        <button
-          type="button"
-          onClick={() => handleNavigate('dashboard')}
-          className="inline-flex items-center gap-2.5 font-display text-[17px] font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <VerselioLogo size={30} label="Verselio" className="drop-shadow-xs" />
-          <span>Verselio</span>
-        </button>
-        <div className="flex items-center gap-1">
+      {collapsed ? (
+        <div className="py-3 px-2 flex flex-col items-center gap-2 border-b border-slate-200/80 dark:border-slate-800 shrink-0">
           <button
             type="button"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
-            onClick={() => setSidebarCollapsed(true)}
-            className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            onClick={() => handleNavigate('dashboard')}
+            aria-label="Go to Dashboard"
+            title="Verselio — Dashboard"
+            className="inline-flex items-center justify-center cursor-pointer"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <VerselioLogo size={28} label="Verselio" className="drop-shadow-xs" />
           </button>
           <button
             type="button"
-            aria-label="Close navigation menu"
-            onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden p-2 -mr-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+            data-testid="sidebar-expand-btn"
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            onClick={() => setSidebarCollapsed(false)}
+            className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <PanelLeftOpen className="w-4 h-4" />
           </button>
         </div>
-      </div>
+      ) : (
+        <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleNavigate('dashboard')}
+            className="inline-flex items-center gap-2.5 font-display text-[17px] font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <VerselioLogo size={30} label="Verselio" className="drop-shadow-xs" />
+            <span>Verselio</span>
+          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="sidebar-collapse-btn"
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              onClick={() => setSidebarCollapsed(true)}
+              className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Close navigation menu"
+              onClick={() => setMobileMenuOpen(false)}
+              className="lg:hidden p-2 -mr-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
-      <nav aria-label="Control panel navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-        {NAV_GROUPS.map((group) => (
+      <nav
+        aria-label="Control panel navigation"
+        className={`flex-1 overflow-y-auto ${collapsed ? 'px-2 py-3 space-y-2' : 'px-3 py-4 space-y-5'}`}
+      >
+        {NAV_GROUPS.map((group, groupIdx) => (
           <div key={group.heading}>
-            <div className="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              {group.heading}
-            </div>
-            <div className="space-y-1">
+            {collapsed ? (
+              groupIdx > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="mx-2 mb-2 border-t border-slate-200/80 dark:border-slate-800"
+                />
+              )
+            ) : (
+              <div className="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {group.heading}
+              </div>
+            )}
+            <div className={collapsed ? 'space-y-1.5 flex flex-col items-center' : 'space-y-1'}>
               {group.items.map((item) => {
                 const active = section === item.id;
                 const Icon = item.icon;
@@ -721,9 +758,15 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
+                    aria-label={collapsed ? item.label : undefined}
+                    title={collapsed ? `${item.label} (${group.heading})` : undefined}
                     aria-current={active ? 'page' : undefined}
                     onClick={() => handleNavigate(item.id)}
-                    className={`group w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+                    className={`group transition-all cursor-pointer ${
+                      collapsed
+                        ? 'w-10 h-10 flex items-center justify-center rounded-xl'
+                        : 'w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl whitespace-nowrap'
+                    } ${
                       active
                         ? tone.activeRow
                         : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-950 dark:hover:text-white'
@@ -736,7 +779,7 @@ export default function App() {
                     >
                       <Icon className="w-3.5 h-3.5" />
                     </span>
-                    <span className="truncate">{item.label}</span>
+                    {!collapsed && <span className="truncate">{item.label}</span>}
                   </button>
                 );
               })}
@@ -745,69 +788,115 @@ export default function App() {
         ))}
       </nav>
 
-      <div className="p-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2 shrink-0 pb-safe bg-slate-50/70 dark:bg-slate-950/40">
-        <div className="flex items-center gap-2.5 px-2 py-1 text-xs">
+      {collapsed ? (
+        <div className="p-2 border-t border-slate-200/80 dark:border-slate-800 flex flex-col items-center gap-1.5 shrink-0 pb-safe bg-slate-50/70 dark:bg-slate-950/40">
           <span
-            aria-hidden="true"
+            title={`${sessionUser.displayName} · ${sessionGroup?.name || 'Admin'}${
+              authStatus?.activeWorkspace?.folderName ? ` · ${authStatus.activeWorkspace.folderName}` : ''
+            }`}
             className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-display font-bold text-xs inline-flex items-center justify-center shrink-0 shadow-xs"
           >
             {(sessionUser.displayName || 'A').slice(0, 1).toUpperCase()}
           </span>
-          <div className="min-w-0">
-            <div className="font-semibold text-slate-900 dark:text-white truncate">
-              {sessionUser.displayName}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {sessionGroup?.name || 'Admin'}
-              {authStatus?.activeWorkspace?.folderName ? ` · ${authStatus.activeWorkspace.folderName}` : ''}
-            </div>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleLogout(true)}
-          className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 transition-colors cursor-pointer"
-        >
-          <FolderOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-          <span>Switch / Create CMS</span>
-        </button>
-        <PWAInstallButton compact />
-        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleLogout(true)}
+            aria-label="Switch / Create CMS"
+            title="Switch / Create CMS"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 transition-colors cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={(e) => void toggleDarkTheme(e)}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
           >
             {isDark ? (
               <Sun className="w-3.5 h-3.5 text-amber-400" />
             ) : (
               <Moon className="w-3.5 h-3.5 text-indigo-500" />
             )}
-            <span>{isDark ? 'Light' : 'Dark'}</span>
           </button>
           <button
             type="button"
             onClick={() => void handleLogout(false)}
             aria-label="Sign out"
-            className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
             title="Sign out"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
           </button>
         </div>
-      </div>
+      ) : (
+        <div className="p-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2 shrink-0 pb-safe bg-slate-50/70 dark:bg-slate-950/40">
+          <div className="flex items-center gap-2.5 px-2 py-1 text-xs">
+            <span
+              aria-hidden="true"
+              className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-display font-bold text-xs inline-flex items-center justify-center shrink-0 shadow-xs"
+            >
+              {(sessionUser.displayName || 'A').slice(0, 1).toUpperCase()}
+            </span>
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-900 dark:text-white truncate">
+                {sessionUser.displayName}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {sessionGroup?.name || 'Admin'}
+                {authStatus?.activeWorkspace?.folderName ? ` · ${authStatus.activeWorkspace.folderName}` : ''}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout(true)}
+            className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 transition-colors cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span>Switch / Create CMS</span>
+          </button>
+          <PWAInstallButton compact />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => void toggleDarkTheme(e)}
+              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {isDark ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-indigo-500" />
+              )}
+              <span>{isDark ? 'Light' : 'Dark'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout(false)}
+              aria-label="Sign out"
+              className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+              title="Sign out"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-clip">
-      {/* Desktop Sidebar (collapsible on lg+ for ultra-wide canvas freedom) */}
-      {!sidebarCollapsed && (
-        <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
-          {sidebarContent}
-        </aside>
-      )}
+      {/* Desktop Sidebar (shrinks to a compact icon-only rail when collapsed) */}
+      <aside
+        data-testid="desktop-sidebar"
+        data-collapsed={sidebarCollapsed ? 'true' : 'false'}
+        className={`hidden lg:block ${sidebarCollapsed ? 'w-[68px]' : 'w-64'} shrink-0 sticky top-0 h-screen transition-[width] duration-200`}
+      >
+        {renderSidebarContent(sidebarCollapsed)}
+      </aside>
 
       {/* Mobile & Tablet Slide-Over Drawer (opaque backdrop avoids costly full-screen GPU blur) */}
       {mobileMenuOpen && (
@@ -816,7 +905,7 @@ export default function App() {
           onClick={() => setMobileMenuOpen(false)}
         >
           <div className="w-72 max-w-[85vw] h-full" onClick={(e) => e.stopPropagation()}>
-            {sidebarContent}
+            {renderSidebarContent(false)}
           </div>
         </div>
       )}
@@ -834,18 +923,6 @@ export default function App() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            {sidebarCollapsed && (
-              <button
-                type="button"
-                aria-label="Expand sidebar"
-                title="Expand sidebar"
-                onClick={() => setSidebarCollapsed(false)}
-                className="hidden lg:inline-flex items-center gap-2 p-1.5 -ml-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <VerselioLogo size={24} label="Verselio" />
-              </button>
-            )}
             <button
               type="button"
               onClick={() => handleNavigate('dashboard')}
