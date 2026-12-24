@@ -12,7 +12,10 @@ import type {
   ContentBlock,
   ContentBlockType,
   CtaButtonAnimation,
+  CtaButtonBorderBeamMode,
   CtaButtonConfig,
+  CtaButtonGradientEffect,
+  CtaButtonGradientStop,
   CtaButtonShadow,
   CtaButtonShape,
   HrSeparatorConfig,
@@ -28,11 +31,16 @@ import type {
   SocialEmbedPlatform,
 } from '../types/cms';
 import {
+  CTA_BORDER_BEAM_MODES,
+  CTA_GRADIENT_EFFECTS,
+  CTA_GRADIENT_PRESETS,
   CTA_ICON_OPTIONS,
   SHARE_NETWORK_META,
   SHARE_NETWORK_SVGS,
   SOCIAL_PLATFORM_META,
   applyLayoutGridPreset,
+  buildCtaBorderBeamConicCss,
+  buildCtaGradientCss,
   detectSocialPlatformFromUrl,
   hexToRgba,
   isSafeHttpEmbedUrl,
@@ -422,6 +430,56 @@ export const CtaButtonBlockEditor: React.FC<{
   const cfg = normalizeCtaButton(value);
   const patch = (u: Partial<CtaButtonConfig>) => onChange(normalizeCtaButton({ ...cfg, ...u }));
   const [previewRipples, setPreviewRipples] = React.useState<Array<{ id: number; x: number; y: number; size: number }>>([]);
+  const stops: CtaButtonGradientStop[] = cfg.gradientStops && cfg.gradientStops.length >= 2
+    ? cfg.gradientStops
+    : [
+        { id: 'stop-1', color: cfg.bgColor, position: 0 },
+        { id: 'stop-2', color: cfg.bgGradientTo || '#06b6d4', position: 100 },
+      ];
+  const [selectedStopId, setSelectedStopId] = React.useState<string>(stops[0]?.id || 'stop-1');
+  const [draggingStopId, setDraggingStopId] = React.useState<string | null>(null);
+  const railRef = React.useRef<HTMLDivElement | null>(null);
+
+  const activeStop = stops.find((s) => s.id === selectedStopId) || stops[0];
+
+  const updateStops = (nextStops: CtaButtonGradientStop[]) => {
+    const sorted = [...nextStops].sort((a, b) => a.position - b.position);
+    patch({
+      gradientStops: sorted,
+      bgColor: sorted[0]?.color || cfg.bgColor,
+      bgGradientTo: sorted[sorted.length - 1]?.color || cfg.bgGradientTo,
+    });
+  };
+
+  const handleRailPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingStopId || !railRef.current) return;
+    const rect = railRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
+    updateStops(stops.map((s) => (s.id === draggingStopId ? { ...s, position: pct } : s)));
+  };
+
+  const handleRailClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (stops.length >= 6 || !railRef.current) return;
+    if ((e.target as HTMLElement).closest('button[data-stop-handle]')) return;
+    const rect = railRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
+    const newId = `stop-${Date.now().toString(36).slice(-4)}`;
+    const neighbor = stops.reduce((best, cur) =>
+      Math.abs(cur.position - pct) < Math.abs(best.position - pct) ? cur : best
+    );
+    const next = [...stops, { id: newId, color: neighbor?.color || '#38bdf8', position: pct }];
+    setSelectedStopId(newId);
+    updateStops(next);
+  };
+
+  const removeStop = (id: string) => {
+    if (stops.length <= 2) return;
+    const next = stops.filter((s) => s.id !== id);
+    if (selectedStopId === id && next[0]) setSelectedStopId(next[0].id);
+    updateStops(next);
+  };
 
   const triggerPreviewRipple = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (!cfg.rippleEffect) return;
@@ -457,6 +515,13 @@ export const CtaButtonBlockEditor: React.FC<{
       : cfg.shadow === 'hard-offset'
       ? `5px 5px 0 0 ${cfg.depthColor || '#0f172a'}`
       : 'none';
+
+  const beamMode = cfg.borderBeamMode || 'none';
+  const hasBeam = beamMode !== 'none';
+  const beamConic = hasBeam ? buildCtaBorderBeamConicCss(cfg) : 'none';
+  const gradEffect = cfg.useGradient ? cfg.gradientEffect || 'none' : 'none';
+  const previewBgCss = buildCtaGradientCss(cfg, gradEffect === 'orbit');
+  const railPreviewCss = `linear-gradient(90deg, ${stops.map((s) => `${s.color} ${s.position}%`).join(', ')})`;
 
   return (
     <div className="space-y-3">
@@ -521,10 +586,16 @@ export const CtaButtonBlockEditor: React.FC<{
           </select>
         </div>
         <div>
-          <label className="block text-[11px] text-[var(--muted)] mb-1">Animation</label>
+          <label className="block text-[11px] text-[var(--muted)] mb-1">Hover / Motion</label>
           <select
             value={cfg.animation}
-            onChange={(e) => patch({ animation: e.target.value as CtaButtonAnimation })}
+            onChange={(e) => {
+              const nextAnim = e.target.value as CtaButtonAnimation;
+              patch({
+                animation: nextAnim,
+                ...(nextAnim === 'border-beam' && beamMode === 'none' ? { borderBeamMode: 'simple' } : {}),
+              });
+            }}
             className="input-base text-xs"
           >
             <option value="none">None</option>
@@ -565,26 +636,22 @@ export const CtaButtonBlockEditor: React.FC<{
         </div>
       </div>
 
+      {/* Base Colors & Toggles */}
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <label className="inline-flex items-center gap-1.5">
-          Fill:
-          <input
-            type="color"
-            value={cfg.bgColor}
-            onChange={(e) => patch({ bgColor: e.target.value })}
-            className="h-7 w-9 rounded border border-[var(--border)] cursor-pointer"
-          />
-        </label>
-        <label className="inline-flex items-center gap-1.5">
+        {!cfg.useGradient && (
+          <label className="inline-flex items-center gap-1.5">
+            Fill:
+            <input
+              type="color"
+              value={cfg.bgColor}
+              onChange={(e) => patch({ bgColor: e.target.value })}
+              className="h-7 w-9 rounded border border-[var(--border)] cursor-pointer"
+            />
+          </label>
+        )}
+        <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-[var(--ink)]">
           <input type="checkbox" checked={cfg.useGradient} onChange={(e) => patch({ useGradient: e.target.checked })} />
-          Gradient To:
-          <input
-            type="color"
-            value={cfg.bgGradientTo || '#06b6d4'}
-            disabled={!cfg.useGradient}
-            onChange={(e) => patch({ bgGradientTo: e.target.value })}
-            className="h-7 w-9 rounded border border-[var(--border)] cursor-pointer disabled:opacity-40"
-          />
+          Multi-Point Gradient
         </label>
         <label className="inline-flex items-center gap-1.5">
           Text:
@@ -595,17 +662,30 @@ export const CtaButtonBlockEditor: React.FC<{
             className="h-7 w-9 rounded border border-[var(--border)] cursor-pointer"
           />
         </label>
-        <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-[var(--ink)]">
-          <input type="checkbox" checked={cfg.is3D} onChange={(e) => patch({ is3D: e.target.checked })} />
-          3D Raised Effect
+        <label className="inline-flex items-center gap-1.5">
+          Border:
+          <input
+            type="color"
+            value={cfg.borderColor}
+            onChange={(e) => patch({ borderColor: e.target.value })}
+            className="h-7 w-9 rounded border border-[var(--border)] cursor-pointer"
+          />
+        </label>
+        <label className="inline-flex items-center gap-1.5">
+          Border Size ({cfg.borderWidthPx ?? 1.5}px):
+          <input
+            type="range"
+            min={0}
+            max={8}
+            step={0.5}
+            value={cfg.borderWidthPx ?? 1.5}
+            onChange={(e) => patch({ borderWidthPx: Number(e.target.value) })}
+            className="w-20 accent-[var(--accent)]"
+          />
         </label>
         <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-[var(--ink)]">
-          <input
-            type="checkbox"
-            checked={Boolean(cfg.rainbowEffect)}
-            onChange={(e) => patch({ rainbowEffect: e.target.checked })}
-          />
-          Rainbow Effect
+          <input type="checkbox" checked={cfg.is3D} onChange={(e) => patch({ is3D: e.target.checked })} />
+          3D Raised
         </label>
         <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-[var(--ink)]">
           <input
@@ -613,16 +693,16 @@ export const CtaButtonBlockEditor: React.FC<{
             checked={Boolean(cfg.rippleEffect)}
             onChange={(e) => patch({ rippleEffect: e.target.checked })}
           />
-          Ripple on Click
+          Ripple
         </label>
         {cfg.rippleEffect && (
           <label className="inline-flex items-center gap-1.5 text-[var(--ink)]">
-            Ripple:
             <input
               type="color"
               value={cfg.rippleColor || '#ffffff'}
               onChange={(e) => patch({ rippleColor: e.target.value })}
-              className="h-7 w-9 rounded border border-[var(--border)] cursor-pointer"
+              className="h-7 w-8 rounded border border-[var(--border)] cursor-pointer"
+              aria-label="Ripple color"
             />
           </label>
         )}
@@ -635,6 +715,285 @@ export const CtaButtonBlockEditor: React.FC<{
           New Tab
         </label>
       </div>
+
+      {/* Animated Color Border Beam Studio */}
+      <div className="p-3 rounded-xl bg-[var(--canvas)] border border-[var(--border)] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+            Color Border Beam (Moving Light Tail)
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {CTA_BORDER_BEAM_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => patch({ borderBeamMode: m.id as CtaButtonBorderBeamMode })}
+                title={m.description}
+                className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                  beamMode === m.id
+                    ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                    : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {hasBeam && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1 border-t border-[var(--border)] text-xs">
+            {(beamMode === 'simple' || beamMode === 'double') && (
+              <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+                <span className="text-[11px] text-[var(--muted)]">
+                  {beamMode === 'double' ? 'Head Color' : 'Beam Color'}
+                </span>
+                <input
+                  type="color"
+                  value={cfg.borderBeamColor || '#38bdf8'}
+                  onChange={(e) => patch({ borderBeamColor: e.target.value })}
+                  className="h-6 w-9 rounded border border-[var(--border)] cursor-pointer"
+                />
+              </label>
+            )}
+            {beamMode === 'double' && (
+              <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+                <span className="text-[11px] text-[var(--muted)]">Tail Color</span>
+                <input
+                  type="color"
+                  value={cfg.borderBeamColor2 || '#f43f5e'}
+                  onChange={(e) => patch({ borderBeamColor2: e.target.value })}
+                  className="h-6 w-9 rounded border border-[var(--border)] cursor-pointer"
+                />
+              </label>
+            )}
+            <label className="flex flex-col gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              <span className="text-[11px] text-[var(--muted)]">
+                Beam Thickness: <strong className="text-[var(--ink)]">{cfg.borderBeamSizePx ?? 3}px</strong>
+              </span>
+              <input
+                type="range"
+                min={1}
+                max={8}
+                step={0.5}
+                value={cfg.borderBeamSizePx ?? 3}
+                onChange={(e) => patch({ borderBeamSizePx: Number(e.target.value) })}
+                className="w-full accent-[var(--accent)]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              <span className="text-[11px] text-[var(--muted)]">
+                Light Tail Length: <strong className="text-[var(--ink)]">{cfg.borderBeamTailPct ?? 34}%</strong>
+              </span>
+              <input
+                type="range"
+                min={12}
+                max={70}
+                step={2}
+                value={cfg.borderBeamTailPct ?? 34}
+                onChange={(e) => patch({ borderBeamTailPct: Number(e.target.value) })}
+                className="w-full accent-[var(--accent)]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              <span className="text-[11px] text-[var(--muted)]">
+                Orbit Speed: <strong className="text-[var(--ink)]">{cfg.borderBeamSpeedSec ?? 3.2}s</strong>
+              </span>
+              <input
+                type="range"
+                min={1}
+                max={10}
+                step={0.2}
+                value={cfg.borderBeamSpeedSec ?? 3.2}
+                onChange={(e) => patch({ borderBeamSpeedSec: Number(e.target.value) })}
+                className="w-full accent-[var(--accent)]"
+              />
+            </label>
+          </div>
+        )}
+      </div>
+
+      {/* Configurable Multi-Stop Gradient Studio with Movable Points + 10 Effects */}
+      {cfg.useGradient && (
+        <div className="p-3 rounded-xl bg-[var(--canvas)] border border-[var(--border)] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                Interactive Gradient Points ({stops.length}/6)
+              </span>
+              <span className="ml-2 text-[10px] text-[var(--muted)]">
+                Drag handles to move · Click bar to add point
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {CTA_GRADIENT_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    const mapped = preset.stops.map((s, idx) => ({
+                      id: `stop-${preset.id}-${idx}`,
+                      color: s.color,
+                      position: s.position,
+                    }));
+                    setSelectedStopId(mapped[0].id);
+                    patch({
+                      gradientAngle: preset.angle,
+                      gradientStops: mapped,
+                      bgColor: mapped[0].color,
+                      bgGradientTo: mapped[mapped.length - 1].color,
+                    });
+                  }}
+                  className="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)] text-[10px] font-medium text-[var(--ink)] cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Draggable Multi-Point Gradient Rail */}
+          <div
+            ref={railRef}
+            onClick={handleRailClick}
+            onPointerMove={handleRailPointerMove}
+            onPointerUp={() => setDraggingStopId(null)}
+            onPointerCancel={() => setDraggingStopId(null)}
+            className="relative h-9 rounded-lg border border-[var(--border)] cursor-crosshair select-none touch-none shadow-inner"
+            style={{ background: railPreviewCss }}
+          >
+            {stops.map((stop, idx) => {
+              const isSelected = activeStop?.id === stop.id;
+              return (
+                <button
+                  key={stop.id}
+                  type="button"
+                  data-stop-handle={stop.id}
+                  aria-label={`Gradient point ${idx + 1} at ${stop.position}%`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setSelectedStopId(stop.id);
+                    setDraggingStopId(stop.id);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedStopId(stop.id);
+                  }}
+                  className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-7 rounded-md border-2 shadow-md cursor-ew-resize transition-transform ${
+                    isSelected
+                      ? 'border-white ring-2 ring-[var(--accent)] scale-110 z-20'
+                      : 'border-white/90 hover:scale-105 z-10'
+                  }`}
+                  style={{ left: `${stop.position}%`, backgroundColor: stop.color }}
+                />
+              );
+            })}
+          </div>
+
+          {/* Selected Stop Controls + Angle & Speed */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            {activeStop && (
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+                <input
+                  type="color"
+                  value={activeStop.color}
+                  onChange={(e) =>
+                    updateStops(stops.map((s) => (s.id === activeStop.id ? { ...s, color: e.target.value } : s)))
+                  }
+                  className="h-6 w-8 rounded border border-[var(--border)] cursor-pointer shrink-0"
+                  aria-label="Selected gradient point color"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--muted)]">
+                    <span>Point Position</span>
+                    <span className="font-mono text-[var(--ink)]">{activeStop.position}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={activeStop.position}
+                    onChange={(e) =>
+                      updateStops(
+                        stops.map((s) =>
+                          s.id === activeStop.id ? { ...s, position: Number(e.target.value) } : s
+                        )
+                      )
+                    }
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </div>
+                {stops.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => removeStop(activeStop.id)}
+                    title="Remove point"
+                    aria-label="Remove gradient point"
+                    className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <label className="flex flex-col justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              <span className="text-[11px] text-[var(--muted)]">
+                Angle: <strong className="text-[var(--ink)]">{cfg.gradientAngle ?? 135}°</strong>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={360}
+                step={5}
+                value={cfg.gradientAngle ?? 135}
+                onChange={(e) => patch({ gradientAngle: Number(e.target.value) })}
+                className="w-full accent-[var(--accent)]"
+              />
+            </label>
+
+            <label className="flex flex-col justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              <span className="text-[11px] text-[var(--muted)]">
+                Effect Speed: <strong className="text-[var(--ink)]">{cfg.gradientSpeedSec ?? 5}s</strong>
+              </span>
+              <input
+                type="range"
+                min={1.5}
+                max={12}
+                step={0.5}
+                value={cfg.gradientSpeedSec ?? 5}
+                onChange={(e) => patch({ gradientSpeedSec: Number(e.target.value) })}
+                className="w-full accent-[var(--accent)]"
+              />
+            </label>
+          </div>
+
+          {/* 10 Animated Gradient Effects Picker */}
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              Gradient Animation Effect (10 Effects)
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">
+              {CTA_GRADIENT_EFFECTS.map((efx) => (
+                <button
+                  key={efx.id}
+                  type="button"
+                  onClick={() => patch({ gradientEffect: efx.id as CtaButtonGradientEffect })}
+                  title={efx.description}
+                  className={`px-2 py-1.5 rounded-lg border text-left transition-all cursor-pointer ${
+                    gradEffect === efx.id
+                      ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-sm'
+                      : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)] hover:border-[var(--accent)]'
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold leading-tight truncate">{efx.label}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Full 66-Icon Library Picker + Position */}
       <div className="p-3 rounded-lg bg-[var(--canvas)] border border-[var(--border)] space-y-2">
@@ -649,7 +1008,7 @@ export const CtaButtonBlockEditor: React.FC<{
                 key={pos}
                 type="button"
                 onClick={() => patch({ iconPosition: pos })}
-                className={`px-2 py-0.5 rounded border text-[11px] capitalize ${
+                className={`px-2 py-0.5 rounded border text-[11px] capitalize cursor-pointer ${
                   (cfg.iconPosition || 'right') === pos
                     ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
                     : 'bg-[var(--surface)] text-[var(--muted)] border-[var(--border)]'
@@ -668,9 +1027,9 @@ export const CtaButtonBlockEditor: React.FC<{
         />
       </div>
 
-      {/* Live Preview (Click to test Ripple Effect) */}
+      {/* Live Preview (Border Beam + Movable Multi-Stop Gradient Effects + Click Ripple) */}
       <div
-        className="p-5 rounded-xl bg-[var(--canvas)] border border-[var(--border)] flex flex-col gap-2"
+        className="p-6 rounded-xl bg-[var(--canvas)] border border-[var(--border)] flex flex-col gap-2"
         style={{
           alignItems:
             cfg.align === 'left' ? 'flex-start' : cfg.align === 'right' ? 'flex-end' : 'center',
@@ -679,9 +1038,9 @@ export const CtaButtonBlockEditor: React.FC<{
         <button
           type="button"
           onClick={triggerPreviewRipple}
-          className={`relative overflow-hidden inline-flex items-center justify-center gap-2 font-semibold transition-transform hover:-translate-y-0.5 select-none cursor-pointer ${
-            cfg.rainbowEffect ? 'vsl-admin-rainbow-btn' : ''
-          }`}
+          className={`relative overflow-hidden inline-flex items-center justify-center gap-2 font-semibold transition-transform hover:-translate-y-0.5 select-none cursor-pointer isolation-auto ${
+            cfg.rainbowEffect && !hasBeam ? 'vsl-admin-rainbow-btn' : ''
+          } ${gradEffect !== 'none' ? `vsl-cta-gefx-${gradEffect}` : ''}`}
           style={{
             width: cfg.align === 'full' ? '100%' : undefined,
             padding:
@@ -693,29 +1052,38 @@ export const CtaButtonBlockEditor: React.FC<{
                 ? '18px 34px'
                 : '11px 22px',
             fontSize: cfg.size === 'sm' ? '13px' : cfg.size === 'xl' ? '17px' : '15px',
-            background: cfg.rainbowEffect
-              ? `linear-gradient(${cfg.bgColor}, ${cfg.bgColor}) padding-box, linear-gradient(90deg,#ff3b30,#ff9500,#ffd60a,#34c759,#00c7be,#007aff,#af52de,#ff2d55,#ff3b30) border-box`
-              : cfg.useGradient
-              ? `linear-gradient(135deg, ${cfg.bgColor}, ${cfg.bgGradientTo || cfg.bgColor})`
-              : cfg.bgColor,
-            backgroundSize: cfg.rainbowEffect ? '200% 200%' : undefined,
             color: cfg.textColor,
             borderRadius: radiusCss,
-            border: cfg.rainbowEffect ? '2px solid transparent' : `1px solid ${cfg.borderColor}`,
+            border: hasBeam ? 'none' : `${cfg.borderWidthPx ?? 1.5}px solid ${cfg.borderColor}`,
             borderBottom: cfg.is3D
               ? `4px solid ${cfg.depthColor || '#1e3a8a'}`
-              : cfg.rainbowEffect
-              ? '2px solid transparent'
-              : `1px solid ${cfg.borderColor}`,
-            boxShadow: cfg.rainbowEffect
-              ? '0 10px 26px -8px rgba(168,85,247,0.48), 0 0 18px -4px rgba(14,165,233,0.42)'
-              : shadowCss,
+              : hasBeam
+              ? 'none'
+              : `${cfg.borderWidthPx ?? 1.5}px solid ${cfg.borderColor}`,
+            boxShadow: shadowCss,
             clipPath:
               cfg.shape === 'chamfer'
                 ? 'polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px)'
                 : undefined,
+            ['--vsl-cta-bg' as string]: previewBgCss,
+            ['--vsl-cta-grad-angle' as string]: `${cfg.gradientAngle ?? 135}deg`,
+            ['--vsl-cta-grad-speed' as string]: `${cfg.gradientSpeedSec ?? 5}s`,
+            ['--vsl-cta-beam-grad' as string]: beamConic,
+            ['--vsl-cta-beam-size' as string]: `${cfg.borderBeamSizePx ?? 3}px`,
+            ['--vsl-cta-beam-speed' as string]: `${cfg.borderBeamSpeedSec ?? 3.2}s`,
+            ['--vsl-cta-beam-glow' as string]: cfg.borderBeamColor || '#38bdf8',
           }}
         >
+          <span
+            className="vsl-cta-face"
+            aria-hidden="true"
+            style={
+              hasBeam
+                ? { boxShadow: `inset 0 0 0 ${cfg.borderWidthPx ?? 1.5}px ${cfg.borderColor}` }
+                : undefined
+            }
+          />
+          {hasBeam && <span className="vsl-cta-beam-ring" aria-hidden="true" />}
           {cfg.icon !== 'none' && (cfg.iconPosition || 'right') === 'left' && (
             <span
               className="inline-flex shrink-0 relative z-10"
@@ -735,7 +1103,7 @@ export const CtaButtonBlockEditor: React.FC<{
           {previewRipples.map((r) => (
             <span
               key={r.id}
-              className="pointer-events-none absolute rounded-full animate-ping"
+              className="pointer-events-none absolute rounded-full animate-ping z-20"
               style={{
                 left: r.x,
                 top: r.y,
@@ -747,11 +1115,15 @@ export const CtaButtonBlockEditor: React.FC<{
             />
           ))}
         </button>
-        {(cfg.rainbowEffect || cfg.rippleEffect) && (
+        {(hasBeam || gradEffect !== 'none' || cfg.rippleEffect) && (
           <span className="text-[10px] font-mono text-[var(--muted)]">
-            {cfg.rainbowEffect ? 'Rainbow border glow active' : ''}
-            {cfg.rainbowEffect && cfg.rippleEffect ? ' · ' : ''}
-            {cfg.rippleEffect ? 'Click preview button to test ripple wave' : ''}
+            {[
+              hasBeam ? `Border Beam: ${beamMode}` : '',
+              gradEffect !== 'none' ? `Gradient FX: ${gradEffect}` : '',
+              cfg.rippleEffect ? 'Click preview to test ripple' : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
         )}
       </div>

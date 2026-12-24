@@ -31,6 +31,7 @@ import { AnimatedLottieIcon } from './AnimatedLottieIcon';
 import { reorderArrayByIndex, reorderSubItemByIndex } from '../utils/dragReorder';
 import { InteractionSoundsPanel } from './InteractionSoundsPanel';
 import { CustomPointerStudio } from './CustomPointerStudio';
+import { PageLoadingSpinnerStudio } from './PageLoadingSpinnerStudio';
 import { MainMenuBlockEditor } from './MainMenuBlockEditor';
 import { normalizeMainMenuBlock } from '../utils/mainMenuBlock';
 
@@ -40,7 +41,7 @@ interface SiteStructureViewProps {
 }
 
 export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onStateChange }) => {
-  const [tab, setTab] = useState<'menus' | 'sounds' | 'pointer' | 'authors' | 'footer' | 'fonts'>('menus');
+  const [tab, setTab] = useState<'menus' | 'sounds' | 'pointer' | 'loader' | 'authors' | 'footer' | 'fonts'>('menus');
 
   // Header Identity & Site Feature quick controls
   const [blogTitleDraft, setBlogTitleDraft] = useState(state.siteSettings.siteName || 'Verselio Studio');
@@ -429,6 +430,7 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
           { id: 'menus', label: 'Menus' },
           { id: 'sounds', label: 'Click Sounds' },
           { id: 'pointer', label: 'Custom Pointer' },
+          { id: 'loader', label: 'Page Loader (40)' },
           { id: 'authors', label: `Authors (${state.authors.length})` },
           { id: 'footer', label: 'Footer & Map Globals' },
           { id: 'fonts', label: 'Fonts' },
@@ -1807,6 +1809,10 @@ export const SiteStructureView: React.FC<SiteStructureViewProps> = ({ state, onS
 
       {tab === 'pointer' && (
         <CustomPointerStudio state={state} onStateChange={onStateChange} />
+      )}
+
+      {tab === 'loader' && (
+        <PageLoadingSpinnerStudio state={state} onStateChange={onStateChange} />
       )}
     </div>
   );

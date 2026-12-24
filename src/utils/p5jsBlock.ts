@@ -466,7 +466,7 @@ export function buildP5jsSandboxSrcdoc(
   const p5LoaderTag =
     inlineP5Source && inlineP5Source.length > 1000
       ? `<script>${escapeScriptTagClose(inlineP5Source)}</script>`
-      : `<script src="${escapeHtmlAttr(p5ScriptAbsoluteUrl)}"></script>`;
+      : `<script src="${escapeHtmlAttr(p5ScriptAbsoluteUrl)}" crossorigin="anonymous"></script>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -478,25 +478,34 @@ export function buildP5jsSandboxSrcdoc(
   main,canvas{display:block;max-width:100%;max-height:100%;}
   .vsl-p5-err{position:fixed;inset:12px;padding:14px 16px;border-radius:10px;background:rgba(127,29,29,0.92);color:#fee2e2;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;z-index:99;border:1px solid rgba(252,165,165,0.4);}
 </style>
+<script>
+(function(){
+  var INSTANCE_ID = ${safeId};
+  window.__vslP5EarlyError = null;
+  function showErr(msg){
+    var text = String(msg || 'Unknown sketch error');
+    window.__vslP5EarlyError = text;
+    try { window.parent.postMessage({ type: 'vsl-p5js-error', id: INSTANCE_ID, message: text }, '*'); } catch(_e) {}
+    if (!document.body) return;
+    var el = document.getElementById('vsl-p5-err-box');
+    if(!el){ el = document.createElement('div'); el.id = 'vsl-p5-err-box'; el.className = 'vsl-p5-err'; document.body.appendChild(el); }
+    el.textContent = 'p5.js Sketch Error: ' + text;
+  }
+  window.__vslP5ReportErr = showErr;
+  window.addEventListener('error', function(ev){
+    showErr(ev && (ev.message || (ev.error && ev.error.message)) || 'Runtime error');
+  });
+  window.addEventListener('unhandledrejection', function(ev){
+    showErr(ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'Unhandled promise rejection');
+  });
+})();
+</script>
 <script>${shimJs}</script>
 ${p5LoaderTag}
 </head>
 <body>
 <script>
 (function(){
-  var INSTANCE_ID = ${safeId};
-  function reportErr(msg){
-    try { window.parent.postMessage({ type: 'vsl-p5js-error', id: INSTANCE_ID, message: String(msg || 'Unknown sketch error') }, '*'); } catch(_e) {}
-    var el = document.getElementById('vsl-p5-err-box');
-    if(!el){ el = document.createElement('div'); el.id = 'vsl-p5-err-box'; el.className = 'vsl-p5-err'; document.body.appendChild(el); }
-    el.textContent = 'p5.js Sketch Error: ' + String(msg || 'Unknown error');
-  }
-  window.addEventListener('error', function(ev){
-    reportErr(ev && (ev.message || (ev.error && ev.error.message)) || 'Runtime error');
-  });
-  window.addEventListener('unhandledrejection', function(ev){
-    reportErr(ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'Unhandled promise rejection');
-  });
   window.addEventListener('message', function(ev){
     var d = ev && ev.data;
     if(!d || d.type !== 'vsl-p5js-control') return;
@@ -514,20 +523,29 @@ ${safeCode}
 <script>
 (function(){
   var INSTANCE_ID = ${safeId};
+  var attempts = 0;
   function ensureBoot() {
     try {
-      if (typeof window.p5 !== 'function') {
-        var el = document.createElement('div');
+      var P5Ctor = typeof window.p5 === 'function' ? window.p5 : (window.p5 && typeof window.p5.default === 'function' ? window.p5.default : null);
+      if (!P5Ctor) {
+        if (attempts < 15) {
+          attempts++;
+          setTimeout(ensureBoot, 80);
+          return;
+        }
+        var el = document.getElementById('vsl-p5-err-box') || document.createElement('div');
         el.id = 'vsl-p5-err-box';
         el.className = 'vsl-p5-err';
-        el.textContent = 'p5.js library failed to load inside preview.';
-        document.body.appendChild(el);
-        try { window.parent.postMessage({ type: 'vsl-p5js-error', id: INSTANCE_ID, message: 'p5.js runtime did not initialize.' }, '*'); } catch(_e) {}
+        el.textContent = window.__vslP5EarlyError
+          ? ('p5.js Runtime Error: ' + window.__vslP5EarlyError)
+          : 'p5.js library failed to load inside preview.';
+        if (!el.parentNode) document.body.appendChild(el);
+        try { window.parent.postMessage({ type: 'vsl-p5js-error', id: INSTANCE_ID, message: el.textContent }, '*'); } catch(_e) {}
         return;
       }
       var hasGlobalFns = typeof window.setup === 'function' || typeof window.draw === 'function';
-      if (hasGlobalFns && !window.p5.instance && window._setupDone === undefined && !document.querySelector('canvas')) {
-        try { new window.p5(); } catch(_e) {}
+      if (hasGlobalFns && !P5Ctor.instance && window._setupDone === undefined && !document.querySelector('canvas')) {
+        try { new P5Ctor(); } catch(_e) {}
       }
       if (!${cfg.autoplay ? 'true' : 'false'} && typeof window.noLoop === 'function') {
         setTimeout(function(){ try { window.noLoop(); } catch(_e) {} }, 120);

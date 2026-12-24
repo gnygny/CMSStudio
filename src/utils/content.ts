@@ -80,6 +80,8 @@ import {
 import {
   SHARE_NETWORK_META,
   SHARE_NETWORK_SVGS,
+  buildCtaBorderBeamConicCss,
+  buildCtaGradientCss,
   buildShareHref,
   computePixelImageTiles,
   hexToRgba,
@@ -1365,12 +1367,20 @@ export function renderBlocksToStaticHtml(
         case 'cta_button': {
           const cfg = normalizeCtaButton(d.ctaButton);
           const safeHref = escapeHtml(sanitizeUrl(cfg.url || '#'));
-          const bg1 = sanitizeCssColor(cfg.bgColor, '#2563eb');
-          const bg2 = sanitizeCssColor(cfg.bgGradientTo || '#06b6d4', '#06b6d4');
           const textC = sanitizeCssColor(cfg.textColor, '#ffffff');
           const borderC = sanitizeCssColor(cfg.borderColor, '#1d4ed8');
           const depthC = sanitizeCssColor(cfg.depthColor || '#1e3a8a', '#1e3a8a');
-          const bgVal = cfg.useGradient ? `linear-gradient(135deg, ${bg1}, ${bg2})` : bg1;
+          const gradEffect = cfg.useGradient ? cfg.gradientEffect || 'none' : 'none';
+          const bgVal = buildCtaGradientCss(cfg, gradEffect === 'orbit');
+          const beamMode = cfg.borderBeamMode || 'none';
+          const hasBeam = beamMode !== 'none';
+          const beamConic = hasBeam ? buildCtaBorderBeamConicCss(cfg) : 'none';
+          const beamColor1 = sanitizeCssColor(cfg.borderBeamColor || '#38bdf8', '#38bdf8');
+          const borderW = cfg.borderWidthPx ?? 1.5;
+          const beamSize = cfg.borderBeamSizePx ?? 3;
+          const beamSpeed = cfg.borderBeamSpeedSec ?? 3.2;
+          const gradSpeed = cfg.gradientSpeedSec ?? 5;
+          const gradAngle = cfg.gradientAngle ?? 135;
           const alignCls =
             cfg.align === 'center' ? ' is-center' : cfg.align === 'right' ? ' is-right' : ' is-left';
           const iconSize = cfg.size === 'sm' ? 14 : cfg.size === 'xl' ? 20 : cfg.size === 'lg' ? 18 : 16;
@@ -1389,6 +1399,8 @@ export function renderBlocksToStaticHtml(
             `vsl-cta-anim-${cfg.animation}`,
             cfg.is3D ? 'is-3d' : '',
             cfg.rainbowEffect ? 'is-rainbow' : '',
+            hasBeam ? `has-border-beam vsl-cta-beam-${beamMode}` : '',
+            gradEffect !== 'none' ? `has-grad-fx vsl-cta-gefx-${gradEffect}` : '',
             cfg.rippleEffect ? 'has-ripple' : '',
             cfg.align === 'full' ? 'is-full' : '',
           ]
@@ -1396,8 +1408,23 @@ export function renderBlocksToStaticHtml(
             .join(' ');
           const targetAttr = cfg.openInNewTab ? ' target="_blank" rel="noopener noreferrer"' : '';
           const rippleAttr = cfg.rippleEffect ? ' data-vsl-ripple="true"' : '';
-          const styleAttr = `--vsl-cta-bg:${bgVal};--vsl-cta-color:${textC};--vsl-cta-border:${borderC};--vsl-cta-depth:${depthC};--vsl-cta-ripple:${rippleC};`;
-          return `<div class="vsl-cta-wrap${alignCls}"${scrollAttr}><a href="${safeHref}" class="${classes}" style="${styleAttr}"${rippleAttr}${targetAttr}>${innerContent}</a></div>`;
+          const styleAttr =
+            `--vsl-cta-bg:${bgVal};` +
+            `--vsl-cta-color:${textC};` +
+            `--vsl-cta-border:${borderC};` +
+            `--vsl-cta-border-w:${borderW}px;` +
+            `--vsl-cta-depth:${depthC};` +
+            `--vsl-cta-ripple:${rippleC};` +
+            `--vsl-cta-grad-angle:${gradAngle}deg;` +
+            `--vsl-cta-grad-speed:${gradSpeed}s;` +
+            (hasBeam
+              ? `--vsl-cta-beam-grad:${beamConic};--vsl-cta-beam-size:${beamSize}px;--vsl-cta-beam-speed:${beamSpeed}s;--vsl-cta-beam-glow:${beamColor1};`
+              : '');
+          const layersHtml =
+            `<span class="vsl-cta-face" aria-hidden="true"></span>` +
+            (hasBeam ? `<span class="vsl-cta-beam-ring" aria-hidden="true"></span>` : '') +
+            `<span class="vsl-cta-content">${innerContent}</span>`;
+          return `<div class="vsl-cta-wrap${alignCls}"${scrollAttr}><a href="${safeHref}" class="${classes}" style="${styleAttr}"${rippleAttr}${targetAttr}>${layersHtml}</a></div>`;
         }
 
         case 'share_buttons': {

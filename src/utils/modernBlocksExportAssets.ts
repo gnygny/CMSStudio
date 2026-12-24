@@ -65,43 +65,74 @@ export function buildModernBlocksStaticCss(manifest: ExportFeatureManifest): str
 .vsl-social-card-foot a:hover{text-decoration:underline}`);
   }
 
-  // CTA Action Button (colors, shapes, 3D, shadow, animations)
+  // CTA Action Button (colors, shapes, 3D, shadow, border beam, 10 gradient effects)
   if (manifest.hasCtaButton) {
     parts.push(`
+@property --vsl-cta-beam-angle{syntax:"<angle>";initial-value:0deg;inherits:false}
+@property --vsl-cta-grad-angle{syntax:"<angle>";initial-value:135deg;inherits:true}
 .vsl-cta-wrap{display:flex;margin:20px 0}
 .vsl-cta-wrap.is-left{justify-content:flex-start}
 .vsl-cta-wrap.is-center{justify-content:center}
 .vsl-cta-wrap.is-right{justify-content:flex-end}
-.vsl-cta-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;font-weight:700;background:var(--vsl-cta-bg,#2563eb);color:var(--vsl-cta-color,#fff);border:1.5px solid var(--vsl-cta-border,transparent);overflow:hidden;cursor:pointer;transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .18s ease,filter .18s ease}
+.vsl-cta-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;font-weight:700;background:transparent;color:var(--vsl-cta-color,#fff);border:var(--vsl-cta-border-w,1.5px) solid var(--vsl-cta-border,transparent);overflow:hidden;cursor:pointer;isolation:isolate;transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .18s ease,filter .18s ease}
 .vsl-cta-btn.is-full{width:100%}
+.vsl-cta-face{position:absolute;inset:0;z-index:0;border-radius:inherit;background:var(--vsl-cta-bg,#2563eb);pointer-events:none}
+.vsl-cta-content{position:relative;z-index:3;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.vsl-cta-sub{display:block;font-size:.76em;font-weight:500;opacity:.82;margin-top:2px}
+.vsl-cta-btn.has-border-beam{border:none}
+.vsl-cta-btn.has-border-beam .vsl-cta-face{box-shadow:inset 0 0 0 var(--vsl-cta-border-w,1.5px) var(--vsl-cta-border,rgba(255,255,255,.18))}
+.vsl-cta-beam-ring{position:absolute;inset:0;z-index:2;border-radius:inherit;padding:var(--vsl-cta-beam-size,3px);background:var(--vsl-cta-beam-grad,none);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;pointer-events:none;filter:drop-shadow(0 0 6px var(--vsl-cta-beam-glow,rgba(56,189,248,.65)));animation:vslCtaBeamSpin var(--vsl-cta-beam-speed,3.2s) linear infinite}
+.vsl-cta-beam-rainbow .vsl-cta-beam-ring{filter:drop-shadow(0 0 7px rgba(168,85,247,.58))}
 .vsl-cta-size-sm{padding:8px 16px;font-size:.84rem}
 .vsl-cta-size-md{padding:11px 22px;font-size:.94rem}
 .vsl-cta-size-lg{padding:14px 28px;font-size:1.04rem}
 .vsl-cta-size-xl{padding:17px 34px;font-size:1.14rem}
-.vsl-cta-shape-sharp{border-radius:0}
+.vsl-cta-shape-sharp,.vsl-cta-shape-square{border-radius:2px}
 .vsl-cta-shape-rounded{border-radius:10px}
 .vsl-cta-shape-pill{border-radius:999px}
+.vsl-cta-shape-soft-tab{border-radius:14px 14px 4px 4px}
 .vsl-cta-shape-chamfer{border-radius:4px;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px)}
 .vsl-cta-shape-leaf{border-radius:18px 4px 18px 4px}
 .vsl-cta-shadow-none{box-shadow:none}
 .vsl-cta-shadow-soft{box-shadow:0 8px 20px -6px rgba(15,23,42,.24)}
 .vsl-cta-shadow-medium{box-shadow:0 12px 26px -8px rgba(15,23,42,.3)}
-.vsl-cta-shadow-elevated{box-shadow:0 16px 32px -10px rgba(15,23,42,.36)}
-.vsl-cta-shadow-hard{box-shadow:4px 4px 0 var(--vsl-cta-depth,#0f172a)}
-.vsl-cta-shadow-neon{box-shadow:0 0 22px color-mix(in srgb,var(--vsl-cta-border,#2563eb) 65%,transparent)}
+.vsl-cta-shadow-deep,.vsl-cta-shadow-elevated{box-shadow:0 18px 36px -10px rgba(15,23,42,.42)}
+.vsl-cta-shadow-hard,.vsl-cta-shadow-hard-offset{box-shadow:5px 5px 0 var(--vsl-cta-depth,#0f172a)}
+.vsl-cta-shadow-glow,.vsl-cta-shadow-neon{box-shadow:0 0 24px color-mix(in srgb,var(--vsl-cta-border,#2563eb) 65%,transparent)}
 .vsl-cta-btn.is-3d{box-shadow:0 5px 0 var(--vsl-cta-depth,#1e3a8a),0 10px 18px -6px rgba(15,23,42,.32);transform:translateY(-2px)}
 .vsl-cta-btn.is-3d:active{transform:translateY(3px);box-shadow:0 1px 0 var(--vsl-cta-depth,#1e3a8a)}
 .vsl-cta-anim-lift:hover{transform:translateY(-3px);filter:brightness(1.05)}
 .vsl-cta-anim-pulse{animation:vslCtaPulse 2.4s ease-in-out infinite}
-.vsl-cta-anim-shimmer::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.32) 50%,transparent 75%);transform:translateX(-110%);animation:vslCtaShimmer 3.2s ease-in-out infinite}
+.vsl-cta-anim-shimmer::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.32) 50%,transparent 75%);transform:translateX(-110%);animation:vslCtaShimmer 3.2s ease-in-out infinite}
 .vsl-cta-anim-bounce:hover{animation:vslCtaBounce .55s ease}
 .vsl-cta-anim-glow:hover{box-shadow:0 0 24px color-mix(in srgb,var(--vsl-cta-border,#2563eb) 75%,transparent)}
 .vsl-cta-anim-tilt-3d:hover{transform:perspective(420px) rotateX(6deg) rotateY(-6deg) translateY(-2px)}
 .vsl-cta-anim-slide-arrow:hover .vsl-cta-icon{transform:translateX(4px)}
-.vsl-cta-btn.is-rainbow{background-image:linear-gradient(var(--vsl-cta-bg,#0f172a),var(--vsl-cta-bg,#0f172a)),linear-gradient(90deg,#ff3d77,#ffb800,#00e5a0,#00c2ff,#7c3aed,#ff3d77);background-origin:border-box;background-clip:padding-box,border-box;background-size:100% 100%,240% 100%;border:2px solid transparent;animation:vslCtaRainbow 3.2s linear infinite;box-shadow:0 10px 26px -10px rgba(124,58,237,.5)}
+.vsl-cta-btn.is-rainbow:not(.has-border-beam){background-image:linear-gradient(var(--vsl-cta-bg,#0f172a),var(--vsl-cta-bg,#0f172a)),linear-gradient(90deg,#ff3d77,#ffb800,#00e5a0,#00c2ff,#7c3aed,#ff3d77);background-origin:border-box;background-clip:padding-box,border-box;background-size:100% 100%,240% 100%;border:2px solid transparent;animation:vslCtaRainbow 3.2s linear infinite;box-shadow:0 10px 26px -10px rgba(124,58,237,.5)}
 .vsl-cta-btn.has-ripple{isolation:isolate}
-.vsl-cta-ripple{position:absolute;border-radius:999px;pointer-events:none;background:var(--vsl-cta-ripple,#ffffff);opacity:.48;transform:translate(-50%,-50%) scale(0);animation:vslCtaRipple .62s cubic-bezier(.22,1,.36,1) forwards}
+.vsl-cta-ripple{position:absolute;z-index:4;border-radius:999px;pointer-events:none;background:var(--vsl-cta-ripple,#ffffff);opacity:.48;transform:translate(-50%,-50%) scale(0);animation:vslCtaRipple .62s cubic-bezier(.22,1,.36,1) forwards}
 .vsl-cta-icon{display:inline-flex;align-items:center;transition:transform .18s ease}
+.vsl-cta-gefx-reverse .vsl-cta-face{background-size:260% 260%;animation:vslCtaGradReverse var(--vsl-cta-grad-speed,5s) ease-in-out infinite alternate}
+.vsl-cta-gefx-fluid .vsl-cta-face{background-size:320% 320%;animation:vslCtaGradFluid var(--vsl-cta-grad-speed,5s) ease-in-out infinite}
+.vsl-cta-gefx-wave .vsl-cta-face{background-size:320% 180%;animation:vslCtaGradWave var(--vsl-cta-grad-speed,5s) ease-in-out infinite}
+.vsl-cta-gefx-breathe .vsl-cta-face{background-size:180% 180%;animation:vslCtaGradBreathe var(--vsl-cta-grad-speed,5s) ease-in-out infinite}
+.vsl-cta-gefx-orbit{animation:vslCtaGradOrbit var(--vsl-cta-grad-speed,5s) linear infinite}
+.vsl-cta-gefx-shimmer .vsl-cta-face{background-size:260% 260%;animation:vslCtaGradShimmer var(--vsl-cta-grad-speed,5s) linear infinite}
+.vsl-cta-gefx-prism .vsl-cta-face{background-size:220% 220%;animation:vslCtaGradPrism var(--vsl-cta-grad-speed,5s) ease-in-out infinite}
+.vsl-cta-gefx-aurora .vsl-cta-face{background-size:300% 300%;animation:vslCtaGradAurora var(--vsl-cta-grad-speed,5s) ease-in-out infinite}
+.vsl-cta-gefx-liquid-drift .vsl-cta-face{background-size:280% 280%;animation:vslCtaGradDrift var(--vsl-cta-grad-speed,5s) ease-in-out infinite}
+.vsl-cta-gefx-pulse-sweep .vsl-cta-face{background-size:300% 200%;animation:vslCtaGradPulseSweep var(--vsl-cta-grad-speed,5s) cubic-bezier(.4,0,.2,1) infinite}
+@keyframes vslCtaBeamSpin{from{--vsl-cta-beam-angle:0deg}to{--vsl-cta-beam-angle:360deg}}
+@keyframes vslCtaGradReverse{0%{background-position:0% 50%}100%{background-position:100% 50%}}
+@keyframes vslCtaGradFluid{0%{background-position:0% 20%}25%{background-position:85% 15%}50%{background-position:100% 90%}75%{background-position:15% 85%}100%{background-position:0% 20%}}
+@keyframes vslCtaGradWave{0%{background-position:0% 50%;transform:scale(1)}50%{background-position:100% 25%;transform:scale(1.06)}100%{background-position:0% 50%;transform:scale(1)}}
+@keyframes vslCtaGradBreathe{0%,100%{background-position:25% 50%;transform:scale(1);filter:brightness(1) saturate(1)}50%{background-position:75% 50%;transform:scale(1.14);filter:brightness(1.12) saturate(1.25)}}
+@keyframes vslCtaGradOrbit{from{--vsl-cta-grad-angle:0deg}to{--vsl-cta-grad-angle:360deg}}
+@keyframes vslCtaGradShimmer{0%{background-position:0% 50%;filter:brightness(1)}50%{background-position:100% 50%;filter:brightness(1.14)}100%{background-position:200% 50%;filter:brightness(1)}}
+@keyframes vslCtaGradPrism{0%,100%{background-position:0% 50%;filter:hue-rotate(0deg) saturate(1.1)}50%{background-position:100% 50%;filter:hue-rotate(42deg) saturate(1.32)}}
+@keyframes vslCtaGradAurora{0%{background-position:10% 0%;filter:brightness(1)}33%{background-position:90% 40%;filter:brightness(1.1) saturate(1.2)}66%{background-position:30% 100%;filter:brightness(1.05)}100%{background-position:10% 0%;filter:brightness(1)}}
+@keyframes vslCtaGradDrift{0%{background-position:0% 0%;transform:scale(1.02)}50%{background-position:100% 100%;transform:scale(1.1)}100%{background-position:0% 0%;transform:scale(1.02)}}
+@keyframes vslCtaGradPulseSweep{0%{background-position:0% 50%;filter:contrast(1)}45%{background-position:100% 50%;filter:contrast(1.15) brightness(1.12)}55%{background-position:100% 50%;filter:contrast(1.15) brightness(1.12)}100%{background-position:0% 50%;filter:contrast(1)}}
 @keyframes vslCtaPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.03)}}
 @keyframes vslCtaShimmer{0%{transform:translateX(-120%)}55%,100%{transform:translateX(120%)}}
 @keyframes vslCtaBounce{0%,100%{transform:translateY(0)}40%{transform:translateY(-6px)}70%{transform:translateY(-2px)}}

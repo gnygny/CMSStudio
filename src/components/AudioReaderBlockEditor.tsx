@@ -474,21 +474,20 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
   // Compute live preview button styles
   const btnPx = cfg.buttonSize === 'sm' ? 48 : cfg.buttonSize === 'lg' ? 68 : 56;
   const iconPx = cfg.buttonSize === 'sm' ? 18 : cfg.buttonSize === 'lg' ? 26 : 22;
-  const morphingPillToAvatar = isPlaying && talkingAvatarActive && cfg.buttonShape === 'pill';
-  const btnRadius = morphingPillToAvatar
-    ? '14px'
-    : cfg.buttonShape === 'circle' || cfg.buttonShape === 'pill'
+  const pillPlayingAvatar = isPlaying && talkingAvatarActive && cfg.buttonShape === 'pill';
+  const btnRadius =
+    cfg.buttonShape === 'circle' || cfg.buttonShape === 'pill'
       ? '9999px'
       : cfg.buttonShape === 'rounded'
         ? '14px'
         : '6px';
 
   const buttonInlineStyle: React.CSSProperties = {
-    minWidth: morphingPillToAvatar ? 60 : btnPx,
-    minHeight: morphingPillToAvatar ? 60 : btnPx,
-    width: morphingPillToAvatar ? 60 : cfg.buttonShape === 'pill' ? 'auto' : btnPx,
-    height: morphingPillToAvatar ? 60 : btnPx,
-    padding: !morphingPillToAvatar && cfg.buttonShape === 'pill' ? '0 18px' : 0,
+    minWidth: pillPlayingAvatar ? 96 : btnPx,
+    minHeight: btnPx,
+    width: cfg.buttonShape === 'pill' ? (pillPlayingAvatar ? 96 : 'auto') : btnPx,
+    height: btnPx,
+    padding: !pillPlayingAvatar && cfg.buttonShape === 'pill' ? '0 18px' : 0,
     borderRadius: btnRadius,
     borderWidth: 2,
     borderStyle: 'solid',
@@ -637,7 +636,7 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
                       playsInline
                       preload="metadata"
                       aria-hidden="true"
-                      className={`absolute inset-0 w-full h-full object-cover object-[center_25%] pointer-events-none transition-opacity duration-200 ${
+                      className={`absolute inset-0 w-full h-full rounded-[inherit] object-cover object-[center_36%] pointer-events-none transition-opacity duration-200 ${
                         isPlaying ? 'opacity-100' : 'opacity-0'
                       }`}
                     />
@@ -645,7 +644,7 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
                       <span
                         data-testid="audio-reader-hover-square"
                         aria-hidden="true"
-                        className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-150 ${
+                        className={`absolute inset-0 rounded-[inherit] flex items-center justify-center pointer-events-none transition-opacity duration-150 ${
                           isBtnHovered ? 'opacity-100' : 'opacity-0'
                         }`}
                         style={{
@@ -656,8 +655,9 @@ export const AudioReaderBlockEditor: React.FC<AudioReaderBlockEditorProps> = ({
                         <span
                           className="block rounded-[4px] transition-transform duration-150"
                           style={{
-                            width: '44%',
                             height: '44%',
+                            aspectRatio: '1 / 1',
+                            maxWidth: '44%',
                             background: 'rgba(255, 255, 255, 0.44)',
                             border: '2px solid rgba(255, 255, 255, 0.88)',
                             boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',

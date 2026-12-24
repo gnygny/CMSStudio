@@ -1069,6 +1069,7 @@ export interface ImageCompareConfig {
   accentColor: string;
   showLabels: boolean;
   caption?: string;
+  fullWidth?: boolean;
 }
 
 export interface CardStackItem {
@@ -1376,6 +1377,27 @@ export type CtaButtonIcon =
   | 'phone'
   | (string & {});
 
+export type CtaButtonBorderBeamMode = 'none' | 'simple' | 'double' | 'rainbow';
+
+export interface CtaButtonGradientStop {
+  id: string;
+  color: string;
+  position: number; // 0 - 100
+}
+
+export type CtaButtonGradientEffect =
+  | 'none'
+  | 'reverse'
+  | 'fluid'
+  | 'wave'
+  | 'breathe'
+  | 'orbit'
+  | 'shimmer'
+  | 'prism'
+  | 'aurora'
+  | 'liquid-drift'
+  | 'pulse-sweep';
+
 export interface CtaButtonConfig {
   label: string;
   sublabel?: string;
@@ -1386,6 +1408,17 @@ export interface CtaButtonConfig {
   useGradient: boolean;
   textColor: string;
   borderColor: string;
+  borderWidthPx?: number; // 0 - 8
+  borderBeamMode?: CtaButtonBorderBeamMode;
+  borderBeamColor?: string;
+  borderBeamColor2?: string;
+  borderBeamSizePx?: number; // 1 - 8
+  borderBeamSpeedSec?: number; // 1 - 10
+  borderBeamTailPct?: number; // 12 - 70
+  gradientAngle?: number; // 0 - 360
+  gradientStops?: CtaButtonGradientStop[];
+  gradientEffect?: CtaButtonGradientEffect;
+  gradientSpeedSec?: number; // 1.5 - 12
   shape: CtaButtonShape;
   is3D: boolean;
   depthColor?: string;
@@ -2977,6 +3010,29 @@ export interface CustomPointerConfig {
   touchscreen: CustomPointerTouchConfig;
 }
 
+export type PageLoadingBackdropMode = 'transparent' | 'subtle-glass' | 'tinted-blur';
+
+export interface PageLoadingSpinnerConfig {
+  enabled: boolean;
+  spinnerId: string;
+  sizePx: number; // 28 - 128
+  speedSec: number; // 0.4 - 3.0
+  strokeWidth: number; // 2 - 10
+  autoThemeColors: boolean;
+  lightPrimaryColor: string;
+  lightSecondaryColor: string;
+  darkPrimaryColor: string;
+  darkSecondaryColor: string;
+  backdropMode: PageLoadingBackdropMode;
+  backdropOpacityPct: number; // 0 - 65
+  minDisplayMs: number; // 0 - 1500
+  maxTimeoutMs: number; // 1500 - 10000
+  showLabel: boolean;
+  labelText: string;
+  applyToPages: boolean;
+  applyToPosts: boolean;
+}
+
 export interface SiteSettings {
   siteName: string;
   tagline: string;
@@ -3016,6 +3072,7 @@ export interface SiteSettings {
   topMenuStyle?: 'classic' | 'radix-reka';
   topMenuConfig?: MainMenuBlockConfig;
   p5jsLibrary?: P5jsSavedScript[];
+  pageLoader?: PageLoadingSpinnerConfig;
   plyrConfig: {
     version: string;
     controls: string[];

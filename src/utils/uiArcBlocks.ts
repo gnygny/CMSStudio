@@ -1044,6 +1044,7 @@ export function createDefaultImageCompareConfig(): ImageCompareConfig {
     accentColor: '#2563eb',
     showLabels: true,
     caption: 'Drag the handle or use arrow keys to compare both images.',
+    fullWidth: false,
   };
 }
 
@@ -1056,6 +1057,7 @@ export function normalizeImageCompareConfig(raw?: Partial<ImageCompareConfig>): 
     afterUrl: remapLegacyBrokenAssetUrl(raw?.afterUrl, def.afterUrl),
     initialPositionPct: clamp(Math.round(Number(raw?.initialPositionPct ?? def.initialPositionPct)), 5, 95),
     accentColor: safeColor(raw?.accentColor, def.accentColor),
+    fullWidth: Boolean(raw?.fullWidth),
   };
 }
 
@@ -1063,7 +1065,8 @@ export function renderImageCompareStaticHtml(raw?: Partial<ImageCompareConfig>):
   const cfg = normalizeImageCompareConfig(raw);
   const ratioMap: Record<string, string> = { '16/9': '16 / 9', '4/3': '4 / 3', '3/2': '3 / 2', '1/1': '1 / 1' };
   const aspectCss = ratioMap[cfg.aspectRatio] || '16 / 9';
-  return `<figure class="vsl-ic-wrap vsl-ic-ori-${esc(cfg.orientation)} vsl-ic-handle-${esc(cfg.handleStyle)}" data-vsl-image-compare="true" data-orientation="${esc(cfg.orientation)}" data-interaction="${esc(cfg.interaction)}" data-pos="${cfg.initialPositionPct}" style="--vsl-ic-pos:${cfg.initialPositionPct}%;--vsl-ic-accent:${esc(cfg.accentColor)};--vsl-ic-aspect:${aspectCss};">
+  const fullCls = cfg.fullWidth ? ' is-full-width' : '';
+  return `<figure class="vsl-ic-wrap vsl-ic-ori-${esc(cfg.orientation)} vsl-ic-handle-${esc(cfg.handleStyle)}${fullCls}" data-vsl-image-compare="true" data-orientation="${esc(cfg.orientation)}" data-interaction="${esc(cfg.interaction)}" data-pos="${cfg.initialPositionPct}" data-full-width="${cfg.fullWidth ? 'true' : 'false'}" style="--vsl-ic-pos:${cfg.initialPositionPct}%;--vsl-ic-accent:${esc(cfg.accentColor)};--vsl-ic-aspect:${aspectCss};">
     <div class="vsl-ic-stage" tabindex="0" role="slider" aria-label="Image comparison slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${cfg.initialPositionPct}">
       <img class="vsl-ic-img vsl-ic-after" src="${esc(cfg.afterUrl)}" alt="${esc(cfg.afterAlt)}" loading="lazy" referrerpolicy="no-referrer" draggable="false" />
       <div class="vsl-ic-before-clip">

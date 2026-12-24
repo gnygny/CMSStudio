@@ -112,7 +112,7 @@ export class WorkspaceManager {
               typeof w.folderName === 'string' &&
               (w.isDefault || isValidWorkspaceSlug(w.slug))
           );
-          if (!sanitized.some((w) => w.isDefault || w.id === 'ws-default')) {
+          if (sanitized.length === 0) {
             sanitized.unshift(defaultRecord);
           }
           const activeId = sanitized.some((w) => w.id === parsed.activeWorkspaceId)
@@ -173,6 +173,19 @@ export class WorkspaceManager {
     const created = new FlatFileCmsStore(dir);
     this.stores.set(record.id, created);
     return created;
+  }
+
+  public getWorkspaceById(workspaceId: string): WorkspaceRecord | undefined {
+    const cleanId = String(workspaceId || '').trim();
+    return this.registry.workspaces.find((w) => w.id === cleanId);
+  }
+
+  public getStoreById(workspaceId: string): { workspace: WorkspaceRecord; store: FlatFileCmsStore } {
+    const target = this.getWorkspaceById(workspaceId);
+    if (!target) {
+      throw new Error('Selected CMS workspace was not found.');
+    }
+    return { workspace: target, store: this.getStoreForRecord(target) };
   }
 
   public getActiveWorkspace(): WorkspaceRecord {
@@ -287,5 +300,135 @@ export class WorkspaceManager {
     this.persistRegistry();
 
     return { workspace: record, store };
+  }
+
+  public cloneWorkspace(
+    sourceId: string,
+    rawName: string,
+    rawSlug?: string
+  ): { workspace: WorkspaceRecord; store: FlatFileCmsStore; source: WorkspaceRecord } {
+    const MAX_WORKSPACES = 25;
+    if (this.registry.workspaces.length >= MAX_WORKSPACES) {
+      throw new Error(`Maximum of ${MAX_WORKSPACES} isolated CMS workspaces reached.`);
+    }
+    const source = this.getWorkspaceById(sourceId);
+    if (!source) {
+      throw new Error('Source CMS workspace was not found.');
+    }
+
+    const name = String(rawName || '').trim().slice(0, 64);
+    if (name.length < 2) {
+      throw new Error('Cloned CMS name must be at least 2 characters.');
+    }
+
+    const baseSlug = sanitizeWorkspaceSlug(rawSlug?.trim() ? rawSlug : name);
+    if (!isValidWorkspaceSlug(baseSlug)) {
+      throw new Error('Folder name must use letters, numbers, hyphens, or underscores (no slashes or dots).');
+    }
+
+    let slug = baseSlug;
+    let suffix = 2;
+    const usedSlugs = new Set(this.registry.workspaces.map((w) => w.slug.toLowerCase()));
+    while (usedSlugs.has(slug.toLowerCase()) || fs.existsSync(safeResolveChild(this.workspacesRootDir, slug))) {
+      slug = `${baseSlug.slice(0, 42)}-${suffix++}`;
+    }
+
+    // Ensure source store has been initialized on disk before duplicating
+    this.getStoreForRecord(source);
+    const srcDir = path.resolve(this.resolveWorkspaceDir(source));
+    const destDir = safeResolveChild(this.workspacesRootDir, slug);
+    const rootWithSep = path.resolve(this.workspacesRootDir) + path.sep;
+    if (!destDir.startsWith(rootWithSep)) {
+      throw new Error('Destination workspace folder escapes allowed workspaces directory.');
+    }
+    if (destDir === srcDir || destDir.startsWith(srcDir + path.sep)) {
+      throw new Error('Cannot clone a CMS folder into itself.');
+    }
+    if (!fs.existsSync(srcDir)) {
+      throw new Error('Source CMS folder does not exist on disk.');
+    }
+
+    this.ensureRegistryDir();
+    fs.cpSync(srcDir, destDir, {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      dereference: false,
+    });
+
+    const now = new Date().toISOString();
+    const record: WorkspaceRecord = {
+      id: `ws-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+      name,
+      slug,
+      folderName: `verselio-workspaces/${slug}`,
+      isDefault: false,
+      createdAt: now,
+      lastOpenedAt: now,
+    };
+
+    const clonedStore = new FlatFileCmsStore(destDir);
+    clonedStore.updateState((s) => {
+      s.siteSettings.siteName = name;
+    });
+    this.stores.set(record.id, clonedStore);
+
+    this.registry.workspaces.push(record);
+    this.persistRegistry();
+
+    return { workspace: record, store: clonedStore, source };
+  }
+
+  public deleteWorkspace(
+    workspaceId: string
+  ): { deleted: WorkspaceRecord; activeWorkspace: WorkspaceRecord; activeStore: FlatFileCmsStore; activeChanged: boolean } {
+    const cleanId = String(workspaceId || '').trim();
+    const idx = this.registry.workspaces.findIndex((w) => w.id === cleanId);
+    if (idx === -1) {
+      throw new Error('CMS workspace was not found.');
+    }
+    if (this.registry.workspaces.length <= 1) {
+      throw new Error('Cannot delete the only remaining CMS workspace. Create another CMS first.');
+    }
+
+    const target = this.registry.workspaces[idx];
+    const targetDir = path.resolve(this.resolveWorkspaceDir(target));
+    const workspacesRoot = path.resolve(this.workspacesRootDir);
+    const cwdResolved = path.resolve(process.cwd());
+    const homeResolved = path.resolve(os.homedir());
+
+    if (
+      targetDir === path.parse(targetDir).root ||
+      targetDir === cwdResolved ||
+      targetDir === homeResolved ||
+      targetDir === workspacesRoot ||
+      workspacesRoot.startsWith(targetDir + path.sep)
+    ) {
+      throw new Error('Refused to delete an unsafe directory path.');
+    }
+
+    if (!target.isDefault && target.id !== 'ws-default') {
+      if (!targetDir.startsWith(workspacesRoot + path.sep)) {
+        throw new Error('Workspace folder escapes allowed workspaces directory.');
+      }
+    } else if (targetDir !== this.defaultVaultDir) {
+      throw new Error('Default workspace path mismatch.');
+    }
+
+    this.stores.delete(target.id);
+    if (fs.existsSync(targetDir)) {
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    }
+
+    const wasActive = this.registry.activeWorkspaceId === target.id;
+    this.registry.workspaces.splice(idx, 1);
+    if (wasActive || !this.registry.workspaces.some((w) => w.id === this.registry.activeWorkspaceId)) {
+      this.registry.activeWorkspaceId = this.registry.workspaces[0].id;
+    }
+    this.persistRegistry();
+
+    const activeWorkspace = this.getActiveWorkspace();
+    const activeStore = this.getStoreForRecord(activeWorkspace);
+    return { deleted: target, activeWorkspace, activeStore, activeChanged: wasActive };
   }
 }

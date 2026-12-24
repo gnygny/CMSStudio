@@ -87,6 +87,12 @@ import {
   buildCustomPointerStaticCss,
   buildCustomPointerStaticJs,
 } from '../src/utils/customPointer';
+import {
+  buildPageLoaderStaticCss,
+  buildPageLoaderStaticJs,
+  renderPageLoaderOverlayHtml,
+  shouldRenderPageLoaderForKind,
+} from '../src/utils/pageLoadingSpinner';
 import { renderMainMenuStaticHtml } from '../src/utils/mainMenuBlock';
 import { collectP5jsExportFiles } from '../src/utils/p5jsBlock';
 import { buildMusicAnimatorStaticJs } from '../src/utils/musicAnimator';
@@ -1184,6 +1190,7 @@ ${buildModernBlocksStaticCss(manifest)}
 ${manifest.hasStockTicker ? `.vsl-stock-ticker.is-metric-ticker .vsl-st-item{padding:4px 12px;border-radius:10px;background:rgba(148,163,184,.11);border:1px solid rgba(148,163,184,.2);gap:8px}.vsl-st-spark{display:inline-flex;align-items:center;vertical-align:middle}.vsl-st-sep.is-divider{display:inline-block;width:1px;height:18px;background:currentColor;opacity:.22;margin:0 8px}` : ''}
 ${buildUiArcStaticCss(resolveUiArcExportFlags(state, manifest))}
 ${buildCustomPointerStaticCss(state.siteSettings.customPointer)}
+${buildPageLoaderStaticCss(state.siteSettings.pageLoader)}
 @media(max-width:768px){.hero{grid-template-columns:1fr}.search-input{min-width:140px;width:100%}.vsl-post-nav-arrows{grid-template-columns:1fr}.vsl-post-nav-card.is-next{text-align:left;align-items:flex-start}.vsl-mp-shell.is-wide .vsl-mp-layout{grid-template-columns:1fr}.vsl-mp-shell.is-wide .vsl-mp-queue{border-left:0;padding-left:0;margin-top:14px;padding-top:14px;border-top:1px solid var(--mp-border)}.vsl-mp-glass{padding:16px 16px 34px}.vsl-mp-vol-slider{width:54px}.vsl-gallery{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-mosaic-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.vsl-flex-gallery{flex-direction:column;height:auto}.vsl-flex-panel{min-height:110px;flex:none}.vsl-flex-panel.is-active{min-height:260px}.vsl-flex-panel:not(.is-active) .vsl-flex-panel-copy h3{writing-mode:horizontal-tb;transform:none}.vsl-modal-body,.vsl-field-grid,.vsl-gw-grid{grid-template-columns:1fr}.vsl-vtl-alternating.has-progress .vsl-vtl-track::before{left:14px;transform:none}.vsl-vtl-alternating .vsl-vtl-track{padding-left:44px}.vsl-vtl-alternating .vsl-vtl-item{grid-template-columns:1fr;gap:12px}.vsl-vtl-alternating .vsl-vtl-item.is-left .vsl-vtl-card,.vsl-vtl-alternating .vsl-vtl-item.is-right .vsl-vtl-card{grid-column:1}.vsl-vtl-alternating .vsl-vtl-node{left:-44px;transform:none}.vsl-vtl-vertical-showcase .vsl-vtl-card{grid-template-columns:1fr}}
 @media(max-width:480px){.vsl-gallery,.vsl-mosaic-grid{grid-template-columns:1fr!important}}`;
   return `/*vsl-tree-shaken:v6*/\n${optimizeCss(rawCss)}`;
@@ -3514,6 +3521,7 @@ function buildStaticRuntimeScript(
   ${buildUiArcStaticJs(resolveUiArcExportFlags(state, manifest))}
   ${buildStaticInteractionSoundsRuntimeJs(state.siteSettings.interactionSounds, resolveAssetUrl)}
   ${buildCustomPointerStaticJs(state.siteSettings.customPointer)}
+  ${buildPageLoaderStaticJs(state.siteSettings.pageLoader)}
 })();`;
   return `/*vsl-tree-shaken:v6*/\n${optimizeJs(runtimeJs)}`;
 }
@@ -3965,6 +3973,13 @@ function buildHtmlDocument(
     </div>
   </header>`;
 
+  const pageLoaderHtml = shouldRenderPageLoaderForKind(
+    state.siteSettings.pageLoader,
+    docOpts?.pageContext?.kind
+  )
+    ? renderPageLoaderOverlayHtml(state.siteSettings.pageLoader)
+    : '';
+
   const html = `<!doctype html>
 <html lang="${escapeHtml(state.siteSettings.language || 'en')}" data-depth="${escapeHtml(depthPrefix)}" data-default-theme="${escapeHtml(modes.colorModeDefault)}">
 <head>
@@ -3983,6 +3998,7 @@ function buildHtmlDocument(
   ${customHeadSanitized}
 </head>
 <body>
+  ${pageLoaderHtml}
   <a class="vsl-skip-link" href="#main-content">Skip to content</a>
   ${progressHtml}
   ${pluginInjections.topTickerHtml}

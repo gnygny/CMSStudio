@@ -2,7 +2,10 @@ import type {
   BlockResizableFrame,
   ContentBlock,
   CtaButtonAnimation,
+  CtaButtonBorderBeamMode,
   CtaButtonConfig,
+  CtaButtonGradientEffect,
+  CtaButtonGradientStop,
   CtaButtonShadow,
   CtaButtonShape,
   HrSeparatorConfig,
@@ -466,6 +469,180 @@ export function renderCtaIconSvg(icon: CtaButtonConfig['icon'], sizePx = 16): st
   return '';
 }
 
+export const CTA_BORDER_BEAM_MODES: Array<{
+  id: CtaButtonBorderBeamMode;
+  label: string;
+  description: string;
+}> = [
+  { id: 'none', label: 'Off', description: 'Standard customizable border' },
+  { id: 'simple', label: 'Simple Color', description: 'Single luminous comet tracing the border' },
+  { id: 'double', label: 'Double Colors', description: 'Dual-tone light tail chasing around the border' },
+  { id: 'rainbow', label: 'Rainbow Beam', description: 'Full-spectrum prismatic beam with bright tail' },
+];
+
+export const CTA_GRADIENT_EFFECTS: Array<{
+  id: CtaButtonGradientEffect;
+  label: string;
+  description: string;
+}> = [
+  { id: 'none', label: 'Static Gradient', description: 'Crisp fixed multi-point gradient' },
+  { id: 'reverse', label: 'Reverse Flow', description: 'Smoothly sweeps forward then reverses back' },
+  { id: 'fluid', label: 'Fluid Liquid', description: 'Organic multi-axis liquid gradient drift' },
+  { id: 'wave', label: 'Ocean Wave', description: 'Undulating crest gliding across color stops' },
+  { id: 'breathe', label: 'Luminance Breathe', description: 'Rhythmic expansion and color intensity pulse' },
+  { id: 'orbit', label: 'Angle Orbit', description: 'Continuous 360° rotating gradient angle' },
+  { id: 'shimmer', label: 'Silk Shimmer', description: 'Metallic directional sheen gliding across stops' },
+  { id: 'prism', label: 'Prism Shift', description: 'Refractive chromatic hue sweep over the stops' },
+  { id: 'aurora', label: 'Aurora Swell', description: 'Silky northern-lights multi-directional swell' },
+  { id: 'liquid-drift', label: 'Liquid Drift', description: 'Viscous figure-eight drift with gentle glow' },
+  { id: 'pulse-sweep', label: 'Pulse Sweep', description: 'Energetic surge sweeping across movable points' },
+];
+
+export const CTA_GRADIENT_PRESETS: Array<{
+  id: string;
+  label: string;
+  angle: number;
+  stops: Array<{ color: string; position: number }>;
+}> = [
+  {
+    id: 'oceanic',
+    label: 'Oceanic',
+    angle: 135,
+    stops: [
+      { color: '#2563eb', position: 0 },
+      { color: '#06b6d4', position: 52 },
+      { color: '#10b981', position: 100 },
+    ],
+  },
+  {
+    id: 'sunset',
+    label: 'Sunset Flare',
+    angle: 120,
+    stops: [
+      { color: '#f43f5e', position: 0 },
+      { color: '#f97316', position: 48 },
+      { color: '#facc15', position: 100 },
+    ],
+  },
+  {
+    id: 'aurora',
+    label: 'Aurora Violet',
+    angle: 135,
+    stops: [
+      { color: '#4f46e5', position: 0 },
+      { color: '#9333ea', position: 45 },
+      { color: '#ec4899', position: 100 },
+    ],
+  },
+  {
+    id: 'cyber-mint',
+    label: 'Cyber Mint',
+    angle: 110,
+    stops: [
+      { color: '#0f172a', position: 0 },
+      { color: '#0ea5e9', position: 55 },
+      { color: '#2dd4bf', position: 100 },
+    ],
+  },
+  {
+    id: 'velvet-gold',
+    label: 'Velvet Gold',
+    angle: 140,
+    stops: [
+      { color: '#1e1b4b', position: 0 },
+      { color: '#7e22ce', position: 50 },
+      { color: '#f59e0b', position: 100 },
+    ],
+  },
+];
+
+const VALID_CTA_BEAM_MODES = new Set<CtaButtonBorderBeamMode>(['none', 'simple', 'double', 'rainbow']);
+const VALID_CTA_GRADIENT_EFFECTS = new Set<CtaButtonGradientEffect>([
+  'none',
+  'reverse',
+  'fluid',
+  'wave',
+  'breathe',
+  'orbit',
+  'shimmer',
+  'prism',
+  'aurora',
+  'liquid-drift',
+  'pulse-sweep',
+]);
+
+function clampCtaNum(v: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function normalizeCtaGradientStops(
+  rawStops: unknown,
+  fallbackFrom: string,
+  fallbackTo: string
+): CtaButtonGradientStop[] {
+  if (Array.isArray(rawStops) && rawStops.length >= 2) {
+    const cleaned = rawStops
+      .slice(0, 6)
+      .map((s, idx) => {
+        const rec = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+        return {
+          id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.slice(0, 32) : `stop-${idx + 1}`,
+          color: sanitizeCssColor(String(rec.color || fallbackFrom), fallbackFrom),
+          position: Math.round(clampCtaNum(rec.position, 0, 100, idx === 0 ? 0 : 100)),
+        };
+      })
+      .sort((a, b) => a.position - b.position);
+    if (cleaned.length >= 2) return cleaned;
+  }
+  return [
+    { id: 'stop-1', color: sanitizeCssColor(fallbackFrom, '#2563eb'), position: 0 },
+    { id: 'stop-2', color: sanitizeCssColor(fallbackTo, '#06b6d4'), position: 100 },
+  ];
+}
+
+export function buildCtaGradientCss(cfg: CtaButtonConfig, useAngleVar = false): string {
+  const bg1 = sanitizeCssColor(cfg.bgColor, '#2563eb');
+  if (!cfg.useGradient) return bg1;
+  const stops = normalizeCtaGradientStops(cfg.gradientStops, bg1, cfg.bgGradientTo || '#06b6d4');
+  const angleToken = useAngleVar
+    ? 'var(--vsl-cta-grad-angle, 135deg)'
+    : `${Math.round(clampCtaNum(cfg.gradientAngle, 0, 360, 135))}deg`;
+  const stopList = stops.map((s) => `${s.color} ${s.position}%`).join(', ');
+  return `linear-gradient(${angleToken}, ${stopList})`;
+}
+
+export function buildCtaBorderBeamConicCss(cfg: CtaButtonConfig): string {
+  const mode = cfg.borderBeamMode || (cfg.animation === 'border-beam' ? 'simple' : 'none');
+  if (mode === 'none') return 'none';
+  const tail = Math.round(clampCtaNum(cfg.borderBeamTailPct, 12, 70, 34));
+  const start = Math.max(0, 100 - tail);
+  const p1 = +(start + tail * 0.25).toFixed(1);
+  const p2 = +(start + tail * 0.55).toFixed(1);
+  const p3 = +(start + tail * 0.82).toFixed(1);
+  const head = 98.4;
+  const tip = 99.6;
+  const c1 = sanitizeCssColor(cfg.borderBeamColor || '#38bdf8', '#38bdf8');
+  const c2 = sanitizeCssColor(cfg.borderBeamColor2 || '#f43f5e', '#f43f5e');
+
+  if (mode === 'rainbow') {
+    const r1 = +(start + tail * 0.16).toFixed(1);
+    const r2 = +(start + tail * 0.34).toFixed(1);
+    const r3 = +(start + tail * 0.52).toFixed(1);
+    const r4 = +(start + tail * 0.7).toFixed(1);
+    const r5 = +(start + tail * 0.86).toFixed(1);
+    return `conic-gradient(from var(--vsl-cta-beam-angle, 0deg), transparent 0%, transparent ${start}%, #7c3aed ${r1}%, #00c2ff ${r2}%, #00e5a0 ${r3}%, #ffb800 ${r4}%, #ff3d77 ${r5}%, #ffffff ${tip}%, transparent 100%)`;
+  }
+
+  if (mode === 'double') {
+    return `conic-gradient(from var(--vsl-cta-beam-angle, 0deg), transparent 0%, transparent ${start}%, color-mix(in srgb, ${c2} 28%, transparent) ${p1}%, ${c2} ${p2}%, ${c1} ${p3}%, ${c1} ${head}%, #ffffff ${tip}%, transparent 100%)`;
+  }
+
+  // simple
+  return `conic-gradient(from var(--vsl-cta-beam-angle, 0deg), transparent 0%, transparent ${start}%, color-mix(in srgb, ${c1} 22%, transparent) ${p1}%, color-mix(in srgb, ${c1} 68%, transparent) ${p2}%, ${c1} ${p3}%, ${c1} ${head}%, #ffffff ${tip}%, transparent 100%)`;
+}
+
 export function createDefaultCtaButton(): CtaButtonConfig {
   return {
     label: 'Explore the Edition',
@@ -477,6 +654,20 @@ export function createDefaultCtaButton(): CtaButtonConfig {
     useGradient: true,
     textColor: '#ffffff',
     borderColor: '#1d4ed8',
+    borderWidthPx: 1.5,
+    borderBeamMode: 'none',
+    borderBeamColor: '#38bdf8',
+    borderBeamColor2: '#f43f5e',
+    borderBeamSizePx: 3,
+    borderBeamSpeedSec: 3.2,
+    borderBeamTailPct: 34,
+    gradientAngle: 135,
+    gradientStops: [
+      { id: 'stop-1', color: '#2563eb', position: 0 },
+      { id: 'stop-2', color: '#06b6d4', position: 100 },
+    ],
+    gradientEffect: 'none',
+    gradientSpeedSec: 5,
     shape: 'rounded',
     is3D: true,
     depthColor: '#1e3a8a',
@@ -497,21 +688,48 @@ export function normalizeCtaButton(raw?: Partial<CtaButtonConfig>): CtaButtonCon
   const r = raw || {};
   const validSizes = new Set(['sm', 'md', 'lg', 'xl']);
   const validAligns = new Set(['left', 'center', 'right', 'full']);
+  const bgColor = sanitizeCssColor(r.bgColor || base.bgColor, base.bgColor);
+  const bgGradientTo = sanitizeCssColor(r.bgGradientTo || base.bgGradientTo || '#06b6d4', '#06b6d4');
+  const animation = VALID_CTA_ANIMS.has(r.animation as CtaButtonAnimation)
+    ? (r.animation as CtaButtonAnimation)
+    : base.animation;
+  const resolvedBeamMode: CtaButtonBorderBeamMode = VALID_CTA_BEAM_MODES.has(
+    r.borderBeamMode as CtaButtonBorderBeamMode
+  )
+    ? (r.borderBeamMode as CtaButtonBorderBeamMode)
+    : animation === 'border-beam'
+    ? 'simple'
+    : 'none';
+  const gradientStops = normalizeCtaGradientStops(r.gradientStops, bgColor, bgGradientTo);
+
   return {
     label: typeof r.label === 'string' && r.label.trim() ? r.label.slice(0, 100) : base.label,
     sublabel: typeof r.sublabel === 'string' ? r.sublabel.slice(0, 80) : '',
     url: sanitizeUrl(typeof r.url === 'string' ? r.url : base.url),
     openInNewTab: Boolean(r.openInNewTab),
-    bgColor: sanitizeCssColor(r.bgColor || base.bgColor, base.bgColor),
-    bgGradientTo: sanitizeCssColor(r.bgGradientTo || base.bgGradientTo || '#06b6d4', '#06b6d4'),
+    bgColor,
+    bgGradientTo,
     useGradient: Boolean(r.useGradient),
     textColor: sanitizeCssColor(r.textColor || base.textColor, base.textColor),
     borderColor: sanitizeCssColor(r.borderColor || base.borderColor, base.borderColor),
+    borderWidthPx: Math.round(clampCtaNum(r.borderWidthPx, 0, 8, base.borderWidthPx ?? 1.5) * 2) / 2,
+    borderBeamMode: resolvedBeamMode,
+    borderBeamColor: sanitizeCssColor(r.borderBeamColor || base.borderBeamColor || '#38bdf8', '#38bdf8'),
+    borderBeamColor2: sanitizeCssColor(r.borderBeamColor2 || base.borderBeamColor2 || '#f43f5e', '#f43f5e'),
+    borderBeamSizePx: Math.round(clampCtaNum(r.borderBeamSizePx, 1, 8, base.borderBeamSizePx ?? 3) * 2) / 2,
+    borderBeamSpeedSec: Math.round(clampCtaNum(r.borderBeamSpeedSec, 1, 10, base.borderBeamSpeedSec ?? 3.2) * 10) / 10,
+    borderBeamTailPct: Math.round(clampCtaNum(r.borderBeamTailPct, 12, 70, base.borderBeamTailPct ?? 34)),
+    gradientAngle: Math.round(clampCtaNum(r.gradientAngle, 0, 360, base.gradientAngle ?? 135)),
+    gradientStops,
+    gradientEffect: VALID_CTA_GRADIENT_EFFECTS.has(r.gradientEffect as CtaButtonGradientEffect)
+      ? (r.gradientEffect as CtaButtonGradientEffect)
+      : 'none',
+    gradientSpeedSec: Math.round(clampCtaNum(r.gradientSpeedSec, 1.5, 12, base.gradientSpeedSec ?? 5) * 10) / 10,
     shape: VALID_CTA_SHAPES.has(r.shape as CtaButtonShape) ? (r.shape as CtaButtonShape) : base.shape,
     is3D: Boolean(r.is3D),
     depthColor: sanitizeCssColor(r.depthColor || base.depthColor || '#1e3a8a', '#1e3a8a'),
     shadow: VALID_CTA_SHADOWS.has(r.shadow as CtaButtonShadow) ? (r.shadow as CtaButtonShadow) : base.shadow,
-    animation: VALID_CTA_ANIMS.has(r.animation as CtaButtonAnimation) ? (r.animation as CtaButtonAnimation) : base.animation,
+    animation,
     size: validSizes.has(String(r.size)) ? (r.size as CtaButtonConfig['size']) : base.size,
     align: validAligns.has(String(r.align)) ? (r.align as CtaButtonConfig['align']) : base.align,
     icon:

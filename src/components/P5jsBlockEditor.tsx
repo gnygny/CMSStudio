@@ -29,16 +29,44 @@ interface P5jsBlockEditorProps {
   onChange: (next: P5jsBlockConfig) => void;
 }
 
-let cachedP5SourcePromise: Promise<string | null> | null = null;
+let cachedP5Source: string | null = null;
+let inflightP5SourcePromise: Promise<string | null> | null = null;
+
+function isValidP5Bundle(txt: unknown): txt is string {
+  return (
+    typeof txt === 'string' &&
+    txt.length > 50_000 &&
+    !txt.trimStart().startsWith('<') &&
+    (txt.includes('p5') || txt.includes('createCanvas'))
+  );
+}
+
 function loadP5VendorSource(): Promise<string | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
-  if (!cachedP5SourcePromise) {
-    cachedP5SourcePromise = fetch('/vendor/p5.min.js', { credentials: 'same-origin' })
-      .then((res) => (res.ok ? res.text() : null))
-      .then((txt) => (txt && txt.length > 10000 && !txt.trim().startsWith('<') ? txt : null))
-      .catch(() => null);
+  if (cachedP5Source) return Promise.resolve(cachedP5Source);
+  if (!inflightP5SourcePromise) {
+    inflightP5SourcePromise = (async () => {
+      // Self-hosted Express vendor endpoints (works 100% offline, behind auth proxies, and in desktop/Electron builds)
+      for (const endpoint of ['/api/vendor/p5.min.js', '/vendor/p5.min.js']) {
+        try {
+          const res = await fetch(endpoint, { credentials: 'same-origin', cache: 'force-cache' });
+          if (res.ok) {
+            const txt = await res.text();
+            if (isValidP5Bundle(txt)) {
+              cachedP5Source = txt;
+              return cachedP5Source;
+            }
+          }
+        } catch {
+          // Try next endpoint
+        }
+      }
+      return null;
+    })().finally(() => {
+      inflightP5SourcePromise = null;
+    });
   }
-  return cachedP5SourcePromise;
+  return inflightP5SourcePromise;
 }
 
 export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
@@ -143,8 +171,8 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
   };
 
   const p5VendorUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '/vendor/p5.min.js';
-    return new URL('/vendor/p5.min.js', window.location.origin).href;
+    if (typeof window === 'undefined') return '/api/vendor/p5.min.js';
+    return new URL('/api/vendor/p5.min.js', window.location.origin).href;
   }, []);
 
   const previewSrcdoc = useMemo(
@@ -183,6 +211,11 @@ export const P5jsBlockEditor: React.FC<P5jsBlockEditorProps> = ({
     setSketchError(null);
     setActiveCode(nextCode);
     patch({ code: nextCode });
+    if (!inlineP5Source) {
+      loadP5VendorSource().then((src) => {
+        if (src) setInlineP5Source(src);
+      });
+    }
     setRunVersion((v) => v + 1);
   };
 

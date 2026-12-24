@@ -431,6 +431,8 @@ export function buildUiArcStaticCss(flags: UiArcExportFeatureFlags): string {
     parts.push(`
 /* Image Compare Block */
 .vsl-ic-wrap { margin: 1.75rem 0; }
+.vsl-ic-wrap.is-full-width { width: 100vw; max-width: 100vw; margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); }
+.vsl-ic-wrap.is-full-width .vsl-ic-stage { border-radius: 0; border-left: none; border-right: none; }
 .vsl-ic-stage { position: relative; width: 100%; aspect-ratio: var(--vsl-ic-aspect, 16 / 9); overflow: hidden; border-radius: 14px; border: 1px solid rgba(148,163,184,0.28); user-select: none; touch-action: none; cursor: ew-resize; background: #0f172a; }
 .vsl-ic-ori-horizontal .vsl-ic-stage { cursor: ew-resize; }
 .vsl-ic-ori-vertical .vsl-ic-stage { cursor: ns-resize; }

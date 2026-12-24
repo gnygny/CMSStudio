@@ -382,23 +382,32 @@ export async function startVerselioServer(
   });
 
   // Self-hosted p5.js library for live sandbox previews in EntryEditor (zero external CDN)
-  app.get('/vendor/p5.min.js', (_req, res) => {
-    let p5SrcPath = path.resolve(process.cwd(), 'node_modules', 'p5', 'lib', 'p5.min.js');
+  const serveP5MinJs = (_req: Request, res: Response) => {
+    const candidates: string[] = [];
     try {
       const localReq = createRequire(import.meta.url);
       const resolved = localReq.resolve('p5/lib/p5.min.js');
-      if (resolved) p5SrcPath = resolved;
+      if (resolved) candidates.push(resolved);
     } catch {
-      // Fallback to cwd node_modules/p5/lib/p5.min.js
+      // ignore
     }
-    if (!fs.existsSync(p5SrcPath)) {
+    if (options.assetsRoot) {
+      candidates.push(path.resolve(options.assetsRoot, 'node_modules', 'p5', 'lib', 'p5.min.js'));
+    }
+    candidates.push(path.resolve(process.cwd(), 'node_modules', 'p5', 'lib', 'p5.min.js'));
+    const p5SrcPath = candidates.find((p) => fs.existsSync(p));
+    if (!p5SrcPath) {
       res.status(404).type('text/plain').send('p5.min.js not found');
       return;
     }
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.sendFile(p5SrcPath);
-  });
+  };
+  app.get('/vendor/p5.min.js', serveP5MinJs);
+  app.get('/api/vendor/p5.min.js', serveP5MinJs);
 
   app.get('/api/media/file/:filename', (req, res) => {
     try {
@@ -1001,6 +1010,271 @@ export async function startVerselioServer(
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Could not create CMS workspace.' });
+    }
+  });
+
+  // Short-lived single-use tokens proving the target CMS passphrase was verified before permanent deletion
+  const pendingWorkspaceDeleteTokens = new Map<
+    string,
+    { workspaceId: string; clientIp: string; expiresAt: number }
+  >();
+
+  function pruneExpiredDeleteTokens(): void {
+    const now = Date.now();
+    for (const [tok, meta] of pendingWorkspaceDeleteTokens.entries()) {
+      if (meta.expiresAt <= now) pendingWorkspaceDeleteTokens.delete(tok);
+    }
+  }
+
+  function verifyPassphraseForStore(
+    targetStore: FlatFileCmsStore,
+    candidate: string
+  ): { initialized: boolean; valid: boolean } {
+    const envPass = process.env.VERSELIO_ADMIN_PASSWORD?.trim();
+    const authRec = targetStore.getAuthRecord();
+
+    if (authRec.overriddenByAdmin && authRec.passwordHash) {
+      return { initialized: true, valid: verifyPassword(candidate, authRec.passwordHash) };
+    }
+    if (envPass) {
+      const a = Buffer.from(candidate, 'utf8');
+      const b = Buffer.from(envPass, 'utf8');
+      return { initialized: true, valid: a.length === b.length && crypto.timingSafeEqual(a, b) };
+    }
+    if (authRec.claimed && authRec.passwordHash) {
+      return { initialized: true, valid: verifyPassword(candidate, authRec.passwordHash) };
+    }
+    return { initialized: false, valid: false };
+  }
+
+  // Step 1 of Delete CMS: verify target CMS passphrase and issue a short-lived single-use confirmation token
+  app.post('/api/workspaces/:id/unlock-delete', (req, res) => {
+    const clientIp = getClientIp(req);
+    if (!publicLimiter.allow(`ws-del-unlock:${clientIp}`, 20, 60_000)) {
+      res.status(429).json({ error: 'Too many unlock attempts. Please wait a moment.' });
+      return;
+    }
+    const workspaceId = String(req.params.id || '').trim();
+    const passphrase = String(req.body?.passphrase || '');
+    if (!workspaceId || !passphrase) {
+      res.status(400).json({ error: 'Passphrase is required to unlock CMS deletion.' });
+      return;
+    }
+
+    let target: { workspace: ReturnType<typeof workspaceManager.getActiveWorkspace>; store: FlatFileCmsStore };
+    try {
+      target = workspaceManager.getStoreById(workspaceId);
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'CMS workspace not found.' });
+      return;
+    }
+
+    if (workspaceManager.listWorkspaces().workspaces.length <= 1) {
+      res.status(400).json({ error: 'Cannot delete the only remaining CMS workspace. Create another CMS first.' });
+      return;
+    }
+
+    const bfKey = getClientKey(req, `ws-delete:${workspaceId}`);
+    const check = bruteForce.check(bfKey);
+    if (!check.allowed) {
+      res.status(429).json({
+        error: `Too many failed passphrase attempts. Locked for ${check.retryAfterSec}s.`,
+        retryAfterSec: check.retryAfterSec,
+      });
+      return;
+    }
+
+    const targetState = target.store.getState();
+    const verification = verifyPassphraseForStore(target.store, passphrase);
+    if (!verification.initialized) {
+      res.status(409).json({
+        error: 'This CMS vault has not been initialized with a passphrase yet. Open it and set a passphrase first.',
+      });
+      return;
+    }
+
+    if (!verification.valid) {
+      const fail = bruteForce.recordFailure(
+        bfKey,
+        targetState.securitySettings.maxLoginAttempts,
+        targetState.securitySettings.lockoutDurationMinutes
+      );
+      auditLog.recordEvent({
+        category: 'vault',
+        severity: 'warn',
+        actor: 'system',
+        action: 'workspace.delete_unlock_failed',
+        detail: `Invalid passphrase while unlocking deletion for CMS "${target.workspace.name}".`,
+      });
+      res.status(fail.locked ? 429 : 401).json({
+        error: fail.locked
+          ? `Maximum attempts reached. Locked for ${targetState.securitySettings.lockoutDurationMinutes} minutes.`
+          : `Invalid passphrase for "${target.workspace.name}". ${fail.remainingAttempts} attempt(s) remaining.`,
+        retryAfterSec: fail.retryAfterSec,
+      });
+      return;
+    }
+
+    bruteForce.recordSuccess(bfKey);
+    pruneExpiredDeleteTokens();
+    const deleteToken = crypto.randomBytes(24).toString('hex');
+    const expiresAt = Date.now() + 2 * 60_000;
+    pendingWorkspaceDeleteTokens.set(deleteToken, {
+      workspaceId: target.workspace.id,
+      clientIp,
+      expiresAt,
+    });
+
+    res.json({
+      unlocked: true,
+      deleteToken,
+      expiresInSec: 120,
+      workspace: {
+        id: target.workspace.id,
+        name: target.workspace.name,
+        folderName: target.workspace.folderName,
+        postCount: targetState.posts.length,
+        pageCount: targetState.pages.length,
+        mediaCount: targetState.media.length,
+      },
+    });
+  });
+
+  // Step 2 of Delete CMS: require confirmed single-use deleteToken and permanently delete CMS + folder on disk
+  app.post('/api/workspaces/:id/delete', (req, res) => {
+    const clientIp = getClientIp(req);
+    if (!publicLimiter.allow(`ws-del-confirm:${clientIp}`, 20, 60_000)) {
+      res.status(429).json({ error: 'Too many delete requests. Please wait a moment.' });
+      return;
+    }
+    const workspaceId = String(req.params.id || '').trim();
+    const deleteToken = String(req.body?.deleteToken || '').trim();
+    const confirm = req.body?.confirm === true;
+
+    if (!confirm || !deleteToken) {
+      res.status(400).json({ error: 'Explicit confirmation and unlocked delete token are required.' });
+      return;
+    }
+
+    pruneExpiredDeleteTokens();
+    const tokenMeta = pendingWorkspaceDeleteTokens.get(deleteToken);
+    if (!tokenMeta || tokenMeta.workspaceId !== workspaceId || tokenMeta.clientIp !== clientIp) {
+      res.status(403).json({ error: 'Delete confirmation expired or invalid. Please re-enter the passphrase.' });
+      return;
+    }
+    pendingWorkspaceDeleteTokens.delete(deleteToken);
+
+    try {
+      const result = workspaceManager.deleteWorkspace(workspaceId);
+      if (result.activeChanged) {
+        store = result.activeStore;
+        sessions.clear();
+      }
+      auditLog.recordEvent({
+        category: 'vault',
+        severity: 'warn',
+        actor: 'system',
+        action: 'workspace.deleted',
+        detail: `Permanently deleted CMS workspace "${result.deleted.name}" and folder ${result.deleted.folderName}.`,
+      });
+      res.json({
+        deletedId: result.deleted.id,
+        deletedName: result.deleted.name,
+        authStatus: buildAuthStatusPayload(),
+        ...workspaceManager.listWorkspaces(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not delete CMS workspace.' });
+    }
+  });
+
+  // Clone CMS: verify source CMS passphrase and duplicate the entire CMS folder + content into a new workspace
+  app.post('/api/workspaces/:id/clone', (req, res) => {
+    const clientIp = getClientIp(req);
+    if (!publicLimiter.allow(`ws-clone:${clientIp}`, 15, 60_000)) {
+      res.status(429).json({ error: 'Too many clone requests. Please wait a moment.' });
+      return;
+    }
+    const workspaceId = String(req.params.id || '').trim();
+    const passphrase = String(req.body?.passphrase || '');
+    const newName = String(req.body?.name || '').trim();
+    const newSlug = typeof req.body?.slug === 'string' ? req.body.slug.trim() : undefined;
+
+    if (!workspaceId || !passphrase) {
+      res.status(400).json({ error: 'Passphrase is required to clone a CMS.' });
+      return;
+    }
+    if (newName.length < 2) {
+      res.status(400).json({ error: 'Please provide a name (at least 2 characters) for the cloned CMS.' });
+      return;
+    }
+
+    let sourceTarget: { workspace: ReturnType<typeof workspaceManager.getActiveWorkspace>; store: FlatFileCmsStore };
+    try {
+      sourceTarget = workspaceManager.getStoreById(workspaceId);
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Source CMS workspace not found.' });
+      return;
+    }
+
+    const bfKey = getClientKey(req, `ws-clone:${workspaceId}`);
+    const check = bruteForce.check(bfKey);
+    if (!check.allowed) {
+      res.status(429).json({
+        error: `Too many failed passphrase attempts. Locked for ${check.retryAfterSec}s.`,
+        retryAfterSec: check.retryAfterSec,
+      });
+      return;
+    }
+
+    const sourceState = sourceTarget.store.getState();
+    const verification = verifyPassphraseForStore(sourceTarget.store, passphrase);
+    if (!verification.initialized) {
+      res.status(409).json({
+        error: 'This CMS vault has not been initialized with a passphrase yet. Open it and set a passphrase first.',
+      });
+      return;
+    }
+
+    if (!verification.valid) {
+      const fail = bruteForce.recordFailure(
+        bfKey,
+        sourceState.securitySettings.maxLoginAttempts,
+        sourceState.securitySettings.lockoutDurationMinutes
+      );
+      auditLog.recordEvent({
+        category: 'vault',
+        severity: 'warn',
+        actor: 'system',
+        action: 'workspace.clone_auth_failed',
+        detail: `Invalid passphrase while attempting to clone CMS "${sourceTarget.workspace.name}".`,
+      });
+      res.status(fail.locked ? 429 : 401).json({
+        error: fail.locked
+          ? `Maximum attempts reached. Locked for ${sourceState.securitySettings.lockoutDurationMinutes} minutes.`
+          : `Invalid passphrase for "${sourceTarget.workspace.name}". ${fail.remainingAttempts} attempt(s) remaining.`,
+        retryAfterSec: fail.retryAfterSec,
+      });
+      return;
+    }
+
+    bruteForce.recordSuccess(bfKey);
+    try {
+      const { workspace } = workspaceManager.cloneWorkspace(workspaceId, newName, newSlug);
+      auditLog.recordEvent({
+        category: 'vault',
+        severity: 'info',
+        actor: 'system',
+        action: 'workspace.cloned',
+        detail: `Cloned CMS "${sourceTarget.workspace.name}" into "${workspace.name}" (${workspace.folderName}).`,
+      });
+      res.status(201).json({
+        workspace,
+        authStatus: buildAuthStatusPayload(),
+        ...workspaceManager.listWorkspaces(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not clone CMS workspace.' });
     }
   });
 

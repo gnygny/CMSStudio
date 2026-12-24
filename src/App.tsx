@@ -455,6 +455,29 @@ export default function App() {
     setShowWorkspacePickerOnAuth(false);
   };
 
+  const handleUnlockDeleteWorkspace = async (workspaceId: string, passphrase: string) => {
+    return api.unlockDeleteWorkspace(workspaceId, passphrase);
+  };
+
+  const handleDeleteWorkspace = async (workspaceId: string, deleteToken: string) => {
+    const res = await api.deleteWorkspace(workspaceId, deleteToken);
+    setWorkspaces(res.workspaces);
+    setActiveWorkspaceId(res.activeWorkspaceId);
+    setAuthStatus(res.authStatus);
+  };
+
+  const handleCloneWorkspace = async (
+    workspaceId: string,
+    passphrase: string,
+    name: string,
+    slug?: string
+  ) => {
+    const res = await api.cloneWorkspace(workspaceId, passphrase, name, slug);
+    setWorkspaces(res.workspaces);
+    setActiveWorkspaceId(res.activeWorkspaceId);
+    setAuthStatus(res.authStatus);
+  };
+
   const handleLogout = async (openWorkspaceChooser = false) => {
     try {
       await api.logout();
@@ -608,6 +631,9 @@ export default function App() {
         onToggleTheme={(e) => void toggleDarkTheme(e)}
         onSelectWorkspace={handleSelectWorkspace}
         onCreateWorkspace={handleCreateWorkspace}
+        onUnlockDeleteWorkspace={handleUnlockDeleteWorkspace}
+        onDeleteWorkspace={handleDeleteWorkspace}
+        onCloneWorkspace={handleCloneWorkspace}
         onSetup={handleSetup}
         onLogin={handleLogin}
         onUnlock={handleUnlock}

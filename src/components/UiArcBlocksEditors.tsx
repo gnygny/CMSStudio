@@ -2646,9 +2646,31 @@ export const ImageCompareBlockEditor: React.FC<{
 
   return (
     <div className={cardCls} data-testid="editor-image-compare">
-      <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-        <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
-        Interactive Before / After Image Compare
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+          <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+          Interactive Before / After Image Compare
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.fullWidth)}
+              onChange={(e) => patch({ fullWidth: e.target.checked })}
+              className="accent-blue-600"
+            />
+            Full Width (100vw)
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cfg.showLabels}
+              onChange={(e) => patch({ showLabels: e.target.checked })}
+              className="accent-blue-600"
+            />
+            Show Labels
+          </label>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

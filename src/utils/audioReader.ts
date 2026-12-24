@@ -928,8 +928,9 @@ html, body {
   inset: 0;
   width: 100%;
   height: 100%;
+  border-radius: inherit;
   object-fit: cover;
-  object-position: center 25%;
+  object-position: center 36%;
   opacity: 0;
   pointer-events: none;
   transform: scale(1.06);
@@ -938,6 +939,7 @@ html, body {
 .vsl-ar-avatar-hover {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -948,8 +950,9 @@ html, body {
   transition: opacity 170ms ease;
 }
 .vsl-ar-hover-sq {
-  width: 44%;
   height: 44%;
+  aspect-ratio: 1 / 1;
+  max-width: 44%;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.44);
   border: 2px solid rgba(255, 255, 255, 0.88);
@@ -963,9 +966,8 @@ html, body {
   box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.45), 0 0 0 2px var(--vsl-ar-btn-bg, #2ea86f);
 }
 .vsl-ar[data-state="playing"][data-has-avatar="true"][data-button-shape="pill"] .vsl-ar-btn.has-avatar {
-  width: 60px;
-  height: 60px;
-  border-radius: 14px;
+  min-width: 96px;
+  border-radius: 9999px;
 }
 .vsl-ar[data-state="playing"][data-has-avatar="true"] .vsl-ar-avatar-video {
   opacity: 1;

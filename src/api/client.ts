@@ -159,7 +159,9 @@ const SENSITIVE_PREVIEW_PATHS = [
 ];
 
 function isSensitiveEndpoint(url: string): boolean {
-  return SENSITIVE_PREVIEW_PATHS.some((p) => url.startsWith(p));
+  if (SENSITIVE_PREVIEW_PATHS.some((p) => url.startsWith(p))) return true;
+  if (/^\/api\/workspaces\/[^/]+\/(unlock-delete|delete|clone)(?:\?|$)/.test(url)) return true;
+  return false;
 }
 
 function buildSafeBodyPreview(url: string, rawText: string, jsonValid: boolean): string {
@@ -433,6 +435,53 @@ export class VerselioClient {
       method: 'POST',
       body: JSON.stringify({ name, ...(slug ? { slug } : {}) }),
     });
+  }
+
+  public unlockDeleteWorkspace(
+    workspaceId: string,
+    passphrase: string
+  ): Promise<{
+    unlocked: boolean;
+    deleteToken: string;
+    expiresInSec: number;
+    workspace: {
+      id: string;
+      name: string;
+      folderName: string;
+      postCount: number;
+      pageCount: number;
+      mediaCount: number;
+    };
+  }> {
+    return this.request(`/api/workspaces/${encodeURIComponent(workspaceId)}/unlock-delete`, {
+      method: 'POST',
+      body: JSON.stringify({ passphrase }),
+    });
+  }
+
+  public deleteWorkspace(
+    workspaceId: string,
+    deleteToken: string
+  ): Promise<WorkspacesListResponse & { deletedId: string; deletedName: string; authStatus: AuthStatusResponse }> {
+    return this.request(`/api/workspaces/${encodeURIComponent(workspaceId)}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ deleteToken, confirm: true }),
+    });
+  }
+
+  public cloneWorkspace(
+    workspaceId: string,
+    passphrase: string,
+    name: string,
+    slug?: string
+  ): Promise<WorkspaceSwitchResponse> {
+    return this.request<WorkspaceSwitchResponse>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/clone`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ passphrase, name, ...(slug ? { slug } : {}) }),
+      }
+    );
   }
 
   public setupAdmin(username: string, password: string): Promise<AuthSessionResponse> {
